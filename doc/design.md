@@ -1,0 +1,242 @@
+# MeSSH 系统架构与设计说明
+
+> **生效基准**：2026-12-26 · MeSSH `4.2.2` · Electron `44.13.3`（Chromium `152` / Node.js `24`，ABI `149`）  
+> 本文档描述当前线上源码的真实架构、核心子系统契约与安全边界。变更历史与实测数据见 [验收报告](terminal-experience-validation.md) 与 [架构决策记录](decisions/README.md)。
+
+---
+
+## 1. 产品定位与能力边界
+
+MeSSH 是面向运维和开发者的跨平台 SSH 桌面客户端（macOS / Windows / Linux），聚焦 SSH 交互终端、连接与密钥托管、右侧停靠 SFTP 文件管理以及高对比度液态玻璃主题。
+
+### 已实现能力
+
+- **连接与密钥**：密码认证、私钥认证及加密私钥 passphrase；连接与分组 CRUD、拖拽排序与分组移动；RSA（2048 位）/ ED25519 密钥生成与私钥导入；顶部快速连接支持 `user@host[:port]` 与方括号 IPv6。
+- **SSH 终端**：多标签管理、拖拽排序、标签内断线重连；低延迟有界输出泵与输入背压流；微任务/解析回调有界写队列；终端内容搜索、中文与 Unicode 11 宽度对齐、异步剪贴板与多行粘贴确认。
+- **GPU 硬件优先渲染**：仅活动且可见的终端挂载 WebGL2，主进程与渲染进程协同判定硬件状态，上下文丢失自动恢复与降级提示。
+- **退出保护**：主进程统一拦截关窗与应用退出，按实时连接数弹出原生异步确认框，取消零断连，确认后单次清理。
+- **SFTP 文件管理**：终端右侧停靠分栏、拖拽调宽、登录主目录定位、目录浏览、多文件上传、单文件下载、新建目录与删除确认。
+- **八套透明液态玻璃主题**：`light`、`dark`、`cyberpunk`、`nord`、`dracula`、`gruvbox`、`solarized-light`、`rose-pine-dawn`，支持系统原生材质、减弱透明度自动回退与三套内置等宽字体随主题切换。
+
+### 当前未纳入范围
+
+- 连接配置导入/导出、系统托盘与最近连接历史面板。
+- SFTP 目录递归上传/下载、文件重命名、持久化传输队列与传输历史。
+- `safeStorage` 系统凭据库迁移（待确定 Linux 降级、旧配置迁移与编辑留空语义）。
+
+---
+
+## 2. 技术栈与进程边界
+
+### 2.1 核心技术栈
+
+| 层级       | 技术                        | 版本（`package.json`） | 用途                                                                                            |
+| ---------- | --------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------- |
+| 桌面运行时 | Electron                    | `44.13.3`              | 跨平台桌面窗口、原生菜单/材质/对话框、Node 24 + Chromium 152                                    |
+| 前端框架   | React / React DOM           | `^19.2.1`              | 渲染进程 UI（配合 `@ant-design/v5-patch-for-react-19`）                                         |
+| 类型系统   | TypeScript                  | `^5.9.3`               | `tsconfig.node.json` 与 `tsconfig.web.json` 分离检查                                            |
+| 构建工具   | `electron-vite` / Vite      | `^5.0.0` / `^7.2.6`    | 三进程构建与开发热更新（显式目标 `node24` / `chrome152`）                                       |
+| UI 组件库  | Ant Design                  | `^5.22.0`              | 表单、弹窗、树、表格与主题算法（Modal/Drawer 均用 `destroyOnHidden`）                           |
+| 终端引擎   | `@xterm/xterm`              | `^6.0.0`               | 终端模拟，配套 `addon-webgl`、`addon-fit`、`addon-search`、`addon-unicode11`、`addon-web-links` |
+| SSH / SFTP | `ssh2`                      | `^1.17.0`              | SSH2 协议、PTY Shell 与 SFTP 子系统（构建保持 external）                                        |
+| 状态管理   | Zustand                     | `^5.0.0`               | 终端标签、连接、密钥、设置、主题、网速与 GPU 状态                                               |
+| 本地存储   | Node.js `fs` + `crypto`     | 内置                   | `messh-config.enc` 临时文件原子写回（不再使用 `electron-store`）                                |
+| 测试与打包 | Vitest / `electron-builder` | `^4.1.10` / `^26.0.12` | 单元测试与三平台安装包构建                                                                      |
+
+### 2.2 进程与通信架构
+
+```text
+React UI / xterm.js (Renderer)
+  │  window.api（命名白名单，含独立事件 disposer）
+  ▼
+Preload (contextBridge, src/preload/index.ts)
+  │  ipcRenderer.invoke / send / on（共享契约 src/shared/*.ts）
+  ▼
+Main Process (src/main/)
+  ├── index.ts                窗口生命周期、原生材质 (vibrancy/acrylic)、外链拦截
+  ├── exit-confirmation.ts    统一关窗与退出原生确认协调器
+  ├── gpu-status.ts           主进程 GPU 特性状态诊断与推送
+  ├── menu.ts / menu-template macOS 显式中文应用菜单
+  ├── ipc/                    ssh / sftp / store / clipboard 处理器
+  └── services/               SSHService、OutputPump、InputFlow、KnownHosts、StoreService
+```
+
+- **主进程**：独占网络、文件系统、原生对话框、系统剪贴板读写与 SSH/SFTP 资源生命周期。
+- **Preload**：通过 `contextBridge` 暴露按域划分的 `window.api`（`window`、`theme`、`gpu`、`app`、`clipboard`、`ssh`、`store`、`dialog`、`sftp`）；所有监听注册返回精准单 listener `disposer`，禁止业务代码调用 `removeAllListeners`；内部订阅主进程 `theme:material` 同步根节点 `data-native-material` 与 `data-reduced-transparency`。
+- **共享契约（`src/shared/`）**：`terminal.ts` 定义终端输出帧 `{ generation, seq, bytes, data }` 与单次粘贴上限 `1 MiB`；`gpu.ts` 定义 `GpuStatus` 枚举（刻意不跨进程传递显卡型号或驱动细节）。
+- **渲染进程**：维护视图与交互状态；标签 `tabId` 稳定，重连仅替换 `sessionId`。
+
+---
+
+## 3. 代码目录结构
+
+```text
+MeSSH/
+├── .agents/AGENTS.md                         AI 协作入口与强约束索引
+├── build/
+│   ├── entitlements.mac.plist                macOS 权限（含 network.client）
+│   ├── macos-main-executable-uuid.cjs        afterPack：写入 MeSSH 专属 Mach-O LC_UUID
+│   └── macos-main-executable-uuid.test.ts
+├── doc/                                      项目文档（索引见 doc/README.md）
+├── resources/icon.png                        运行时图标资源
+├── src/
+│   ├── shared/
+│   │   ├── gpu.ts                            GPU 状态契约
+│   │   └── terminal.ts                       终端帧结构与 1 MiB 粘贴上限
+│   ├── main/
+│   │   ├── index.ts                          主进程入口、窗口材质与安全策略
+│   │   ├── exit-confirmation.ts              退出/关窗确认协调器（+ .test.ts）
+│   │   ├── gpu-status.ts                     GPU 加速诊断 IPC（+ .test.ts）
+│   │   ├── menu.ts / menu-template.ts        macOS 中文菜单（+ .test.ts）
+│   │   ├── ipc/
+│   │   │   ├── clipboard.handler.ts          受限于主窗口主框架的异步剪贴板 IPC（+ .test.ts）
+│   │   │   ├── ssh.handler.ts                SSH IPC 与帧确认参数校验（+ .test.ts）
+│   │   │   ├── sftp.handler.ts               SFTP IPC、跨平台路径与主目录规整（+ sftp-path/sftp-home 及测试）
+│   │   │   └── store.handler.ts              配置与密钥 CRUD / 密钥生成导入
+│   │   └── services/
+│   │       ├── ssh.service.ts                SSH 连接、Shell、SFTP 生命周期（+ ssh.service/ssh.connect 测试）
+│   │       ├── terminal-output-pump.ts       低延迟直发、批量合并与水位流控输出泵
+│   │       ├── terminal-output-flow.ts       UTF-8 安全前缀切分、队列与水位常量（+ .test.ts）
+│   │       ├── terminal-input-flow.ts        32 KiB 分段与 drain 背压输入流
+│   │       ├── known-hosts.ts                OpenSSH known_hosts 解析/匹配/原子写回（+ .test.ts）
+│   │       ├── host-key-verification.ts      主机密钥决策编排（+ verification/handshake 测试）
+│   │       ├── local-network-privacy.ts      macOS 本地网络隐私 UDP 预检（+ .test.ts）
+│   │       └── store.service.ts              配置持久化与原子写回（+ .test.ts）
+│   ├── preload/
+│   │   ├── index.ts                          window.api 白名单桥接
+│   │   └── index.d.ts                        渲染进程全局类型声明
+│   └── renderer/
+│       ├── public/licenses/fonts/            内置字体 SIL OFL 1.1 许可证
+│       └── src/
+│           ├── App.tsx                       根组件、AntD 动态主题与快速连接编排
+│           ├── assets/fonts/                 JetBrains Mono / Fira Code / IBM Plex Mono
+│           ├── components/
+│           │   ├── Connection/               ConnectionForm、HostKeyPromptModal
+│           │   ├── Layout/                   AppHeader、Sidebar、MainContent（含独立 NetworkSpeed）
+│           │   ├── Settings/                 SettingsModal、KeyManagerModal、settings-diff（+ 测试）
+│           │   ├── Sftp/                     SftpPanel、sftp-panel-geometry（+ 测试）
+│           │   └── Terminal/                 TerminalView、TerminalErrorBoundary、GpuStatus、
+│           │                                 use-terminal-gpu、terminal-renderer、terminal-write-queue、
+│           │                                 terminal-paste、terminal-options、terminal-typography、
+│           │                                 terminal-shortcuts、terminal-tab-actions（各含 .test.ts）
+│           ├── stores/                       terminal / connection / key / settings / theme / network
+│           ├── styles/                       theme.css、theme-palettes.ts、index.css、terminal-fonts.css
+│           │                                 （+ theme-contrast.test.ts、theme-preview.test.ts）
+│           └── utils/                        quickConnect、utf8ByteLength（各含 .test.ts）
+├── tools/terminal-bench/                     隔离回环 SSH 性能基准工具（打包已排除）
+├── electron.vite.config.ts                   主进程/preload(node24) 与 renderer(chrome152) 构建配置
+├── electron-builder.yml                      三平台打包配置（排除 src/doc/tools/.agents）
+└── package.json / package-lock.json
+```
+
+---
+
+## 4. 核心子系统设计
+
+### 4.1 连接管理、密钥库与本地持久化
+
+- **连接模型**：使用 `keyId` 引用主进程托管密钥，不再持久化本地私钥路径；建立密钥连接时仅在主进程通过 `storeService.getKeyWithPrivate(keyId)` 解出原文交给 `ssh2`。`store:getKeys` 仅返回脱敏 `KeyInfo`，不包含 `privateKeyRaw`。
+- **原子持久化**：`StoreService` 将全量数据写入同目录 `messh-config.enc.tmp`（权限 `0o600`）并 `renameSync` 原子替换后才提交内存状态；任何写盘失败都向上抛错并在 UI 提示。
+- **快速连接**：`parseQuickConnect` 支持 `user@host`、`user@host:port`、`user@[IPv6]` 与 `user@[IPv6]:port`；完全匹配已有连接时直接建立会话，否则预填新建连接表单。
+- **连接可靠性**：
+  - 从 TCP 建连阶段登记 pending attempt；同 ID 新连接立即取消旧尝试，握手前 `error`/`end`/`close` 明确结算不挂起。
+  - TCP 层开启 `setKeepAlive(true, 10000)` 与 `setNoDelay(true)`，对 `EHOSTUNREACH` / `ENETUNREACH` / `EADDRNOTAVAIL` 做短重试以应对局域网 ARP 抖动。
+  - macOS 连接私网/局域网或 `.local` 地址前，由 `local-network-privacy.ts` 向 UDP discard 端口发送单字节报文触发系统本地网络权限流程（详见 [ADR-005](decisions/README.md#adr-005-macos-本地网络权限与显式中文菜单)）。
+
+### 4.2 低延迟有界 SSH 输入输出链路
+
+```text
+用户输入 ─→ xterm.onData ─→ IPC(ssh:sendData) ─→ TerminalInputFlow (32 KiB UTF-8 分段 + drain) ─→ ssh2.write
+                                                                                                      │
+                                                                                              远端 PTY (OPOST/ONLCR)
+                                                                                                      │
+屏幕绘制 ←─ WebGL2 / DOM ←─ xterm.write (≤128 KiB) ←─ WriteQueue ←─ IPC 帧 ←─ TerminalOutputPump ←─ stdout/stderr
+                                  │                                                   ▲
+                                  └────── 累计 ACK(sessionId, generation, seq) ───────┘
+```
+
+- **输出调度（`TerminalOutputPump` + `terminal-output-flow.ts`）**：
+  - `stdout` 与 `stderr` 使用独立 `StringDecoder('utf8')`，防止多字节中文或 emoji 跨 Buffer 乱码。
+  - **空闲或键入后快速通道**：队列空闲且距上次发送 `≥2 ms`，或刚发送用户输入（`150 ms` 响应窗口内）且收到 `≤4 KiB` 小块时，同步直发 IPC，不等待批量合并定时器，且不打乱字节顺序。
+  - **高吞吐批量合并**：连续大输出按 `24 ms` 窗口合并，单帧达到 `128 KiB` 时通过 `setImmediate` 提前发出；所有切分均按 UTF-8 码点边界进行，不切断代理对。
+  - **双水位背压与跨代兜底**：主进程用账本按 `(generation, seq)` 核销未确认字节，未确认或待发达 `1 MiB`（或待发块达 `4096` / 在途帧达 `1024`）时同时 `pause` stdout 与 stderr；两者均回落至 `≤256 KiB`（且块数/帧数减半）后 `resume`。暂停后 `5 秒`无任何有效确认则切换 `generation` 恢复一次发送额度；若持续无响应则向渲染进程告警且不再无限堆积。
+  - **尾包排空**：远端正常关闭后立即减少活跃连接数并释放网络资源，同时按 `128 KiB` 上限从两个可读流排空尾包，末帧发出后才发送 `ssh:closed:${sessionId}`；用户主动关闭或窗口销毁则直接 `dispose()` 取消所有待发任务。
+- **渲染写入队列（`terminal-write-queue.ts`）**：
+  - 首批通过 `queueMicrotask` 启动，严禁依赖 `requestAnimationFrame`（避免后台/遮挡帧节流导致流控停摆）。
+  - 单次 `xterm.write` 严格 `≤128 KiB`，彻底消除积压合并成数十 MB 导致主线程冻结的问题。
+  - 在异步解析回调内直接续写下一批（复用 xterm `WriteBuffer` 自身的 `12 ms` 时间片让出，避免每批重排微任务撞上嵌套 `setTimeout` 4 ms 钳位）；同步回调分支退回微任务防递归。
+  - 本地状态提示参与排队但不计入远端 ACK；重连调用 `bindSession` 隔离旧会话迟到帧与回调。
+- **输入背压与粘贴保护（`TerminalInputFlow` + `terminal-paste.ts` + `clipboard.handler.ts`）**：
+  - Electron 44 起剪贴板仅主进程异步可用，由 `clipboard.handler.ts` 校验请求来自主窗口 `mainFrame` 后执行；preload 只暴露 Promise 方法。
+  - 捕获终端容器原生 `paste` 事件，在读取剪贴板与 `≥3 行` 多行确认前后均核验标签、会话、焦点与操作代次；单次粘贴按 UTF-8 上限 `1 MiB`（允许额外 `12 B` bracketed paste 标记）。
+  - 主进程 `TerminalInputFlow` 对普通按键同步提交，对大粘贴按 `32 KiB` UTF-8 边界分段并在 `stream.write() === false` 时等待 `drain`，不重发当前块、断连不重放。
+- **渲染隔离与适配**：
+  - `MainContent` 将网速订阅下沉至独立 `NetworkSpeed` 组件，热路径 `addRx/addTx` 写模块累加变量、每秒提交一次，避免终端与 SFTP 面板高频重渲染。
+  - `fit()` 移除无条件 100/300 ms 定时补测，仅在 `ResizeObserver`、内置字体加载完成与标签激活时按 rAF 合并执行一次；用户向上翻阅历史时不强制滚底。
+  - 保留 `openShell` 幂等（抵御 StrictMode）、`pendingTerminalSizes` 尺寸缓存（Channel 就绪后立刻 `setWindow`）、`allowProposedApi: true`（供 Unicode 11 使用并包 `try/catch` + `TerminalErrorBoundary`）、PTY 端 `OPOST: 1 / ONLCR: 1`（禁止开启 xterm `convertEol`）。
+
+### 4.3 GPU 硬件优先与恢复机制
+
+- **主进程诊断（`gpu-status.ts`）**：在 `app.whenReady()` 前注册监听 `gpu-info-update`，读取 `app.isHardwareAccelerationEnabled()` 与 `app.getGPUFeatureStatus()`。Electron 44 实机仅报告 `webgl` 与 `gpu_compositing`（无 `webgl2` 键），状态枚举经主窗口 `mainFrame` 校验后推送给渲染进程，不透传硬件型号或驱动字符串。
+- **活动终端 WebGL2 生命周期（`terminal-renderer.ts` + `use-terminal-gpu.ts`）**：
+  - 仅在活跃且页面可见（`active && !document.hidden`）的终端上挂载 `WebglAddon`，失活或隐藏即释放上下文，防止多标签耗尽浏览器 WebGL 上下文上限。
+  - 挂载后校验终端实际 WebGL2 画布首帧（`drawingBufferWidth/Height > 0`）与渲染后端：识别出软件模拟后端（如 SwiftShader / llvmpipe / WARP）时立即卸载插件退回 DOM 并标记 `compatibility`；未知后端不误判为硬件也不卸载正常插件，标记 `unknown`。
+  - **恢复链路**：收到 `webglcontextlost` 先等待插件内置 3 秒自恢复；若最终触发 `onContextLoss`，自动回退 DOM 保持 SSH 不断，并按 `1 s → 4 s → 15 s` 限次退避重挂，达上限后在状态栏（`GpuStatus.tsx`）提供手动重试按钮。切标签、隐藏或卸载立即终止旧重试链。
+
+### 4.4 统一退出与关窗确认（`exit-confirmation.ts`）
+
+- 仅由取得单实例锁的进程在 `app.whenReady()` 后调用 `registerApp()`，每次创建主窗口调用 `guardWindow(win)`（覆盖 macOS Dock 重新打开窗口）。
+- 同步拦截窗口 `close` 与应用 `before-quit`，从主进程实时读取 `sshService.getConnectionCount()` 弹出原生异步确认框（默认按钮与 Esc 均为“取消”）：
+  - 有活跃连接时明确提示断开数量及文件传输可能中断；无连接时同样确认退出。
+  - macOS 区分“关闭窗口”（保留应用进程）与 `Cmd+Q`/菜单“退出应用”；若已弹出关窗确认框，不会因重复触发扩大授权为整应用退出。
+  - 取消、Esc 或异常时零断连并恢复窗口焦点；仅在用户确认后保存窗口尺寸并单次调用 `sshService.disconnectAll()`。系统关机/注销事件（macOS/Linux `powerMonitor.shutdown`、Windows `session-end`）跳过弹框尽力清理。
+
+### 4.5 右侧停靠 SFTP 文件管理
+
+- `SftpPanel` 与终端容器同为 `.terminal-view` 行方向 flex 子项，展开/收起由终端 `ResizeObserver` 自动重新 `fit`，无需手工补测。
+- 宽度由 `TerminalView` 持有并通过 `sftp-panel-geometry.ts` 守住「最小 `400px`、最大占容器 `60%`、至少给终端留 `280px`、非激活标签（`clientWidth === 0`）不参与收敛」四条约束。
+- 首次打开经主进程 `realpath('.')` 与 `sftp-home.ts` 落至登录用户主目录（异常回退 `/`），会话内再次打开恢复上次路径，主动关闭清除缓存并单独断开 SFTP 子系统。
+- `sftp:list` 使用请求序号拒绝过期响应；`getSftp` 复用 pending Promise 并在 session 失效时关闭迟到 Channel；上传文件名经 `sftp-path.ts` 跨平台取 basename。
+
+### 4.6 八套透明液态玻璃主题
+
+- 保留原有 8 套主题 ID、循环顺序、`messh-theme` 存储键及三套内置等宽字体（详见 [主题系统文档](theme-system.md)）。
+- **系统层**：`src/main/index.ts` 的 `configureWindowMaterial` 在 macOS 启用 `setVibrancy('under-window')`、Windows 11（Build `>= 22621`）启用 `setBackgroundMaterial('acrylic')` 并将窗口底色设为 `#00000000`，不全平台强开 `transparent: true`；监听 `nativeTheme` 在开启“减弱透明度”或“高对比度”时即时撤除系统材质并通知渲染进程切回实色。
+- **渲染层**：全窗共用一层景深底图与玻璃衬底（`theme.css`）；`getTerminalTheme(mode)` 返回稳定引用的透明背景色板（`${background}00`）供 `allowTransparency: true` 下的 xterm 使用，避免 DOM 与 WebGL 重复染色；反色、选区、ANSI 16 色与字形保持实色清晰。
+
+---
+
+## 5. 安全设计与已知边界
+
+### 5.1 已落实防护
+
+- `contextIsolation: true`、`nodeIntegration: false`，preload 仅暴露白名单方法。
+- `clipboard:readText/writeText` 与 `gpu:getStatus` 校验调用来源为当前主窗口 `mainFrame`。
+- 阻止 renderer 自行导航（`will-navigate`）；仅允许 `http:` / `https:` 外链通过 `shell.openExternal` 打开。
+- **SSH 主机密钥验证（`known-hosts.ts` + `host-key-verification.ts` + `HostKeyPromptModal`）**：
+  - 兼容标准 `~/.ssh/known_hosts`（明文、`[host]:port`、`|1|salt|hmac` 哈希条目、通配符 `*`/`?`/`!`、`@revoked` 与 `@cert-authority`）。
+  - 已匹配静默放行；`@revoked` 直接拒绝；未知主机与同算法密钥变更必须弹窗确认（首次默认聚焦“接受并保存”，变更默认聚焦“拒绝”）；`90 秒`超时或读取失败均按失败关闭处理（绝不静默信任）；写入使用临时文件原子替换并保持既有权限，同算法覆盖、多主机行仅摘除目标主机。
+- 密钥托管列表脱敏返回；配置原子落盘且权限 `0o600`。
+
+### 5.2 已知安全边界与技术债务
+
+| 项目                | 当前事实                                                                                                                        | 后续方向                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| 本地配置加密        | `messh-config.enc` 使用硬编码派生口令与 salt 的 AES-256-CBC，无独立完整性认证，不可防离线解密                                   | 确定 Linux 降级、旧文件迁移与留空语义后迁至 `safeStorage` |
+| renderer 凭据可见性 | 连接查询与表单编辑仍会将密码和 passphrase 传入 renderer                                                                         | 改为凭据引用与主进程直连                                  |
+| BrowserWindow 沙箱  | 当前为 `sandbox: false`                                                                                                         | 评估 preload 与依赖兼容后启用 `sandbox: true`             |
+| IPC 参数校验        | 已有 TypeScript 契约，剪贴板/GPU/帧确认已做边界校验，但尚未全通道统一 schema 校验                                               | 在主进程 IPC 边界引入集中校验                             |
+| 输出流控确认点      | 确认点是“xterm 已解析”而非“屏幕物理点亮”                                                                                        | 极端场景绘制可能略滞后于解析，当前不阻塞                  |
+| SFTP 并发进度       | 每个 session 共享单个进度展示状态                                                                                               | 后续如需并行传输可引入 `transferId` 与任务列表            |
+| 开发工具依赖审计    | 生产依赖 `npm audit --omit=dev` 为 **0 漏洞**；全量开发依赖审计报告 38 项（位于 `electron-builder` / `vite` / `vitest` 传递链） | 按可达性分批评估，不盲目运行宽泛 `npm audit fix`          |
+
+---
+
+## 6. 验证门禁现状
+
+最近一次全量验收（2026-12-26，macOS arm64 / Apple M3，详情见 [验收报告](terminal-experience-validation.md)）：
+
+- **自动化门禁**：`npm test` **29 个测试文件、412 条用例全部通过**；`npm run typecheck`、`npx eslint --no-cache .`、`npx prettier --check .`、`npm run build` 零错误零警告。
+- **安装与运行**：独立副本 `npm ci` + 构建、`electron-vite dev` 隔离启动、本地预览包 Playwright 端到端冒烟（含 32 组主题布局、100 次切标签、模拟 WebGL 上下文丢失恢复、退出确认与断线重连）全部通过。
+- **性能对照**：相对 Electron 39 原版，空闲 `echoToIpcMs` P95 从 `10.46 ms` 降至 `0.08 ms`；60 秒 `5 MiB/s` 持续混合输出下输入 P95 从 `17.8 ms` 降至 `9.2 ms`（`-48.3%`），每 MiB 总 CPU 从 `108.84` 降至 `80.66 ms/MiB`（`-25.9%`）；`50 MiB` 突发最大单次写入从 `~47.6 MiB` 收敛至 `128 KiB`，最长阻塞从 `~753 ms` 降至 `~11 ms`。
+- **待实机验证项**：Windows 11、Linux 实机、真实外部 SSH 服务器与带 Developer ID 证书的正式签名分发包。

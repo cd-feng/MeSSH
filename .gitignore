@@ -1,0 +1,26 @@
+node_modules
+dist
+out
+.DS_Store
+.eslintcache
+*.log*
+*.tsbuildinfo
+
+# 本地配置、凭据与签名文件
+.env
+.env.*
+!.env.example
+.npmrc
+messh-config.enc
+messh-config.enc.tmp
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# 本地 SSH 测试生成的临时目录
+/.host-key-e2e-*/
+/.host-key-verify-test-*/
+/.known-hosts-test-*/

@@ -1,0 +1,122 @@
+/* 全局基础样式 */
+@import './theme.css';
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--text-primary);
+  background: transparent;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ===== 选中与光标：实心强调色（贴近 macOS 原生选区） ===== */
+::selection {
+  background: var(--accent-color);
+  color: var(--text-on-accent);
+}
+
+/* ===== 全局滚动条 ===== */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* ===== 链接 ===== */
+a {
+  color: var(--accent-color);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--accent-color-strong);
+}
+
+/* 仅在系统材质生效时撤掉实色底图，保留边缘折光。底图与衬底都不参与终端滚动。 */
+#root {
+  background: var(--glass-effects, var(--glass-scene)) var(--glass-sky);
+}
+
+:root[data-native-material='true'] #root {
+  background-color: transparent;
+}
+
+/* 主题切换时字形和衬底同步生效，避免深浅色过渡途中出现短暂的同色字。 */
+.app-layout {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--glass-bed);
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* AntD 的弹窗通过 Portal 挂到 body，必须独立于主窗口衬底。 */
+.ant-modal .ant-modal-content,
+.ant-dropdown .ant-dropdown-menu,
+.ant-popover .ant-popover-inner {
+  background: var(--glass-sheen) var(--glass-popup);
+  box-shadow: var(--glass-polish), var(--shadow-lg);
+  backdrop-filter: var(--glass-frost);
+}
+
+.ant-modal .ant-modal-header {
+  background: transparent;
+}
+
+/*
+ * Electron 窗口拖拽修复：
+ * app-header 设置了 -webkit-app-region: drag 使标题栏可拖拽。
+ * Antd Drawer/Modal 通过 Portal 渲染在 document.body 上（高 z-index），
+ * Chromium 按渲染 z-order 计算 drag 区域：
+ * 高层级的 no-drag 会从低层级的 drag 区域中减去对应像素。
+ */
+.ant-drawer-content-wrapper,
+.ant-modal,
+.ant-dropdown,
+.ant-popover,
+.ant-tooltip {
+  -webkit-app-region: no-drag;
+}
+
+/* ===== 尊重系统的减弱动效偏好 ===== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

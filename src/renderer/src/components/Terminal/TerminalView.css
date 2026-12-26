@@ -1,0 +1,356 @@
+/* ==========================================================================
+   终端视图：xterm 容器 / 悬浮工具栏 / 搜索栏 / 重连遮罩 / 内嵌 SFTP
+   ========================================================================== */
+
+.terminal-view {
+  position: relative;
+  display: flex;
+  /* 行方向：终端容器 + （可选）右侧文件管理分栏 */
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.terminal-view-active {
+  display: flex;
+}
+
+.terminal-view-hidden {
+  display: none;
+}
+
+/* ===== 错误边界：把故障限制在单个标签内，避免整个应用黑屏。
+   显隐复用 .terminal-view-active / .terminal-view-hidden（两者提供 display:flex / none）。 ===== */
+.terminal-error-boundary {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: var(--glass-sidebar);
+  box-shadow: var(--glass-polish);
+}
+
+.terminal-error-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.terminal-error-desc {
+  margin: 0;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--danger-color);
+  word-break: break-word;
+}
+
+.terminal-error-hint {
+  margin: 0;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+/* ===== xterm 容器 ===== */
+.terminal-container-wrapper {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  /* 只刻画内缘；不在滚动字符上叠滤镜，也不引入会改变 fit 结果的边框。 */
+  box-shadow:
+    inset 1px 0 var(--glass-rim),
+    inset -1px 0 var(--glass-rim),
+    inset 0 1px var(--glass-highlight),
+    inset 0 -1px var(--glass-highlight);
+}
+
+/* ===== 文件管理分栏的竖向分隔条 ===== */
+.sftp-resizer {
+  position: relative;
+  flex-shrink: 0;
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color var(--motion-base);
+}
+
+/* 拖拽热区就是分隔条本身：不再向外扩，避免盖住终端右边缘的点击与选字 */
+.sftp-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  background: var(--border-color-strong);
+  transform: translate(-50%, -50%);
+  transition: background-color var(--motion-base);
+}
+
+.sftp-resizer:hover,
+.sftp-resizer:active {
+  background: var(--accent-color-dim);
+}
+
+.sftp-resizer:hover::after,
+.sftp-resizer:active::after {
+  background: var(--accent-color);
+}
+
+.terminal-container {
+  box-sizing: border-box;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.terminal-container .xterm {
+  height: 100%;
+  /* FitAddon 只扣除 xterm 自身的内边距；放在父容器会多算行数，裁切底行。 */
+  padding: 6px 8px 2px;
+  background-color: transparent !important;
+}
+
+.terminal-container .xterm-viewport {
+  overflow-y: auto !important;
+  background-color: transparent !important;
+}
+
+/* ===== 重连遮罩 ===== */
+.terminal-reconnect-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--glass-scrim);
+  z-index: 12;
+}
+
+.terminal-reconnect-card {
+  width: min(360px, 100%);
+  padding: 24px;
+  border: 1px solid var(--glass-rim);
+  border-radius: var(--radius-xl);
+  background: var(--glass-sheen) var(--glass-popup);
+  box-shadow: var(--glass-polish), var(--shadow-lg);
+  backdrop-filter: var(--glass-frost);
+  text-align: center;
+}
+
+.terminal-reconnect-title {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-display);
+  color: var(--text-primary);
+}
+
+.terminal-reconnect-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.terminal-reconnect-btn {
+  min-width: 132px;
+  height: 34px;
+  margin-top: 18px;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--brand-gradient);
+  color: var(--text-on-accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 22px color-mix(in srgb, var(--accent-color) 28%, transparent);
+  transition:
+    transform var(--motion-fast),
+    opacity var(--motion-fast),
+    box-shadow var(--motion-fast);
+}
+
+.terminal-reconnect-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.terminal-reconnect-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.terminal-reconnect-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+  box-shadow: none;
+}
+
+/* ===== 悬浮工具栏（右上角，hover 显现） ===== */
+.terminal-toolbar {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 10;
+  display: flex;
+  gap: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheen) var(--glass-popup);
+  box-shadow: var(--glass-polish), var(--shadow-sm);
+  opacity: 0;
+  transition: opacity var(--motion-base);
+}
+
+.terminal-view:hover .terminal-toolbar,
+.terminal-toolbar:focus-within {
+  opacity: 1;
+}
+
+.terminal-toolbar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.terminal-toolbar-btn:hover,
+.terminal-toolbar-btn[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent-color) 40%, transparent);
+  background: var(--accent-color-dim);
+  color: var(--accent-color);
+}
+
+.terminal-toolbar-btn:focus-visible,
+.terminal-search-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+/* ===== 终端搜索栏 ===== */
+.terminal-search {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 11;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: min(360px, calc(100% - 24px));
+  height: 32px;
+  padding: 3px;
+  border: 1px solid var(--glass-seam);
+  border-radius: var(--radius-lg);
+  background: var(--glass-sheen) var(--glass-popup);
+  box-shadow: var(--glass-polish), var(--shadow-md);
+  backdrop-filter: var(--glass-frost);
+}
+
+.terminal-search:focus-within {
+  border-color: var(--accent-color);
+}
+
+.terminal-search .ant-input::placeholder {
+  color: var(--text-secondary);
+}
+
+.terminal-search .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.terminal-search-result {
+  min-width: 46px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.terminal-search-empty {
+  color: var(--danger-color);
+}
+
+.terminal-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+
+.terminal-search-btn:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.terminal-search-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ===== 终端滚动条 ===== */
+.terminal-container .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+
+.terminal-container .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.terminal-container .xterm-viewport::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: var(--scrollbar-thumb);
+}
+
+.terminal-container .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}

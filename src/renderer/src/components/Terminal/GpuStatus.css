@@ -1,0 +1,33 @@
+.gpu-status {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.gpu-status[data-state='hardware'] {
+  color: var(--success-color);
+}
+
+.gpu-status-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(var(--statusbar-height) - 2px);
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--warning-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+.gpu-status-retry:hover {
+  background: var(--hover-bg);
+}
+
+.gpu-status-retry:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}

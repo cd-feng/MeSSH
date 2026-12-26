@@ -1,0 +1,445 @@
+/* ==========================================================================
+   MeSSH 全局主题变量
+
+   所有主题共用同一套**语义令牌名**，只换取值，因此组件样式不需要任何主题分支。
+   纯样式侧以本文件为唯一来源；需要 JS 消费的部分（AntD token / xterm 色板 / 设置页预览卡）
+   见 `theme-palettes.ts` —— 两边必须同步修改，`theme-contrast.test.ts` 会解析本文件校验对比度。
+
+   实色基准用于无障碍模式、叠色和终端反色，不直接铺在透明终端之上：
+     浅色：app-bg < sidebar-bg < content-bg
+     深色主题：app-bg < tab-bar-bg < content-bg < sidebar-bg < input-bg（浮层与输入框最亮）
+   [data-theme] 同时覆盖窗口根节点与设置页中的独立预览，二者共用同一套玻璃配方。
+   ========================================================================== */
+
+/* ===== 与主题无关的结构性令牌（圆角 / 动效 / 字体） ===== */
+:root {
+  /* 左侧底栏与右侧状态栏共用高度，保持分隔线上下对齐。 */
+  --statusbar-height: 26px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  --motion-fast: 0.14s ease;
+  --motion-base: 0.2s ease;
+
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, Monaco, monospace;
+  /* 标题/品牌等“展示型”文字沿用 UI 字体；赛博朋克覆盖为等宽 + 加宽字距 */
+  --font-display: var(--font-sans);
+  --tracking-display: 0.01em;
+}
+
+/* 窗口只铺一次景深和一次衬底。折光留在外缘，中央透出底图或系统材质。 */
+[data-theme] {
+  --glass-scene:
+    radial-gradient(
+      ellipse 46% 78% at 112% 35%,
+      transparent 54%,
+      var(--glass-flare) 59%,
+      transparent 71%
+    ),
+    radial-gradient(
+      ellipse 72% 75% at 24% 151%,
+      transparent 83%,
+      var(--glass-reflection) 94%,
+      transparent 100%
+    ),
+    radial-gradient(ellipse 42% 64% at 16% 7%, var(--glass-light), transparent 90%),
+    radial-gradient(ellipse 48% 82% at 102% 4%, var(--glass-flare), transparent 84%),
+    radial-gradient(ellipse 71% 65% at 74% 114%, var(--glass-reflection), transparent 92%);
+  --glass-bed: color-mix(
+    in srgb,
+    var(--content-bg) var(--glass-solid, var(--glass-density)),
+    transparent
+  );
+  --glass-sidebar: color-mix(in srgb, var(--sidebar-bg) var(--glass-solid, 42%), transparent);
+  --glass-header: color-mix(in srgb, var(--header-bg) var(--glass-solid, 28%), transparent);
+  --glass-tabs: color-mix(in srgb, var(--tab-bar-bg) var(--glass-solid, 46%), transparent);
+  --glass-status: color-mix(in srgb, var(--statusbar-bg) var(--glass-solid, 32%), transparent);
+  --glass-control: color-mix(in srgb, var(--input-bg) var(--glass-solid, 60%), transparent);
+  /* 悬浮层的背后可能正有高亮字形或反色块，不能复用侧栏的低遮盖率。 */
+  --glass-popup: color-mix(in srgb, var(--content-bg) var(--glass-solid, 92%), transparent);
+  --glass-scrim: color-mix(in srgb, var(--app-bg) var(--glass-solid, 68%), transparent);
+  --glass-frost: var(--glass-effects, blur(10px) saturate(120%));
+  --glass-sheen: var(
+    --glass-effects,
+    linear-gradient(158deg, var(--glass-highlight), transparent 46%, var(--glass-highlight) 127%)
+  );
+  --glass-seam: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  --glass-rim: color-mix(in srgb, var(--glass-flare) 44%, transparent);
+  --glass-polish:
+    inset 0 1px 0 var(--glass-rim), inset 0 0 0 1px var(--glass-seam),
+    inset 0 -2px 4px var(--glass-highlight);
+  --brand-gradient: linear-gradient(135deg, var(--accent-color), var(--accent-color-2));
+  --accent-color-dim: color-mix(in srgb, var(--accent-color) 9%, transparent);
+  --active-bg: color-mix(in srgb, var(--accent-color) 10%, transparent);
+  --hover-bg: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+/* 原生偏好与 Chromium 媒体查询任一命中都走实色；也传给嵌套的主题卡。 */
+:root[data-reduced-transparency='true'] {
+  --glass-solid: 100%;
+  --glass-effects: none;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --glass-solid: 100%;
+    --glass-effects: none;
+  }
+}
+
+/* 浅色：珍珠白、冰蓝和右上角的暖光。 */
+[data-theme='light'] {
+  --glass-density: 83%;
+  --glass-sky: #93a9d7;
+  --glass-light: #237afb;
+  --glass-flare: #fff2e2;
+  --glass-reflection: #efa7a1;
+  --glass-highlight: rgb(255 255 255 / 52%);
+  --app-bg: #e2ebf8;
+  --header-bg: #ffffff;
+  --sidebar-bg: #f0f6ff;
+  --content-bg: #f8faff;
+  --tab-bar-bg: #dae6f7;
+  --statusbar-bg: #f0f6ff;
+  --input-bg: #ffffff;
+  --kbd-bg: #edf3ff;
+
+  /* 文字：墨色而非纯黑 */
+  --text-primary: #172337;
+  --text-secondary: #35465c;
+  --text-tertiary: #8b949e;
+
+  /* 强调色：沉稳蓝 + 紫罗兰副色 */
+  --accent-color: #10499e;
+  --accent-color-strong: #073475;
+  --accent-color-2: #583693;
+  /* 落在强调色/品牌渐变之上的文字色（浅底深字或深底浅字由主题决定） */
+  --text-on-accent: #ffffff;
+
+  /* 交互态 */
+  --border-color: #c2cfe3;
+  --border-color-strong: #849cbe;
+
+  /* 滚动条 */
+  --scrollbar-thumb: rgba(31, 35, 40, 0.18);
+  --scrollbar-thumb-hover: rgba(31, 35, 40, 0.3);
+
+  --shadow-sm: 0 1px 3px rgb(24 52 107 / 12%);
+  --shadow-md: 0 4px 14px rgb(24 52 107 / 16%);
+  --shadow-lg: 0 16px 40px rgb(24 52 107 / 23%);
+
+  /* 语义状态色（均 ≥ 4.5:1） */
+  --success-color: #10503d;
+  --danger-color: #a01b3c;
+  --warning-color: #704300;
+}
+
+/* 深色：墨蓝烟玻璃，星蓝高光。 */
+[data-theme='dark'] {
+  --glass-density: 81%;
+  --glass-sky: #172554;
+  --glass-light: #527dff;
+  --glass-flare: #accdff;
+  --glass-reflection: #a191f9;
+  --glass-highlight: rgb(200 223 255 / 9%);
+  --app-bg: #070d1c;
+  --header-bg: #132444;
+  --sidebar-bg: #152546;
+  --content-bg: #0c1528;
+  --tab-bar-bg: #0a1121;
+  --statusbar-bg: #16233d;
+  --input-bg: #203458;
+  --kbd-bg: rgba(255, 255, 255, 0.07);
+
+  /* 文字 */
+  --text-primary: #eef5ff;
+  --text-secondary: #c0d3eb;
+  --text-tertiary: #6b7684;
+
+  /* 强调色：偏亮的蓝 + 紫罗兰副色 */
+  --accent-color: #91c4ff;
+  --accent-color-strong: #bbdeff;
+  --accent-color-2: #b9abff;
+  /* 亮蓝/紫渐变上用深墨字，白字对比度不足 */
+  --text-on-accent: #070d1c;
+
+  /* 交互态 */
+  --border-color: #344c72;
+  --border-color-strong: #56749d;
+
+  /* 滚动条 */
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
+
+  /* 阴影：深、宽、冷 */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.6);
+
+  /* 语义状态色 */
+  --success-color: #81e1b3;
+  --danger-color: #ffa9ae;
+  --warning-color: #ffd38a;
+}
+
+/* 赛博朋克：紫黑玻璃，电光青与品红折射只落在边缘。 */
+[data-theme='cyberpunk'] {
+  --glass-density: 79%;
+  --glass-sky: #18033d;
+  --glass-light: #00ffe8;
+  --glass-flare: #bc79ff;
+  --glass-reflection: #ff189c;
+  --glass-highlight: rgb(164 225 255 / 9%);
+  --app-bg: #070411;
+  --header-bg: #1c1337;
+  --sidebar-bg: #1b1336;
+  --content-bg: #0e0822;
+  --tab-bar-bg: #09051a;
+  --statusbar-bg: #201237;
+  --input-bg: #2a1d48;
+  --kbd-bg: rgba(124, 58, 237, 0.16);
+
+  /* 文字：带紫调的浅色 */
+  --text-primary: #f5f2ff;
+  --text-secondary: #d7c9f9;
+  --text-tertiary: #6f6890;
+  /* 展示型文字：等宽 + 加宽字距（霓虹的“科技感”来源；CJK 回落到 UI 中文字体保持可读） */
+  --font-display:
+    'SF Mono', 'JetBrains Mono', 'Fira Code', Menlo, Monaco, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', monospace;
+  --tracking-display: 0.12em;
+
+  /* 强调色：霓虹青主色 + 品红副色 */
+  --accent-color: #4bffe5;
+  --accent-color-strong: #9ffff2;
+  --accent-color-2: #ff85da;
+  /* 霓虹青/品红渐变上用紫黑字，白字在青段几乎不可读 */
+  --text-on-accent: #070411;
+
+  /* 交互态 */
+  /* 边框用紫中性色而非青色，避免全屏泛青 */
+  --border-color: #49396d;
+  --border-color-strong: #7961a3;
+
+  /* 滚动条 */
+  --scrollbar-thumb: rgba(0, 229, 200, 0.2);
+  --scrollbar-thumb-hover: rgba(0, 229, 200, 0.34);
+
+  /* 阴影：深底 + 极弱的霓虹光晕 */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.6);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.6), 0 0 14px rgba(0, 229, 200, 0.06);
+  --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 26px rgba(0, 229, 200, 0.08);
+
+  /* 语义状态色（延续霓虹配色） */
+  --success-color: #4fffd4;
+  --danger-color: #ff90b3;
+  --warning-color: #ffe184;
+}
+
+/* 北欧极地：霜蓝色玻璃，青绿色极光。 */
+[data-theme='nord'] {
+  --glass-density: 86%;
+  --glass-sky: #486995;
+  --glass-light: #63ffda;
+  --glass-flare: #b4ddff;
+  --glass-reflection: #c2c4fb;
+  --glass-highlight: rgb(208 249 255 / 6%);
+  --app-bg: #0d1f32;
+  --header-bg: #243f56;
+  --sidebar-bg: #21394f;
+  --content-bg: #182f44;
+  --tab-bar-bg: #12263a;
+  --statusbar-bg: #21394f;
+  --input-bg: #2e485f;
+  --kbd-bg: rgba(216, 222, 233, 0.09);
+
+  --text-primary: #f2faff;
+  --text-secondary: #c7ddea;
+  --text-tertiary: #8492a6;
+
+  --accent-color: #9feaf2;
+  --accent-color-strong: #c1f7ff;
+  --accent-color-2: #d8bce8;
+  --text-on-accent: #0d1f32;
+
+  --border-color: #45637e;
+  --border-color-strong: #688ba6;
+
+  --scrollbar-thumb: rgba(184, 197, 214, 0.24);
+  --scrollbar-thumb-hover: rgba(184, 197, 214, 0.4);
+  --shadow-sm: 0 1px 2px rgba(20, 25, 33, 0.3);
+  --shadow-md: 0 6px 16px rgba(20, 25, 33, 0.38);
+  --shadow-lg: 0 20px 48px rgba(20, 25, 33, 0.48);
+
+  --success-color: #b4e5bd;
+  --danger-color: #ffbbbf;
+  --warning-color: #ffda98;
+}
+
+/* 德古拉：夜紫底，兰花粉折光。 */
+[data-theme='dracula'] {
+  --glass-density: 82%;
+  --glass-sky: #32134f;
+  --glass-light: #ce53ae;
+  --glass-flare: #caabff;
+  --glass-reflection: #fe7baa;
+  --glass-highlight: rgb(255 216 252 / 9%);
+  --app-bg: #150b20;
+  --header-bg: #321f46;
+  --sidebar-bg: #301f43;
+  --content-bg: #21132f;
+  --tab-bar-bg: #1b0e29;
+  --statusbar-bg: #301f43;
+  --input-bg: #402d56;
+  --kbd-bg: rgba(189, 147, 249, 0.12);
+
+  --text-primary: #fff6ff;
+  --text-secondary: #decbf2;
+  --text-tertiary: #8b89a2;
+
+  --accent-color: #d7b1ff;
+  --accent-color-strong: #e8ceff;
+  --accent-color-2: #ff95d5;
+  --text-on-accent: #150b20;
+
+  --border-color: #584171;
+  --border-color-strong: #826198;
+
+  --scrollbar-thumb: rgba(181, 179, 200, 0.23);
+  --scrollbar-thumb-hover: rgba(181, 179, 200, 0.38);
+  --shadow-sm: 0 1px 2px rgba(13, 12, 20, 0.4);
+  --shadow-md: 0 6px 16px rgba(13, 12, 20, 0.46);
+  --shadow-lg: 0 20px 48px rgba(13, 12, 20, 0.56);
+
+  --success-color: #86f3b0;
+  --danger-color: #ffacb5;
+  --warning-color: #f8f797;
+}
+
+/* 复古暖棕：烟茶玻璃，琥珀色边缘。 */
+[data-theme='gruvbox'] {
+  --glass-density: 85%;
+  --glass-sky: #713616;
+  --glass-light: #e0712f;
+  --glass-flare: #ffd698;
+  --glass-reflection: #ff9159;
+  --glass-highlight: rgb(255 229 185 / 7%);
+  --app-bg: #1b100b;
+  --header-bg: #412715;
+  --sidebar-bg: #432b1c;
+  --content-bg: #301d12;
+  --tab-bar-bg: #27170f;
+  --statusbar-bg: #432b1c;
+  --input-bg: #50382b;
+  --kbd-bg: rgba(235, 219, 178, 0.09);
+
+  --text-primary: #fff0d7;
+  --text-secondary: #e7d0b2;
+  --text-tertiary: #928374;
+
+  --accent-color: #ffce72;
+  --accent-color-strong: #ffe09e;
+  --accent-color-2: #cfd979;
+  --text-on-accent: #1b100b;
+
+  --border-color: #745341;
+  --border-color-strong: #a17a61;
+
+  --scrollbar-thumb: rgba(196, 181, 152, 0.24);
+  --scrollbar-thumb-hover: rgba(196, 181, 152, 0.4);
+  --shadow-sm: 0 1px 2px rgba(18, 17, 15, 0.4);
+  --shadow-md: 0 6px 16px rgba(18, 17, 15, 0.46);
+  --shadow-lg: 0 20px 48px rgba(18, 17, 15, 0.56);
+
+  --success-color: #cae391;
+  --danger-color: #ffab95;
+  --warning-color: #ffcf79;
+}
+
+/* 日光：麦色玻璃，海盐青的冷光。 */
+[data-theme='solarized-light'] {
+  --glass-density: 85%;
+  --glass-sky: #ffc65a;
+  --glass-light: #16b696;
+  --glass-flare: #fff4a5;
+  --glass-reflection: #fc9d13;
+  --glass-highlight: rgb(255 255 234 / 52%);
+  --app-bg: #f0e2bc;
+  --header-bg: #fffaf0;
+  --sidebar-bg: #faedc7;
+  --content-bg: #fff3d1;
+  --tab-bar-bg: #f1e3bc;
+  --statusbar-bg: #faedc7;
+  --input-bg: #fff9e6;
+  --kbd-bg: #e8dfc8;
+
+  --text-primary: #1a3038;
+  --text-secondary: #3f4a42;
+  --text-tertiary: #87918a;
+
+  --accent-color: #004b60;
+  --accent-color-strong: #003744;
+  --accent-color-2: #794700;
+  --text-on-accent: #ffffff;
+
+  --border-color: #d3c492;
+  --border-color-strong: #aa955e;
+
+  --scrollbar-thumb: rgba(57, 75, 83, 0.22);
+  --scrollbar-thumb-hover: rgba(57, 75, 83, 0.36);
+  --shadow-sm: 0 1px 2px rgba(92, 77, 43, 0.08);
+  --shadow-md: 0 4px 12px rgba(92, 77, 43, 0.12);
+  --shadow-lg: 0 16px 40px rgba(92, 77, 43, 0.18);
+
+  --success-color: #384c00;
+  --danger-color: #96232e;
+  --warning-color: #704000;
+}
+
+/* 晨曦玫瑰：暖瓷、玫瑰与淡紫。 */
+[data-theme='rose-pine-dawn'] {
+  --glass-density: 84%;
+  --glass-sky: #ff9e8f;
+  --glass-light: #ffb088;
+  --glass-flare: #bd8af7;
+  --glass-reflection: #ed6488;
+  --glass-highlight: rgb(255 251 249 / 52%);
+  --app-bg: #f3dce0;
+  --header-bg: #fff8f6;
+  --sidebar-bg: #f9e5e6;
+  --content-bg: #fff0eb;
+  --tab-bar-bg: #f4dce0;
+  --statusbar-bg: #f9e5e6;
+  --input-bg: #fff8f6;
+  --kbd-bg: #e9dfd9;
+
+  --text-primary: #32223e;
+  --text-secondary: #534050;
+  --text-tertiary: #998a98;
+
+  --accent-color: #802142;
+  --accent-color-strong: #621730;
+  --accent-color-2: #245571;
+  --text-on-accent: #ffffff;
+
+  --border-color: #e1bac4;
+  --border-color-strong: #b38498;
+
+  --scrollbar-thumb: rgba(103, 94, 117, 0.22);
+  --scrollbar-thumb-hover: rgba(103, 94, 117, 0.36);
+  --shadow-sm: 0 1px 2px rgba(92, 65, 74, 0.07);
+  --shadow-md: 0 4px 12px rgba(92, 65, 74, 0.11);
+  --shadow-lg: 0 16px 40px rgba(92, 65, 74, 0.17);
+
+  --success-color: #114c3e;
+  --danger-color: #951f34;
+  --warning-color: #733c14;
+}

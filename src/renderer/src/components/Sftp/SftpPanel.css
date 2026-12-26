@@ -1,0 +1,256 @@
+/* ==========================================================================
+   SFTP 文件管理面板（终端右侧停靠分栏）
+   形态：终端的同级分栏，展开时终端让出宽度并重新 fit，收起时恢复。
+   与左侧连接栏共用材质，粘性表头单独遮挡滚动内容。
+   ========================================================================== */
+
+.sftp-dock {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  height: 100%;
+  min-width: 0;
+  border-left: 1px solid var(--glass-seam);
+  background: var(--glass-sidebar);
+  box-shadow:
+    inset 1px 0 var(--glass-highlight),
+    inset -1px 0 var(--glass-rim);
+  overflow: hidden;
+}
+
+.sftp-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ===== 头部 ===== */
+.sftp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 7px 6px 7px 14px;
+  border-bottom: 1px solid var(--glass-seam);
+  background: var(--glass-sheen);
+  flex-shrink: 0;
+}
+
+.sftp-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sftp-title {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: var(--tracking-display);
+  color: var(--text-primary);
+}
+
+.sftp-subtitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+/* ===== 主体 ===== */
+.sftp-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 14px 14px;
+  overflow: hidden;
+}
+
+/* ===== 导航 ===== */
+.sftp-toolbar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheen) var(--glass-control);
+  box-shadow: var(--glass-polish), var(--shadow-sm);
+}
+
+.sftp-toolbar .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sftp-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--glass-seam);
+  flex-shrink: 0;
+}
+
+.sftp-breadcrumb {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sftp-breadcrumb .ant-breadcrumb {
+  font-size: 12px;
+}
+
+.breadcrumb-link {
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color var(--motion-fast);
+}
+
+.breadcrumb-link:hover {
+  color: var(--accent-color);
+}
+
+/* ===== 文件表格 ===== */
+.sftp-table-wrapper {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sftp-table-wrapper::-webkit-scrollbar {
+  width: 6px;
+}
+
+/* AntD 表格默认铺 colorBgContainer，会在分栏表面色上形成色块；
+   这里统一透出分栏底色，让整个面板读作一个平面。 */
+.sftp-table,
+.sftp-table .ant-table,
+.sftp-table .ant-table-container,
+.sftp-table .ant-table-content,
+.sftp-table .ant-table-tbody > tr > td,
+.sftp-table .ant-table-placeholder,
+.sftp-table .ant-table-placeholder:hover > td {
+  background: transparent;
+}
+
+/* 长目录滚动时表头保持可见 */
+.sftp-table .ant-table-thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--glass-seam);
+  background: var(--glass-sheen) var(--sidebar-bg);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sftp-table .ant-table-tbody > tr > td {
+  border-bottom: 1px solid var(--glass-seam);
+  font-size: 12px;
+}
+
+.sftp-table .ant-table-tbody > tr:hover > td {
+  background: var(--hover-bg) !important;
+}
+
+.sftp-table .file-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: default;
+}
+
+.sftp-table .dir-name {
+  color: var(--accent-color);
+  cursor: pointer;
+}
+
+.sftp-table .dir-name:hover {
+  text-decoration: underline;
+}
+
+.sftp-table .file-icon {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.sftp-table .folder-icon {
+  color: var(--warning-color);
+}
+
+/* 等宽数字，时间列不会因字符宽度跳动 */
+.sftp-table .file-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.sftp-close-btn {
+  color: var(--text-secondary) !important;
+  border-radius: var(--radius-sm) !important;
+}
+
+.sftp-close-btn:hover {
+  color: var(--text-primary) !important;
+  background: var(--hover-bg) !important;
+}
+
+.sftp-close-btn:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+
+/* ===== 传输进度 ===== */
+.sftp-progress {
+  margin-bottom: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+  animation: sftp-progress-in 0.22s ease;
+}
+
+@keyframes sftp-progress-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sftp-progress-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 12px;
+}
+
+.sftp-progress-type {
+  color: var(--accent-color);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sftp-progress-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}

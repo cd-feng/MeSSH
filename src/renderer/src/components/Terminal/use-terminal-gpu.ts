@@ -1,0 +1,65 @@
+import { useCallback, useEffect, useRef, type RefObject } from 'react'
+import { create } from 'zustand'
+import { WebglAddon } from '@xterm/addon-webgl'
+import type { Terminal } from '@xterm/xterm'
+import { startGpuRenderer, type GpuDisplay, type GpuRendererController } from './terminal-renderer'
+
+interface IndicatorState extends GpuDisplay {
+  retry?: () => void
+}
+
+const idle: IndicatorState = { state: 'checking', reason: '等待终端可见' }
+export const useGpuIndicator = create<IndicatorState>(() => idle)
+
+/** 初始化 Effect 只依赖两个稳定回调；失活、最小化和切换实例均终止旧的重试链。 */
+export function useTerminalGpu(
+  xtermRef: RefObject<Terminal | null>,
+  active: boolean
+): { syncGpuRenderer(): void; releaseGpuRenderer(): void } {
+  const activeRef = useRef(active)
+  const current = useRef<{ terminal: Terminal; controller: GpuRendererController } | null>(null)
+
+  const releaseGpuRenderer = useCallback((): void => {
+    const entry = current.current
+    if (!entry) return
+    current.current = null
+    entry.controller.dispose()
+    // 旧标签晚于新标签清理时不能覆盖新的状态栏和重试入口。
+    if (useGpuIndicator.getState().retry === entry.controller.retry) {
+      useGpuIndicator.setState(idle, true)
+    }
+  }, [])
+
+  const syncGpuRenderer = useCallback((): void => {
+    const terminal = xtermRef.current
+    if (!activeRef.current || !terminal || document.hidden) {
+      releaseGpuRenderer()
+      return
+    }
+    if (current.current?.terminal === terminal) return
+    releaseGpuRenderer()
+    const controller = startGpuRenderer(
+      terminal,
+      () => new WebglAddon(),
+      window.api?.gpu,
+      (display) => {
+        useGpuIndicator.setState(display)
+      }
+    )
+    current.current = { terminal, controller }
+    useGpuIndicator.setState({ retry: controller.retry })
+  }, [releaseGpuRenderer, xtermRef])
+
+  useEffect(() => {
+    activeRef.current = active
+    if (!active) return
+    syncGpuRenderer()
+    document.addEventListener('visibilitychange', syncGpuRenderer)
+    return () => {
+      document.removeEventListener('visibilitychange', syncGpuRenderer)
+      releaseGpuRenderer()
+    }
+  }, [active, syncGpuRenderer, releaseGpuRenderer])
+
+  return { syncGpuRenderer, releaseGpuRenderer }
+}

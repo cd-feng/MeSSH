@@ -1,0 +1,36 @@
+/* ==========================================================================
+   新建 / 编辑连接表单
+   ========================================================================== */
+
+.connection-form {
+  padding: 4px 0 0;
+}
+
+.form-row {
+  display: flex;
+  gap: 14px;
+}
+
+.form-row-item {
+  min-width: 0;
+}
+
+.form-row-item.flex-1 {
+  flex: 1;
+}
+
+.form-row-item.port-field {
+  flex: 0 0 104px;
+}
+
+.port-field .ant-input-number {
+  width: 100%;
+}
+
+.form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+}
