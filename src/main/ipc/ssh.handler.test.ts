@@ -14,7 +14,6 @@ const { handlers, sshServiceMock, storeServiceMock } = vi.hoisted(() => ({
     isConnected: vi.fn()
   },
   storeServiceMock: {
-    getConnections: vi.fn(),
     getKeyWithPrivate: vi.fn(),
     updateLastConnected: vi.fn()
   }
@@ -28,7 +27,6 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('../services/ssh.service', () => ({ sshService: sshServiceMock }))
-vi.mock('../services/store.service', () => ({ storeService: storeServiceMock }))
 
 import { registerSSHHandlers } from './ssh.handler'
 
@@ -36,7 +34,7 @@ describe('ssh:connect handler', () => {
   beforeEach(() => {
     handlers.clear()
     vi.clearAllMocks()
-    registerSSHHandlers()
+    registerSSHHandlers(storeServiceMock)
   })
 
   it('确认帧只接受正整数代次与序号，不再接收旧的字节 ACK', () => {
@@ -59,7 +57,6 @@ describe('ssh:connect handler', () => {
       password: 'secret'
     }
     sshServiceMock.connect.mockResolvedValue({ success: true })
-    storeServiceMock.getConnections.mockReturnValue([{ id: 'connection-1', ...params }])
     storeServiceMock.updateLastConnected.mockImplementation(() => {
       throw new Error('disk full')
     })
@@ -67,6 +64,7 @@ describe('ssh:connect handler', () => {
 
     const connectHandler = handlers.get('ssh:connect')
     await expect(connectHandler?.({}, params)).resolves.toEqual({ success: true })
+    expect(storeServiceMock.updateLastConnected).toHaveBeenCalledWith('example.com', 22, 'deploy')
     expect(consoleErrorSpy).toHaveBeenCalledWith(
       '更新最后连接时间失败:',
       expect.objectContaining({ message: 'disk full' })

@@ -113,7 +113,7 @@ export function ConnectionForm({
 
       // 持久化存储
       if (window.api?.store) {
-        await window.api.store.saveConnection(connConfig as never)
+        await window.api.store.saveConnection(connConfig)
       }
 
       // 更新 Zustand 状态
@@ -126,7 +126,7 @@ export function ConnectionForm({
       onClose()
     } catch (error) {
       console.error('保存连接失败:', error)
-      message.error('保存连接失败，请检查磁盘空间或文件权限')
+      message.error('保存连接失败，请检查系统密钥库和数据库写入权限')
     } finally {
       setLoading(false)
     }
@@ -155,7 +155,7 @@ export function ConnectionForm({
       }
 
       if (window.api?.store) {
-        await window.api.store.saveConnection(connConfig as never)
+        await window.api.store.saveConnection(connConfig)
       }
 
       if (isEditing) {
@@ -168,7 +168,7 @@ export function ConnectionForm({
       onConnect?.(connConfig)
     } catch (error) {
       console.error('保存并连接失败:', error)
-      message.error('保存连接失败，未发起 SSH 连接')
+      message.error('保存失败，请检查系统密钥库和数据库写入权限。未发起 SSH 连接')
     } finally {
       setLoading(false)
     }

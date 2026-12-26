@@ -1,10 +1,19 @@
-import { app, shell, BrowserWindow, ipcMain, nativeTheme, screen } from 'electron'
+import {
+  app,
+  shell,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  safeStorage,
+  screen
+} from 'electron'
 import { release } from 'node:os'
 import { join } from 'path'
 import { electronApp, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { sshService } from './services/ssh.service'
-import { storeService } from './services/store.service'
+import { StoreService } from './services/store.service'
 import { registerSSHHandlers } from './ipc/ssh.handler'
 import { registerStoreHandlers } from './ipc/store.handler'
 import { registerSftpHandlers } from './ipc/sftp.handler'
@@ -15,6 +24,7 @@ import { registerGpuStatus } from './gpu-status'
 
 let mainWindow: BrowserWindow | null = null
 let windowResizeTimer: NodeJS.Timeout | null = null
+let storeService: StoreService
 
 const exitConfirmation = createExitConfirmation({
   getConnectionCount: () => sshService.getConnectionCount(),
@@ -171,7 +181,11 @@ function createWindow(): void {
       clearTimeout(windowResizeTimer)
     }
     windowResizeTimer = setTimeout(() => {
-      flushWindowSizeSave()
+      try {
+        flushWindowSizeSave()
+      } catch (error) {
+        console.error('保存窗口尺寸失败', error)
+      }
     }, 400)
   })
 
@@ -202,6 +216,19 @@ if (!gotTheLock) {
 
   app.whenReady().then(() => {
     electronApp.setAppUserModelId('com.funenc.messh')
+    // 只允许持有单实例锁的主进程建库，safeStorage 也需要在 ready 后使用。
+    try {
+      storeService = new StoreService(app.getPath('userData'), safeStorage)
+    } catch (error) {
+      console.error('打开配置数据库失败', error)
+      dialog.showErrorBox(
+        'MeSSH 无法打开配置数据库',
+        '请检查用户数据目录的读写权限、磁盘空间和数据库版本。原文件已保留。'
+      )
+      app.quit()
+      return
+    }
+    app.once('will-quit', () => storeService.close())
     exitConfirmation.registerApp()
 
     // macOS 应用菜单：显式使用中文，不依赖系统语言（见 menu-template.ts）
@@ -227,8 +254,8 @@ if (!gotTheLock) {
     })
 
     // 注册 IPC 处理器
-    registerSSHHandlers()
-    registerStoreHandlers()
+    registerSSHHandlers(storeService)
+    registerStoreHandlers(storeService)
     registerSftpHandlers()
     registerClipboardHandlers(() => mainWindow)
 

@@ -4,9 +4,11 @@
  */
 import { ipcMain } from 'electron'
 import { sshService, SSHConnectParams } from '../services/ssh.service'
-import { storeService } from '../services/store.service'
+import type { StoreService } from '../services/store.service'
 
-export function registerSSHHandlers(): void {
+export function registerSSHHandlers(
+  storeService: Pick<StoreService, 'getKeyWithPrivate' | 'updateLastConnected'>
+): void {
   // 建立 SSH 连接
   ipcMain.handle(
     'ssh:connect',
@@ -29,17 +31,11 @@ export function registerSSHHandlers(): void {
 
       // 连接成功后更新最后连接时间
       if (result.success) {
-        const connections = storeService.getConnections()
-        const conn = connections.find(
-          (c) => c.host === params.host && c.port === params.port && c.username === params.username
-        )
-        if (conn) {
-          try {
-            storeService.updateLastConnected(conn.id)
-          } catch (error) {
-            // SSH 已建立，辅助元数据写入失败不能把活跃 session 伪装成连接失败。
-            console.error('更新最后连接时间失败:', error)
-          }
+        try {
+          storeService.updateLastConnected(params.host, params.port, params.username)
+        } catch (error) {
+          // SSH 已建立，辅助元数据写入失败不能把活跃 session 伪装成连接失败。
+          console.error('更新最后连接时间失败:', error)
         }
       }
 

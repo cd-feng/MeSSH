@@ -155,7 +155,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
 
   const handleSave = async (): Promise<void> => {
     try {
-      await updateSettings(effective)
+      await updateSettings({ ...edits, ...(themeDirty ? { theme: mode } : {}) })
       setModeAtOpen(null)
       setEdits({})
       message.success('设置已保存')
@@ -446,7 +446,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
                   <li>主题切换立即生效，并保存在本机。</li>
                   <li>终端字体随主题即时切换；字号、回滚与光标设置保存后即时生效。</li>
                   <li>连接与认证设置在下一次连接时生效。</li>
-                  <li>密钥与连接配置由主进程加密保存。</li>
+                  <li>配置保存在本机 SQLite 数据库中。密码、私钥和私钥口令由系统加密。</li>
                 </ul>
               </section>
             )}

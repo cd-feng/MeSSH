@@ -15,7 +15,7 @@ import {
   SettingOutlined,
   CodeOutlined
 } from '@ant-design/icons'
-import { Input, Tooltip } from 'antd'
+import { App as AntApp, Input, Tooltip } from 'antd'
 import { useThemeStore, THEME_LABELS } from '../../stores/themeStore'
 import type { ThemeMode } from '../../stores/themeStore'
 import './AppHeader.css'
@@ -39,6 +39,7 @@ const THEME_ICONS: Record<ThemeMode, JSX.Element> = {
 
 export function AppHeader({ onOpenSettings, onQuickConnect }: AppHeaderProps): JSX.Element {
   const { mode, cycleMode } = useThemeStore()
+  const { message } = AntApp.useApp()
   const [isMaximized, setIsMaximized] = useState(false)
   const [platform, setPlatform] = useState<string>('darwin')
   const [quickConnectValue, setQuickConnectValue] = useState('')
@@ -111,7 +112,7 @@ export function AppHeader({ onOpenSettings, onQuickConnect }: AppHeaderProps): J
             type="button"
             className="header-btn theme-btn"
             aria-label={tooltipText}
-            onClick={cycleMode}
+            onClick={() => void cycleMode().catch(() => message.error('主题保存失败'))}
           >
             {THEME_ICONS[mode]}
           </button>

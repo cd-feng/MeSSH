@@ -1,13 +1,7 @@
 import { create } from 'zustand'
 
-export interface KeyInfo {
-  id: string
-  name: string
-  type: 'RSA' | 'ED25519'
-  publicKey: string
-  remark?: string
-  createdAt: number
-}
+import type { KeyInfo } from '../../../shared/store'
+export type { KeyInfo } from '../../../shared/store'
 
 interface KeyState {
   keys: KeyInfo[]
@@ -23,7 +17,7 @@ export const useKeyStore = create<KeyState>((set) => ({
     try {
       if (window.api?.store) {
         const keys = await window.api.store.getKeys()
-        set({ keys: keys as KeyInfo[] })
+        set({ keys })
       }
     } catch (error) {
       console.error('加载密钥列表失败:', error)

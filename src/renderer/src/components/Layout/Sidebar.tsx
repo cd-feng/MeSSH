@@ -16,7 +16,6 @@ import {
 import type { TreeDataNode, TreeProps } from 'antd'
 import { useConnectionStore, ConnectionConfig, ConnectionGroup } from '../../stores/connectionStore'
 
-import { loadSettings } from '../../stores/settingsStore'
 import './Sidebar.css'
 
 interface SidebarProps {
@@ -70,7 +69,6 @@ export function Sidebar({
   const { message: msg } = AntApp.useApp()
 
   const loadStoredData = useCallback(async (): Promise<void> => {
-    await loadSettings()
     // 获取版本号
     if (window.api?.app?.getVersion) {
       window.api.app.getVersion().then((v) => setVersion(v))
@@ -78,9 +76,7 @@ export function Sidebar({
     if (!window.api?.store) return
     try {
       const storedGroups = await window.api.store.getGroups()
-      const sortedGroups = [...(storedGroups as ConnectionGroup[])].sort(
-        (a, b) => a.order - b.order
-      )
+      const sortedGroups = [...storedGroups].sort((a, b) => a.order - b.order)
       const persistedDefault = sortedGroups.find((g) => g.id === 'default')
       const defaultGroup = persistedDefault || { id: 'default', name: '默认分组', order: 0 }
       const movableGroups = sortedGroups.filter((g) => g.id !== 'default')
@@ -93,11 +89,12 @@ export function Sidebar({
       setExpandedKeys(hydratedGroups.map((g) => g.id))
 
       const storedConnections = await window.api.store.getConnections()
-      setConnections(storedConnections as ConnectionConfig[])
+      setConnections(storedConnections)
     } catch (err) {
       console.error('加载数据失败:', err)
+      msg.error('读取连接配置失败，请检查数据库和系统密钥库是否可用')
     }
-  }, [setConnections, setGroups])
+  }, [setConnections, setGroups, msg])
 
   useEffect(() => {
     const loadTimer = window.setTimeout(() => {
@@ -372,7 +369,9 @@ export function Sidebar({
 
       setConnections(nextConnections)
       try {
-        await window.api?.store.saveConnections(nextConnections)
+        await window.api?.store.saveConnectionOrder(
+          nextConnections.map(({ id, groupId }) => ({ id, groupId }))
+        )
         msg.success('连接顺序已更新')
       } catch (err) {
         console.error('更新连接顺序失败:', err)
@@ -389,9 +388,7 @@ export function Sidebar({
 
       setGroups(nextGroups)
       try {
-        await window.api?.store.saveGroups(
-          nextGroups.map((g) => ({ id: g.id, name: g.name, order: g.order }))
-        )
+        await window.api?.store.saveGroupOrder(nextGroups.map((group) => group.id))
         msg.success('分组顺序已更新')
       } catch (err) {
         console.error('更新分组顺序失败:', err)

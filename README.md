@@ -43,7 +43,7 @@ npm run build
 | ------------------------------------------------- | ----------------------------------------------------------- |
 | `npm run dev`                                     | 启动主进程、preload 与 Vite 渲染进程热更新开发环境          |
 | `npm start`                                       | 预览已构建的 `out/` 生产产物                                |
-| `npm test`                                        | 运行全量 Vitest 回归测试（当前 29 个文件、412 条用例）      |
+| `npm test`                                        | 运行全量 Vitest 回归测试（包含临时 SQLite 数据库测试）      |
 | `npm run typecheck`                               | 运行 `tsconfig.node.json` 与 `tsconfig.web.json` 类型检查   |
 | `npm run lint`                                    | 运行 ESLint（带缓存；完整复核用 `npx eslint --no-cache .`） |
 | `npm run format`                                  | 使用 Prettier 格式化全项目文件                              |
@@ -67,7 +67,7 @@ npm run build
 
 ## 已知安全边界
 
-- **本地配置加密**：`messh-config.enc` 当前使用兼容旧版本的 AES-256-CBC 格式，派生口令与 salt 硬编码在源码中，仅防明文直读，不能抵御同时取得应用包与配置文件后的离线解密；向系统 `safeStorage` 迁移待先明确 Linux 降级、旧配置迁移与编辑留空语义。
+- **本地配置**保存在 Electron 用户数据目录的 `messh.sqlite3` 中。首次启动使用空库和默认分组，旧版 `messh-config.enc` 和浏览器主题值原样保留，不导入。密码、私钥、私钥口令经系统 `safeStorage` 加密后写入。主机名、用户名等元数据明文存储。详见 [SQLite 存储方案](doc/sqlite-storage.md)。
 - **SSH 主机密钥验证**：已接入握手流程并与 `~/.ssh/known_hosts` 互通，未知与变更密钥必须经用户确认，超时（90 秒）和 `@revoked` 默认拒绝。
 - **渲染进程边界**：连接编辑时密码与私钥口令仍会进入渲染进程，BrowserWindow 当前为 `sandbox: false`，IPC 尚未统一接入运行时 schema 校验。详情见 [系统架构与设计](doc/design.md#5-安全设计与已知边界)。
 

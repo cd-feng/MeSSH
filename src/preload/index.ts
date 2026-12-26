@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { GpuStatus } from '../shared/gpu'
+import type {
+  AppSettings,
+  ConnectionPosition,
+  KeyInfo,
+  StoredConnection,
+  StoredGroup
+} from '../shared/store'
 
 // 主进程在 dom-ready 和系统辅助功能变化时发来材质状态；不开放任意通道给页面。
 ipcRenderer.on('theme:material', (_event, state: { native: boolean; reduced: boolean }) => {
@@ -154,27 +161,28 @@ const api = {
 
   // 连接配置存储
   store: {
-    getConnections: (): Promise<unknown[]> => ipcRenderer.invoke('store:getConnections'),
-    getConnection: (id: string): Promise<unknown> => ipcRenderer.invoke('store:getConnection', id),
-    saveConnection: (conn: unknown): Promise<void> =>
+    getConnections: (): Promise<StoredConnection[]> => ipcRenderer.invoke('store:getConnections'),
+    getConnection: (id: string): Promise<StoredConnection | undefined> =>
+      ipcRenderer.invoke('store:getConnection', id),
+    saveConnection: (conn: StoredConnection): Promise<void> =>
       ipcRenderer.invoke('store:saveConnection', conn),
-    saveConnections: (connections: unknown[]): Promise<void> =>
-      ipcRenderer.invoke('store:saveConnections', connections),
+    saveConnectionOrder: (items: ConnectionPosition[]): Promise<void> =>
+      ipcRenderer.invoke('store:saveConnectionOrder', items),
     deleteConnection: (id: string): Promise<void> =>
       ipcRenderer.invoke('store:deleteConnection', id),
-    getGroups: (): Promise<unknown[]> => ipcRenderer.invoke('store:getGroups'),
-    saveGroup: (group: unknown): Promise<void> => ipcRenderer.invoke('store:saveGroup', group),
-    saveGroups: (groups: unknown[]): Promise<void> =>
-      ipcRenderer.invoke('store:saveGroups', groups),
+    getGroups: (): Promise<StoredGroup[]> => ipcRenderer.invoke('store:getGroups'),
+    saveGroup: (group: StoredGroup): Promise<void> => ipcRenderer.invoke('store:saveGroup', group),
+    saveGroupOrder: (ids: string[]): Promise<void> =>
+      ipcRenderer.invoke('store:saveGroupOrder', ids),
     deleteGroup: (id: string): Promise<void> => ipcRenderer.invoke('store:deleteGroup', id),
-    getSettings: (): Promise<unknown> => ipcRenderer.invoke('store:getSettings'),
-    saveSettings: (settings: unknown): Promise<void> =>
+    getSettings: (): Promise<AppSettings | null> => ipcRenderer.invoke('store:getSettings'),
+    saveSettings: (settings: Partial<AppSettings>): Promise<void> =>
       ipcRenderer.invoke('store:saveSettings', settings),
-    getKeys: (): Promise<unknown[]> => ipcRenderer.invoke('store:getKeys'),
+    getKeys: (): Promise<KeyInfo[]> => ipcRenderer.invoke('store:getKeys'),
     deleteKey: (id: string): Promise<void> => ipcRenderer.invoke('store:deleteKey', id),
-    generateKeyPair: (type: 'RSA' | 'ED25519', name: string): Promise<unknown> =>
+    generateKeyPair: (type: 'RSA' | 'ED25519', name: string): Promise<KeyInfo> =>
       ipcRenderer.invoke('store:generateKeyPair', type, name),
-    importKey: (filePath: string, name: string): Promise<unknown> =>
+    importKey: (filePath: string, name: string): Promise<KeyInfo> =>
       ipcRenderer.invoke('store:importKey', filePath, name)
   },
 

@@ -13,6 +13,8 @@ out
 .npmrc
 messh-config.enc
 messh-config.enc.tmp
+messh.sqlite3
+messh.sqlite3-*
 *.pem
 *.key
 *.p12

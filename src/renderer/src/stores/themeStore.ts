@@ -1,26 +1,9 @@
 import { create } from 'zustand'
 
-export type ThemeMode =
-  | 'light'
-  | 'dark'
-  | 'cyberpunk'
-  | 'nord'
-  | 'dracula'
-  | 'gruvbox'
-  | 'solarized-light'
-  | 'rose-pine-dawn'
+import { THEME_CYCLE, type ThemeMode } from '../../../shared/store'
+import { loadSettings, useSettingsStore } from './settingsStore'
 
-/** 主题循环顺序，同时用作设置面板中的展示顺序 */
-export const THEME_CYCLE: ThemeMode[] = [
-  'light',
-  'dark',
-  'cyberpunk',
-  'nord',
-  'dracula',
-  'gruvbox',
-  'solarized-light',
-  'rose-pine-dawn'
-]
+export { THEME_CYCLE, type ThemeMode }
 
 /** 主题中文名映射 */
 export const THEME_LABELS: Record<ThemeMode, string> = {
@@ -38,38 +21,37 @@ interface ThemeState {
   mode: ThemeMode
   setMode: (mode: ThemeMode) => void
   /** 按顺序循环切换到下一个主题 */
-  cycleMode: () => void
+  cycleMode: () => Promise<void>
 }
 
-export const useThemeStore = create<ThemeState>((set) => ({
+export const useThemeStore = create<ThemeState>((set, get) => ({
   mode: 'dark',
-  setMode: (mode) => {
-    set({ mode })
-    localStorage.setItem('messh-theme', mode)
-  },
-  cycleMode: () =>
-    set((state) => {
-      const currentIndex = THEME_CYCLE.indexOf(state.mode)
-      const nextIndex = (currentIndex + 1) % THEME_CYCLE.length
-      const newMode = THEME_CYCLE[nextIndex]
-      localStorage.setItem('messh-theme', newMode)
-      return { mode: newMode }
-    })
+  // 设置面板只做预览，由保存按钮统一提交偏好。
+  setMode: (mode) => set({ mode }),
+  cycleMode: async () => {
+    const previous = get().mode
+    const next = THEME_CYCLE[(THEME_CYCLE.indexOf(previous) + 1) % THEME_CYCLE.length]
+    set({ mode: next })
+    try {
+      await useSettingsStore.getState().updateSettings({ theme: next })
+    } catch (error) {
+      if (get().mode === next) set({ mode: previous })
+      throw error
+    }
+  }
 }))
 
-// 初始化主题：优先读本地存储，其次跟随系统
 export async function initTheme(): Promise<void> {
-  const stored = localStorage.getItem('messh-theme') as ThemeMode | null
-  if (stored && THEME_CYCLE.includes(stored)) {
-    useThemeStore.getState().setMode(stored)
-  } else if (window.api?.theme) {
+  const initial = useThemeStore.getState()
+  await loadSettings()
+  let mode = useSettingsStore.getState().settings.theme
+  if (!mode) {
     try {
-      const systemTheme = await window.api.theme.getSystem()
-      useThemeStore.getState().setMode(systemTheme)
+      mode = await window.api?.theme?.getSystem()
     } catch {
-      useThemeStore.getState().setMode('dark')
+      mode = 'dark'
     }
-  } else {
-    useThemeStore.getState().setMode('dark')
   }
+  // 初始化异步返回时不要覆盖用户已经切换的主题。
+  if (useThemeStore.getState() === initial) initial.setMode(mode ?? 'dark')
 }

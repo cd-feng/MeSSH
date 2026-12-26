@@ -3,19 +3,18 @@
  * 处理连接配置的 CRUD 操作
  */
 import { ipcMain, dialog } from 'electron'
-import {
-  storeService,
-  toKeyInfo,
-  type AppSettings,
-  type KeyEntity,
-  type KeyInfo,
-  type StoredConnection,
-  type StoredGroup
-} from '../services/store.service'
+import { toKeyInfo, type KeyEntity, type StoreService } from '../services/store.service'
+import type {
+  AppSettings,
+  ConnectionPosition,
+  KeyInfo,
+  StoredConnection,
+  StoredGroup
+} from '../../shared/store'
 import { generateKeyPairSync, randomUUID } from 'crypto'
 import { readFileSync } from 'fs'
 
-export function registerStoreHandlers(): void {
+export function registerStoreHandlers(storeService: StoreService): void {
   // ===== 连接管理 =====
 
   // 获取所有连接
@@ -33,9 +32,8 @@ export function registerStoreHandlers(): void {
     storeService.saveConnection(conn)
   })
 
-  // 批量保存连接（用于拖拽排序后持久化顺序）
-  ipcMain.handle('store:saveConnections', (_event, connections: StoredConnection[]): void => {
-    storeService.saveConnections(connections)
+  ipcMain.handle('store:saveConnectionOrder', (_event, items: ConnectionPosition[]): void => {
+    storeService.saveConnectionOrder(items)
   })
 
   // 删除连接
@@ -55,9 +53,8 @@ export function registerStoreHandlers(): void {
     storeService.saveGroup(group)
   })
 
-  // 批量保存分组（用于拖拽排序后持久化顺序）
-  ipcMain.handle('store:saveGroups', (_event, groups: StoredGroup[]): void => {
-    storeService.saveGroups(groups)
+  ipcMain.handle('store:saveGroupOrder', (_event, ids: string[]): void => {
+    storeService.saveGroupOrder(ids)
   })
 
   // 删除分组
@@ -73,8 +70,8 @@ export function registerStoreHandlers(): void {
   })
 
   // 保存设置
-  ipcMain.handle('store:saveSettings', (_event, settings: AppSettings): void => {
-    storeService.saveSettings(settings)
+  ipcMain.handle('store:saveSettings', (_event, settings: Partial<AppSettings>): void => {
+    storeService.updateSettings(settings)
   })
 
   // ===== 文件对话框 =====

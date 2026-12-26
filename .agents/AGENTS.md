@@ -6,10 +6,11 @@
 ## 1. 基本事实与文档索引
 
 - **Git 仓库**：[cd-feng/MeSSH](https://github.com/cd-feng/MeSSH)，默认分支为 `main`。
-- **技术栈**：Electron `44.13.3`、React `19`、TypeScript `5.9`、`electron-vite` `5`（显式目标 `node24` / `chrome152`）、Vite `7`、Ant Design `5`（保留 `@ant-design/v5-patch-for-react-19` 与 `destroyOnHidden`）、Zustand `5`、`@xterm/xterm` `6`、`ssh2` `1.17`（保持 external）、Vitest `4`、`electron-builder` `26`。本地持久化用原生 `fs` + `crypto`，禁用 `electron-store`。
+- **技术栈**：Electron `44.13.3`、React `19`、TypeScript `5.9`、`electron-vite` `5`（显式目标 `node24` / `chrome152`）、Vite `7`、Ant Design `5`（保留 `@ant-design/v5-patch-for-react-19` 与 `destroyOnHidden`）、Zustand `5`、`@xterm/xterm` `6`、`ssh2` `1.17`（保持 external）、Vitest `4`、`electron-builder` `26`。本地持久化用 `node:sqlite` 与 `safeStorage`，禁用 `electron-store`。
 - **常用命令**：`npm run dev` / `npm test` / `npm run typecheck` / `npx eslint --no-cache .` / `npx prettier --check .` / `npm run build` / `npm run dist`。改版本号用 `npm version <v> --no-git-tag-version`。
 - **核心文档（按需读取）**：
   - 总索引：[doc/README.md](../doc/README.md)
+  - [SQLite 配置存储方案](../doc/sqlite-storage.md)
   - 架构与安全模型：[doc/design.md](../doc/design.md)
   - 八套液态玻璃主题与字体：[doc/theme-system.md](../doc/theme-system.md)
   - 构建、基准、打包与排障：[doc/development-and-release.md](../doc/development-and-release.md)
@@ -27,7 +28,7 @@ src/main/menu-template.ts                 macOS 显式中文应用菜单（禁�
 src/main/ipc/                             ssh / sftp / store / clipboard（主窗口主框架受限异步）
 src/main/services/                        ssh.service、terminal-output-pump、terminal-output-flow、
                                           terminal-input-flow、known-hosts、host-key-verification、
-                                          local-network-privacy、store.service
+                                          local-network-privacy、store-database、store.service
 src/preload/index.ts & index.d.ts         window.api 白名单桥接（每订阅返回精准 disposer）
 src/renderer/src/components/Terminal/     TerminalView、GpuStatus、use-terminal-gpu、terminal-renderer、
                                           terminal-write-queue、terminal-paste、terminal-options、
@@ -58,7 +59,7 @@ tools/terminal-bench/                     隔离回环 SSH 基准（打包已排
 ### 安全、Electron 44 与打包
 
 11. **主机密钥校验不可降级**：`verifyHostKey` 必须注入 `knownHostsPath` 供测试用临时文件，**测试绝不接触真实 `~/.ssh/known_hosts`**；未知/变更必须确认，变更默认聚焦拒绝，读取失败按未知处理，`@revoked` 与 90 秒超时默认拒绝，原子写回。
-12. **外链与剪贴板边界**：阻止 renderer 导航，仅 `http:`/`https:` 允许 `shell.openExternal`；剪贴板仅主进程异步读写并校验主窗口 `mainFrame`。配置持久化保持临时文件写盘 + 原子 `rename`，不擅自变更 `messh-config.enc` 格式。
+12. **外链与剪贴板边界**：阻止 renderer 导航，仅 `http:`/`https:` 允许 `shell.openExternal`；剪贴板仅主进程异步读写并校验主窗口 `mainFrame`。配置保存在主进程的 `messh.sqlite3`。批量排序使用事务，凭据经 `safeStorage` 加密，旧版 `messh-config.enc` 保持原样。
 13. **Electron 44 构建与签名坑**：
     - `ssh2` 保持 external；`postinstall` 必须串联 `install-electron && electron-builder install-app-deps`（`node-abi@4.45.0` / `nan@2.30.0` 支撑 ABI 149）；镜像只经环境变量传入。
     - macOS 显式中文菜单禁止包含 `close`/`reload`/`forceReload`/`zoomIn`/`zoomOut`/`resetZoom`（由 `menu-template.test.ts` 守门）。
@@ -68,5 +69,5 @@ tools/terminal-bench/                     隔离回环 SSH 基准（打包已排
 
 ## 4. 安全边界与质量门禁
 
-- **现存债务**：`messh-config.enc` 为硬编码密钥 AES-256-CBC（不可称作安全凭据库，`safeStorage` 迁移待产品决策）；编辑连接时凭据进入 renderer；`sandbox: false`；IPC 尚未全通道统一 schema 校验；SFTP 单 session 共享进度；`npm audit --omit=dev` 为 **0 漏洞**（全量开发依赖审计 38 项，均属构建/测试链，勿用宽泛 `npm audit fix`）。
+- **现存债务**：数据库中的主机和用户名等元数据明文可读。连接查询和编辑时密码与口令进入 renderer。`sandbox: false`；IPC 尚未全通道统一 schema 校验；SFTP 单 session 共享进度；`npm audit --omit=dev` 为 **0 漏洞**（全量开发依赖审计 38 项，均属构建/测试链，勿用宽泛 `npm audit fix`）。
 - **最近全量验收（2026-12-26，macOS arm64）**：`npm test` **29 文件 / 412 条通过**（含 147 条对比度与 9 条预览测试）；`typecheck`、`eslint --no-cache`、`prettier --check`、`npm run build`、隔离 `npm ci`、`electron-vite dev` 与预览包 Playwright 端到端冒烟（32 组布局、100 次切标签、模拟 WebGL 上下文丢失恢复）全部通过。Windows / Linux、真实外部 SSH 主机与 Developer ID 正式签名分发包待验证。

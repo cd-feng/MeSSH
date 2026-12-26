@@ -22,7 +22,7 @@ MeSSH 是面向运维和开发者的跨平台 SSH 桌面客户端（macOS / Wind
 
 - 连接配置导入/导出、系统托盘与最近连接历史面板。
 - SFTP 目录递归上传/下载、文件重命名、持久化传输队列与传输历史。
-- `safeStorage` 系统凭据库迁移（待确定 Linux 降级、旧配置迁移与编辑留空语义）。
+- 旧配置自动迁移、跨系统账户迁移凭据和整库加密。
 
 ---
 
@@ -30,18 +30,18 @@ MeSSH 是面向运维和开发者的跨平台 SSH 桌面客户端（macOS / Wind
 
 ### 2.1 核心技术栈
 
-| 层级       | 技术                        | 版本（`package.json`） | 用途                                                                                            |
-| ---------- | --------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------- |
-| 桌面运行时 | Electron                    | `44.13.3`              | 跨平台桌面窗口、原生菜单/材质/对话框、Node 24 + Chromium 152                                    |
-| 前端框架   | React / React DOM           | `^19.2.1`              | 渲染进程 UI（配合 `@ant-design/v5-patch-for-react-19`）                                         |
-| 类型系统   | TypeScript                  | `^5.9.3`               | `tsconfig.node.json` 与 `tsconfig.web.json` 分离检查                                            |
-| 构建工具   | `electron-vite` / Vite      | `^5.0.0` / `^7.2.6`    | 三进程构建与开发热更新（显式目标 `node24` / `chrome152`）                                       |
-| UI 组件库  | Ant Design                  | `^5.22.0`              | 表单、弹窗、树、表格与主题算法（Modal/Drawer 均用 `destroyOnHidden`）                           |
-| 终端引擎   | `@xterm/xterm`              | `^6.0.0`               | 终端模拟，配套 `addon-webgl`、`addon-fit`、`addon-search`、`addon-unicode11`、`addon-web-links` |
-| SSH / SFTP | `ssh2`                      | `^1.17.0`              | SSH2 协议、PTY Shell 与 SFTP 子系统（构建保持 external）                                        |
-| 状态管理   | Zustand                     | `^5.0.0`               | 终端标签、连接、密钥、设置、主题、网速与 GPU 状态                                               |
-| 本地存储   | Node.js `fs` + `crypto`     | 内置                   | `messh-config.enc` 临时文件原子写回（不再使用 `electron-store`）                                |
-| 测试与打包 | Vitest / `electron-builder` | `^4.1.10` / `^26.0.12` | 单元测试与三平台安装包构建                                                                      |
+| 层级       | 技术                                            | 版本（`package.json`） | 用途                                                                                            |
+| ---------- | ----------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------- |
+| 桌面运行时 | Electron                                        | `44.13.3`              | 跨平台桌面窗口、原生菜单/材质/对话框、Node 24 + Chromium 152                                    |
+| 前端框架   | React / React DOM                               | `^19.2.1`              | 渲染进程 UI（配合 `@ant-design/v5-patch-for-react-19`）                                         |
+| 类型系统   | TypeScript                                      | `^5.9.3`               | `tsconfig.node.json` 与 `tsconfig.web.json` 分离检查                                            |
+| 构建工具   | `electron-vite` / Vite                          | `^5.0.0` / `^7.2.6`    | 三进程构建与开发热更新（显式目标 `node24` / `chrome152`）                                       |
+| UI 组件库  | Ant Design                                      | `^5.22.0`              | 表单、弹窗、树、表格与主题算法（Modal/Drawer 均用 `destroyOnHidden`）                           |
+| 终端引擎   | `@xterm/xterm`                                  | `^6.0.0`               | 终端模拟，配套 `addon-webgl`、`addon-fit`、`addon-search`、`addon-unicode11`、`addon-web-links` |
+| SSH / SFTP | `ssh2`                                          | `^1.17.0`              | SSH2 协议、PTY Shell 与 SFTP 子系统（构建保持 external）                                        |
+| 状态管理   | Zustand                                         | `^5.0.0`               | 终端标签、连接、密钥、设置、主题、网速与 GPU 状态                                               |
+| 本地存储   | Node.js `node:sqlite` 与 Electron `safeStorage` | 内置                   | `messh.sqlite3` 存储应用配置，凭据字段加密                                                      |
+| 测试与打包 | Vitest / `electron-builder`                     | `^4.1.10` / `^26.0.12` | 单元测试与三平台安装包构建                                                                      |
 
 ### 2.2 进程与通信架构
 
@@ -82,6 +82,7 @@ MeSSH/
 ├── src/
 │   ├── shared/
 │   │   ├── gpu.ts                            GPU 状态契约
+│   │   ├── store.ts                          连接、分组、密钥公开信息、主题与偏好契约
 │   │   └── terminal.ts                       终端帧结构与 1 MiB 粘贴上限
 │   ├── main/
 │   │   ├── index.ts                          主进程入口、窗口材质与安全策略
@@ -101,7 +102,8 @@ MeSSH/
 │   │       ├── known-hosts.ts                OpenSSH known_hosts 解析/匹配/原子写回（+ .test.ts）
 │   │       ├── host-key-verification.ts      主机密钥决策编排（+ verification/handshake 测试）
 │   │       ├── local-network-privacy.ts      macOS 本地网络隐私 UDP 预检（+ .test.ts）
-│   │       └── store.service.ts              配置持久化与原子写回（+ .test.ts）
+│   │       ├── store-database.ts             SQLite 建表、版本检查与事务
+│   │       └── store.service.ts              配置读写与系统凭据保护（+ .test.ts）
 │   ├── preload/
 │   │   ├── index.ts                          window.api 白名单桥接
 │   │   └── index.d.ts                        渲染进程全局类型声明
@@ -136,7 +138,7 @@ MeSSH/
 ### 4.1 连接管理、密钥库与本地持久化
 
 - **连接模型**：使用 `keyId` 引用主进程托管密钥，不再持久化本地私钥路径；建立密钥连接时仅在主进程通过 `storeService.getKeyWithPrivate(keyId)` 解出原文交给 `ssh2`。`store:getKeys` 仅返回脱敏 `KeyInfo`，不包含 `privateKeyRaw`。
-- **原子持久化**：`StoreService` 将全量数据写入同目录 `messh-config.enc.tmp`（权限 `0o600`）并 `renameSync` 原子替换后才提交内存状态；任何写盘失败都向上抛错并在 UI 提示。
+- **配置持久化**由主进程的 `StoreService` 负责。SQLite 使用参数绑定、外键和排序事务。首次启动创建空库与默认分组，旧文件保持原样。详见 [SQLite 存储方案](sqlite-storage.md)。
 - **快速连接**：`parseQuickConnect` 支持 `user@host`、`user@host:port`、`user@[IPv6]` 与 `user@[IPv6]:port`；完全匹配已有连接时直接建立会话，否则预填新建连接表单。
 - **连接可靠性**：
   - 从 TCP 建连阶段登记 pending attempt；同 ID 新连接立即取消旧尝试，握手前 `error`/`end`/`close` 明确结算不挂起。
@@ -200,7 +202,7 @@ MeSSH/
 
 ### 4.6 八套透明液态玻璃主题
 
-- 保留原有 8 套主题 ID、循环顺序、`messh-theme` 存储键及三套内置等宽字体（详见 [主题系统文档](theme-system.md)）。
+- 主题选择保存在 `settings.theme`。保留原有 8 套主题 ID、循环顺序及三套内置等宽字体（详见 [主题系统文档](theme-system.md)）。
 - **系统层**：`src/main/index.ts` 的 `configureWindowMaterial` 在 macOS 启用 `setVibrancy('under-window')`、Windows 11（Build `>= 22621`）启用 `setBackgroundMaterial('acrylic')` 并将窗口底色设为 `#00000000`，不全平台强开 `transparent: true`；监听 `nativeTheme` 在开启“减弱透明度”或“高对比度”时即时撤除系统材质并通知渲染进程切回实色。
 - **渲染层**：全窗共用一层景深底图与玻璃衬底（`theme.css`）；`getTerminalTheme(mode)` 返回稳定引用的透明背景色板（`${background}00`）供 `allowTransparency: true` 下的 xterm 使用，避免 DOM 与 WebGL 重复染色；反色、选区、ANSI 16 色与字形保持实色清晰。
 
@@ -216,19 +218,19 @@ MeSSH/
 - **SSH 主机密钥验证（`known-hosts.ts` + `host-key-verification.ts` + `HostKeyPromptModal`）**：
   - 兼容标准 `~/.ssh/known_hosts`（明文、`[host]:port`、`|1|salt|hmac` 哈希条目、通配符 `*`/`?`/`!`、`@revoked` 与 `@cert-authority`）。
   - 已匹配静默放行；`@revoked` 直接拒绝；未知主机与同算法密钥变更必须弹窗确认（首次默认聚焦“接受并保存”，变更默认聚焦“拒绝”）；`90 秒`超时或读取失败均按失败关闭处理（绝不静默信任）；写入使用临时文件原子替换并保持既有权限，同算法覆盖、多主机行仅摘除目标主机。
-- 密钥托管列表脱敏返回；配置原子落盘且权限 `0o600`。
+- 密钥列表只查询公开信息。密码、私钥和私钥口令由系统 `safeStorage` 加密后写入。新建 SQLite 文件时在支持 POSIX 权限的平台请求 `0o600`。
 
 ### 5.2 已知安全边界与技术债务
 
-| 项目                | 当前事实                                                                                                                        | 后续方向                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| 本地配置加密        | `messh-config.enc` 使用硬编码派生口令与 salt 的 AES-256-CBC，无独立完整性认证，不可防离线解密                                   | 确定 Linux 降级、旧文件迁移与留空语义后迁至 `safeStorage` |
-| renderer 凭据可见性 | 连接查询与表单编辑仍会将密码和 passphrase 传入 renderer                                                                         | 改为凭据引用与主进程直连                                  |
-| BrowserWindow 沙箱  | 当前为 `sandbox: false`                                                                                                         | 评估 preload 与依赖兼容后启用 `sandbox: true`             |
-| IPC 参数校验        | 已有 TypeScript 契约，剪贴板/GPU/帧确认已做边界校验，但尚未全通道统一 schema 校验                                               | 在主进程 IPC 边界引入集中校验                             |
-| 输出流控确认点      | 确认点是“xterm 已解析”而非“屏幕物理点亮”                                                                                        | 极端场景绘制可能略滞后于解析，当前不阻塞                  |
-| SFTP 并发进度       | 每个 session 共享单个进度展示状态                                                                                               | 后续如需并行传输可引入 `transferId` 与任务列表            |
-| 开发工具依赖审计    | 生产依赖 `npm audit --omit=dev` 为 **0 漏洞**；全量开发依赖审计报告 38 项（位于 `electron-builder` / `vite` / `vitest` 传递链） | 按可达性分批评估，不盲目运行宽泛 `npm audit fix`          |
+| 项目                | 当前事实                                                                                                                        | 后续方向                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| 本地配置加密        | SQLite 中主机、用户名等元数据可读。跨系统账户复制数据库后，凭据可能无法解密                                                     | 备份时保护数据库和原始私钥                       |
+| renderer 凭据可见性 | 连接查询与表单编辑仍会将密码和 passphrase 传入 renderer                                                                         | 改为凭据引用与主进程直连                         |
+| BrowserWindow 沙箱  | 当前为 `sandbox: false`                                                                                                         | 评估 preload 与依赖兼容后启用 `sandbox: true`    |
+| IPC 参数校验        | 已有 TypeScript 契约，剪贴板/GPU/帧确认已做边界校验，但尚未全通道统一 schema 校验                                               | 在主进程 IPC 边界引入集中校验                    |
+| 输出流控确认点      | 确认点是“xterm 已解析”而非“屏幕物理点亮”                                                                                        | 极端场景绘制可能略滞后于解析，当前不阻塞         |
+| SFTP 并发进度       | 每个 session 共享单个进度展示状态                                                                                               | 后续如需并行传输可引入 `transferId` 与任务列表   |
+| 开发工具依赖审计    | 生产依赖 `npm audit --omit=dev` 为 **0 漏洞**；全量开发依赖审计报告 38 项（位于 `electron-builder` / `vite` / `vitest` 传递链） | 按可达性分批评估，不盲目运行宽泛 `npm audit fix` |
 
 ---
 

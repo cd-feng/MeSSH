@@ -44,7 +44,11 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
       message.success('已删除密钥')
     } catch (error) {
       console.error('删除密钥失败:', error)
-      message.error('删除密钥失败，请重试')
+      message.error(
+        error instanceof Error && error.message.includes('密钥正在使用')
+          ? '密钥正在使用，请先修改关联的连接'
+          : '删除密钥失败，请重试'
+      )
     }
   }
 
@@ -59,7 +63,7 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
       }
     } catch (error) {
       console.error('导入密钥失败:', error)
-      message.error('导入密钥失败，请检查文件格式或磁盘权限')
+      message.error('导入密钥失败，请检查私钥文件、系统密钥库和数据库写入权限')
     }
   }
 
@@ -73,7 +77,7 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
       message.success('密钥生成成功')
     } catch (error) {
       console.error('生成密钥失败:', error)
-      message.error('生成密钥失败，请重试')
+      message.error('生成密钥失败，请检查系统密钥库和数据库写入权限')
     }
   }
 

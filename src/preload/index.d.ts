@@ -1,5 +1,12 @@
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { GpuStatus } from '../shared/gpu'
+import type {
+  AppSettings,
+  ConnectionPosition,
+  KeyInfo,
+  StoredConnection,
+  StoredGroup
+} from '../shared/store'
 
 interface WindowAPI {
   minimize: () => void
@@ -75,60 +82,18 @@ interface SSHAPI {
   respondHostKey: (requestId: string, decision: 'accept' | 'reject') => void
 }
 
-interface StoredConnection {
-  id: string
-  name: string
-  host: string
-  port: number
-  username: string
-  authType: 'password' | 'key'
-  password?: string
-  keyId?: string
-  passphrase?: string
-  groupId?: string
-  color?: string
-  lastConnectedAt?: number
-  createdAt: number
-}
-
-interface StoredGroup {
-  id: string
-  name: string
-  order: number
-}
-
-interface AppSettings {
-  fontSize: number
-  scrollback: number
-  cursorBlink: boolean
-  connectionTimeout: number
-  keepaliveInterval: number
-  rememberWindowSize?: boolean
-  windowWidth?: number
-  windowHeight?: number
-}
-
-interface KeyInfo {
-  id: string
-  name: string
-  type: 'RSA' | 'ED25519'
-  publicKey: string
-  remark?: string
-  createdAt: number
-}
-
 interface StoreAPI {
   getConnections: () => Promise<StoredConnection[]>
   getConnection: (id: string) => Promise<StoredConnection | undefined>
   saveConnection: (conn: StoredConnection) => Promise<void>
-  saveConnections: (connections: StoredConnection[]) => Promise<void>
+  saveConnectionOrder: (items: ConnectionPosition[]) => Promise<void>
   deleteConnection: (id: string) => Promise<void>
   getGroups: () => Promise<StoredGroup[]>
   saveGroup: (group: StoredGroup) => Promise<void>
-  saveGroups: (groups: StoredGroup[]) => Promise<void>
+  saveGroupOrder: (ids: string[]) => Promise<void>
   deleteGroup: (id: string) => Promise<void>
   getSettings: () => Promise<AppSettings | null>
-  saveSettings: (settings: AppSettings) => Promise<void>
+  saveSettings: (settings: Partial<AppSettings>) => Promise<void>
   getKeys: () => Promise<KeyInfo[]>
   deleteKey: (id: string) => Promise<void>
   generateKeyPair: (type: 'RSA' | 'ED25519', name: string) => Promise<KeyInfo>

@@ -1,25 +1,9 @@
 import { create } from 'zustand'
 
-export interface ConnectionConfig {
-  id: string
-  name: string
-  host: string
-  port: number
-  username: string
-  authType: 'password' | 'key'
-  password?: string
-  keyId?: string
-  passphrase?: string
-  groupId?: string
-  color?: string
-  lastConnectedAt?: number
-  createdAt: number
-}
+import type { StoredConnection, StoredGroup } from '../../../shared/store'
 
-export interface ConnectionGroup {
-  id: string
-  name: string
-  order: number
+export type ConnectionConfig = StoredConnection
+export interface ConnectionGroup extends StoredGroup {
   isExpanded: boolean
 }
 

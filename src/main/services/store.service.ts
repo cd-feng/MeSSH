@@ -1,303 +1,301 @@
-/**
- * 配置持久化服务
- * 使用 Node.js 原生 fs 加密存储连接配置，避免 electron-store ESM 兼容问题
- */
-import { app } from 'electron'
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, unlinkSync } from 'fs'
-import { join } from 'path'
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import {
+  DEFAULT_SETTINGS,
+  isThemeMode,
+  type AppSettings,
+  type ConnectionPosition,
+  type KeyInfo,
+  type StoredConnection,
+  type StoredGroup
+} from '../../shared/store'
+import { openStoreDatabase, transaction } from './store-database'
 
-export interface StoredConnection {
-  id: string
-  name: string
-  host: string
-  port: number
-  username: string
-  authType: 'password' | 'key'
-  password?: string
-  keyId?: string // 替代老的 privateKeyPath
-  passphrase?: string
-  groupId?: string
-  color?: string
-  lastConnectedAt?: number
-  createdAt: number
+export interface KeyEntity extends KeyInfo {
+  privateKeyRaw: string
 }
 
-export interface KeyEntity {
-  id: string
-  name: string
-  type: 'RSA' | 'ED25519'
-  publicKey: string
-  privateKeyRaw: string // 已经在整体 store 文件加密中保证安全
-  remark?: string
-  createdAt: number
-}
+type SecretStorage = Pick<
+  Electron.SafeStorage,
+  'isEncryptionAvailable' | 'getSelectedStorageBackend' | 'encryptString' | 'decryptString'
+>
 
-export interface KeyInfo {
-  id: string
-  name: string
-  type: 'RSA' | 'ED25519'
-  publicKey: string
-  remark?: string
-  createdAt: number
-}
-
-export interface StoredGroup {
-  id: string
-  name: string
-  order: number
-}
-
-export interface AppSettings {
-  fontSize: number
-  scrollback: number
-  cursorBlink: boolean
-  connectionTimeout: number
-  keepaliveInterval: number
-  rememberWindowSize?: boolean
-  windowWidth?: number
-  windowHeight?: number
-}
-
-interface StoreData {
-  connections: StoredConnection[]
-  groups: StoredGroup[]
-  keys?: KeyEntity[]
-  settings?: AppSettings
-}
-
-// AES-256-CBC 加密/解密工具
-const ENCRYPTION_KEY = 'messh-encryption-key-v1'
-const ALGORITHM = 'aes-256-cbc'
-
-function deriveKey(password: string): Buffer {
-  return scryptSync(password, 'messh-salt', 32)
-}
-
-function encrypt(text: string): string {
-  const key = deriveKey(ENCRYPTION_KEY)
-  const iv = randomBytes(16)
-  const cipher = createCipheriv(ALGORITHM, key, iv)
-  let encrypted = cipher.update(text, 'utf8', 'hex')
-  encrypted += cipher.final('hex')
-  return iv.toString('hex') + ':' + encrypted
-}
-
-function decrypt(encryptedText: string): string {
-  const key = deriveKey(ENCRYPTION_KEY)
-  const [ivHex, encrypted] = encryptedText.split(':')
-  const iv = Buffer.from(ivHex, 'hex')
-  const decipher = createDecipheriv(ALGORITHM, key, iv)
-  let decrypted = decipher.update(encrypted, 'hex', 'utf8')
-  decrypted += decipher.final('utf8')
-  return decrypted
-}
+type Row = Record<string, SQLOutputValue>
 
 export function toKeyInfo(key: KeyEntity): KeyInfo {
+  const { id, name, type, publicKey, remark, createdAt } = key
+  return { id, name, type, publicKey, ...(remark === undefined ? {} : { remark }), createdAt }
+}
+
+function readKeyInfo(row: Row): KeyInfo {
   return {
-    id: key.id,
-    name: key.name,
-    type: key.type,
-    publicKey: key.publicKey,
-    ...(key.remark === undefined ? {} : { remark: key.remark }),
-    createdAt: key.createdAt
+    id: row.id as string,
+    name: row.name as string,
+    type: row.type as KeyInfo['type'],
+    publicKey: row.public_key as string,
+    ...(row.remark === null ? {} : { remark: row.remark as string }),
+    createdAt: row.created_at as number
   }
 }
 
-class StoreService {
-  private filePath: string
-  private data: StoreData
+export class StoreService {
+  private readonly db: DatabaseSync
+  private closed = false
 
-  constructor() {
-    const userDataPath = app.getPath('userData')
-    // 确保目录存在
-    if (!existsSync(userDataPath)) {
-      mkdirSync(userDataPath, { recursive: true })
-    }
-    this.filePath = join(userDataPath, 'messh-config.enc')
-    this.data = this.loadFromDisk()
+  constructor(
+    userData: string,
+    private readonly storage: SecretStorage
+  ) {
+    this.db = openStoreDatabase(userData)
   }
 
-  private getDefaultData(): StoreData {
+  close(): void {
+    if (this.closed) return
+    this.db.close()
+    this.closed = true
+  }
+
+  // Linux 的 basic_text 不能提供系统凭据保护。失败时阻止写入，禁止回退明文。
+  private checkStorage(): void {
+    if (
+      !this.storage.isEncryptionAvailable() ||
+      (process.platform === 'linux' &&
+        ['basic_text', 'unknown'].includes(this.storage.getSelectedStorageBackend()))
+    ) {
+      throw new Error('系统密钥库不可用，请先启用并解锁系统密钥库。')
+    }
+  }
+
+  private encrypt(value: string): Buffer {
+    this.checkStorage()
+    return this.storage.encryptString(value)
+  }
+
+  private decrypt(value: SQLOutputValue): string {
+    if (!(value instanceof Uint8Array)) throw new Error('凭据格式错误')
+    this.checkStorage()
+    return this.storage.decryptString(Buffer.from(value))
+  }
+
+  private readConnection(row: Row): StoredConnection {
     return {
-      connections: [],
-      groups: [{ id: 'default', name: '默认分组', order: 0 }],
-      keys: []
+      id: row.id as string,
+      name: row.name as string,
+      host: row.host as string,
+      port: row.port as number,
+      username: row.username as string,
+      authType: row.auth_type as StoredConnection['authType'],
+      groupId: row.group_id as string,
+      createdAt: row.created_at as number,
+      ...(row.password === null ? {} : { password: this.decrypt(row.password) }),
+      ...(row.passphrase === null ? {} : { passphrase: this.decrypt(row.passphrase) }),
+      ...(row.key_id === null ? {} : { keyId: row.key_id as string }),
+      ...(row.color === null ? {} : { color: row.color as string }),
+      ...(row.last_connected_at === null
+        ? {}
+        : { lastConnectedAt: row.last_connected_at as number })
     }
   }
-
-  private loadFromDisk(): StoreData {
-    try {
-      if (existsSync(this.filePath)) {
-        const encrypted = readFileSync(this.filePath, 'utf8')
-        const decrypted = decrypt(encrypted)
-        return JSON.parse(decrypted)
-      }
-    } catch (err) {
-      console.error('加载配置文件失败，使用默认配置:', err)
-    }
-    return this.getDefaultData()
-  }
-
-  private saveToDisk(data: StoreData): void {
-    const tempPath = `${this.filePath}.tmp`
-    try {
-      const json = JSON.stringify(data, null, 2)
-      const encrypted = encrypt(json)
-      writeFileSync(tempPath, encrypted, { encoding: 'utf8', mode: 0o600 })
-      renameSync(tempPath, this.filePath)
-    } catch (err) {
-      try {
-        if (existsSync(tempPath)) unlinkSync(tempPath)
-      } catch (cleanupError) {
-        console.error('清理临时配置文件失败:', cleanupError)
-      }
-      console.error('保存配置文件失败:', err)
-      throw err
-    }
-  }
-
-  private updateData(update: (data: StoreData) => void): void {
-    const nextData: StoreData = {
-      connections: this.data.connections.map((connection) => ({ ...connection })),
-      groups: this.data.groups.map((group) => ({ ...group })),
-      ...(this.data.keys ? { keys: this.data.keys.map((key) => ({ ...key })) } : {}),
-      ...(this.data.settings ? { settings: { ...this.data.settings } } : {})
-    }
-    update(nextData)
-    this.saveToDisk(nextData)
-    this.data = nextData
-  }
-
-  // ===== 连接管理 =====
 
   getConnections(): StoredConnection[] {
-    return this.data.connections
+    return this.db
+      .prepare('SELECT * FROM connections ORDER BY sort_order, rowid')
+      .all()
+      .map((row) => this.readConnection(row))
   }
 
   getConnection(id: string): StoredConnection | undefined {
-    return this.data.connections.find((c) => c.id === id)
+    const row = this.db.prepare('SELECT * FROM connections WHERE id = ?').get(id)
+    return row && this.readConnection(row)
   }
 
   saveConnection(conn: StoredConnection): void {
-    this.updateData((data) => {
-      const index = data.connections.findIndex((connection) => connection.id === conn.id)
-      if (index >= 0) {
-        data.connections[index] = { ...conn }
-      } else {
-        data.connections.push({ ...conn })
-      }
-    })
-  }
-
-  saveConnections(connections: StoredConnection[]): void {
-    this.updateData((data) => {
-      data.connections = connections.map((connection) => ({ ...connection }))
-    })
+    const keyAuth = conn.authType === 'key'
+    const password = !keyAuth && conn.password !== undefined ? this.encrypt(conn.password) : null
+    const passphrase =
+      keyAuth && conn.passphrase !== undefined ? this.encrypt(conn.passphrase) : null
+    // 编辑不改变位置、创建时间或主进程记录的最近连接时间。
+    this.db
+      .prepare(
+        `
+      INSERT INTO connections (
+        id, name, host, port, username, auth_type, password, key_id, passphrase, group_id,
+        color, last_connected_at, created_at, sort_order
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM connections))
+      ON CONFLICT(id) DO UPDATE SET
+        name=excluded.name, host=excluded.host, port=excluded.port, username=excluded.username,
+        auth_type=excluded.auth_type, password=excluded.password, key_id=excluded.key_id,
+        passphrase=excluded.passphrase, group_id=excluded.group_id, color=excluded.color
+    `
+      )
+      .run(
+        conn.id,
+        conn.name,
+        conn.host,
+        conn.port,
+        conn.username,
+        conn.authType,
+        password,
+        keyAuth ? (conn.keyId ?? null) : null,
+        passphrase,
+        conn.groupId ?? 'default',
+        conn.color ?? null,
+        conn.lastConnectedAt ?? null,
+        conn.createdAt
+      )
   }
 
   deleteConnection(id: string): void {
-    this.updateData((data) => {
-      data.connections = data.connections.filter((connection) => connection.id !== id)
-    })
+    this.db.prepare('DELETE FROM connections WHERE id = ?').run(id)
   }
 
-  updateLastConnected(id: string): void {
-    if (!this.data.connections.some((connection) => connection.id === id)) return
-    this.updateData((data) => {
-      const connection = data.connections.find((item) => item.id === id)
-      if (connection) connection.lastConnectedAt = Date.now()
-    })
+  updateLastConnected(host: string, port: number, username: string): void {
+    this.db
+      .prepare(
+        `
+      UPDATE connections SET last_connected_at = ? WHERE id = (
+        SELECT id FROM connections WHERE host = ? AND port = ? AND username = ?
+        ORDER BY sort_order, rowid LIMIT 1
+      )
+    `
+      )
+      .run(Date.now(), host, port, username)
   }
 
-  // ===== 分组管理 =====
+  // 拖拽只更新位置和分组，不接收或重写任何凭据。旧快照、重复 ID 均回滚。
+  saveConnectionOrder(items: ConnectionPosition[]): void {
+    transaction(this.db, () => {
+      const count = this.db.prepare('SELECT COUNT(*) AS n FROM connections').get()?.n
+      if (count !== items.length || new Set(items.map((item) => item.id)).size !== count) {
+        throw new Error('连接列表已变化，请重新加载。')
+      }
+      const update = this.db.prepare(
+        'UPDATE connections SET group_id = ?, sort_order = ? WHERE id = ?'
+      )
+      items.forEach(({ id, groupId }, index) => {
+        if (!update.run(groupId ?? 'default', index, id).changes) throw new Error('连接不存在')
+      })
+    })
+  }
 
   getGroups(): StoredGroup[] {
-    return this.data.groups
+    return this.db
+      .prepare('SELECT id, name, sort_order FROM connection_groups ORDER BY sort_order, rowid')
+      .all()
+      .map((row) => ({
+        id: row.id as string,
+        name: row.name as string,
+        order: row.sort_order as number
+      }))
   }
 
   saveGroup(group: StoredGroup): void {
-    this.updateData((data) => {
-      const index = data.groups.findIndex((item) => item.id === group.id)
-      if (index >= 0) {
-        data.groups[index] = { ...group }
-      } else {
-        data.groups.push({ ...group })
-      }
-    })
+    this.db
+      .prepare(
+        `
+      INSERT INTO connection_groups (id, name, sort_order) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name, sort_order=excluded.sort_order
+    `
+      )
+      .run(group.id, group.name, group.id === 'default' ? 0 : group.order)
   }
 
-  saveGroups(groups: StoredGroup[]): void {
-    this.updateData((data) => {
-      data.groups = groups.map((group) => ({ ...group }))
+  saveGroupOrder(ids: string[]): void {
+    transaction(this.db, () => {
+      const count = this.db.prepare('SELECT COUNT(*) AS n FROM connection_groups').get()?.n
+      if (ids[0] !== 'default' || count !== ids.length || new Set(ids).size !== count) {
+        throw new Error('分组列表已变化，请重新加载。')
+      }
+      const update = this.db.prepare('UPDATE connection_groups SET sort_order = ? WHERE id = ?')
+      ids.forEach((id, index) => {
+        if (!update.run(index, id).changes) throw new Error('分组不存在')
+      })
     })
   }
 
   deleteGroup(id: string): void {
-    if (id === 'default') return
-    this.updateData((data) => {
-      data.groups = data.groups.filter((group) => group.id !== id)
-      data.connections = data.connections.map((connection) =>
-        connection.groupId === id ? { ...connection, groupId: 'default' } : connection
-      )
-    })
+    // 外键的 ON DELETE SET DEFAULT 在同一条语句中完成连接归组。
+    if (id !== 'default') this.db.prepare('DELETE FROM connection_groups WHERE id = ?').run(id)
   }
-
-  // ===== 设置管理 =====
 
   getSettings(): AppSettings | null {
-    return this.data.settings || null
-  }
-
-  saveSettings(settings: AppSettings): void {
-    this.updateData((data) => {
-      data.settings = { ...settings }
-    })
+    const row = this.db.prepare('SELECT * FROM settings WHERE id = 1').get()
+    if (!row) return null
+    return {
+      fontSize: row.font_size as number,
+      scrollback: row.scrollback as number,
+      cursorBlink: Boolean(row.cursor_blink),
+      connectionTimeout: row.connection_timeout as number,
+      keepaliveInterval: row.keepalive_interval as number,
+      rememberWindowSize: Boolean(row.remember_window_size),
+      ...(row.window_width === null ? {} : { windowWidth: row.window_width as number }),
+      ...(row.window_height === null ? {} : { windowHeight: row.window_height as number }),
+      ...(isThemeMode(row.theme) ? { theme: row.theme } : {})
+    }
   }
 
   updateSettings(partial: Partial<AppSettings>): void {
-    this.updateData((data) => {
-      data.settings = {
-        fontSize: 14,
-        scrollback: 10000,
-        cursorBlink: true,
-        connectionTimeout: 20,
-        keepaliveInterval: 30,
-        rememberWindowSize: false,
-        ...data.settings,
-        ...partial
-      }
-    })
+    const settings = { ...DEFAULT_SETTINGS, ...this.getSettings(), ...partial }
+    if (settings.theme !== undefined && !isThemeMode(settings.theme)) throw new Error('未知的主题')
+    this.db
+      .prepare(
+        `
+      INSERT OR REPLACE INTO settings (
+        id, font_size, scrollback, cursor_blink, connection_timeout, keepalive_interval,
+        remember_window_size, window_width, window_height, theme
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `
+      )
+      .run(
+        settings.fontSize,
+        settings.scrollback,
+        Number(settings.cursorBlink),
+        settings.connectionTimeout,
+        settings.keepaliveInterval,
+        Number(settings.rememberWindowSize ?? false),
+        settings.windowWidth ?? null,
+        settings.windowHeight ?? null,
+        settings.theme ?? null
+      )
   }
 
-  // ===== 密钥管理 =====
-
   getKeys(): KeyInfo[] {
-    return (this.data.keys || []).map(toKeyInfo)
+    return this.db
+      .prepare('SELECT id, name, type, public_key, remark, created_at FROM ssh_keys ORDER BY rowid')
+      .all()
+      .map(readKeyInfo)
   }
 
   getKeyWithPrivate(id: string): KeyEntity | undefined {
-    return (this.data.keys || []).find((k) => k.id === id)
+    const row = this.db.prepare('SELECT * FROM ssh_keys WHERE id = ?').get(id)
+    return row && { ...readKeyInfo(row), privateKeyRaw: this.decrypt(row.private_key) }
   }
 
   saveKey(key: KeyEntity): void {
-    this.updateData((data) => {
-      if (!data.keys) data.keys = []
-      const index = data.keys.findIndex((item) => item.id === key.id)
-      if (index >= 0) {
-        data.keys[index] = { ...key }
-      } else {
-        data.keys.push({ ...key })
-      }
-    })
+    this.db
+      .prepare(
+        `
+      INSERT INTO ssh_keys (id, name, type, public_key, private_key, remark, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name, type=excluded.type,
+        public_key=excluded.public_key, private_key=excluded.private_key, remark=excluded.remark
+    `
+      )
+      .run(
+        key.id,
+        key.name,
+        key.type,
+        key.publicKey,
+        this.encrypt(key.privateKeyRaw),
+        key.remark ?? null,
+        key.createdAt
+      )
   }
 
   deleteKey(id: string): void {
-    if (!this.data.keys) return
-    this.updateData((data) => {
-      data.keys = (data.keys || []).filter((key) => key.id !== id)
-    })
+    if (this.db.prepare('SELECT 1 FROM connections WHERE key_id = ? LIMIT 1').get(id)) {
+      throw new Error('密钥正在使用，请先修改关联的连接。')
+    }
+    this.db.prepare('DELETE FROM ssh_keys WHERE id = ?').run(id)
   }
 }
-
-export const storeService = new StoreService()

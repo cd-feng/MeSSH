@@ -6,6 +6,8 @@
 
 ## ADR-001：保留 xterm.js 6 与原生 `fs` + `crypto`，不更换终端引擎或引入 `electron-store`
 
+> 其中的配置存储决策已由 ADR-007 取代。终端引擎决策继续生效。
+
 - **状态**：已采纳（2026-09-16 确认，2026-12-26 复核）
 - **背景**：终端流畅度排查曾讨论是否替换 xterm.js；持久化层曾评估 `electron-store` v10+。
 - **决策**：
@@ -90,3 +92,13 @@
   1. **SFTP 右侧停靠分栏**：与终端容器同级 flex，展开让出宽度、由终端 `ResizeObserver` 自动 `fit`（不手工补测），`sftp-panel-geometry.ts` 保证不溢出且终端至少留 `280px`；首次打开按 `realpath('.')` 进入登录主目录。曾被否决的“浮层覆盖终端”方案不得回退。
   2. **SSH 主机密钥验证不可降级**：与 `~/.ssh/known_hosts` 互通，支持明文、哈希、通配符与 `@revoked`；未知/变更必须确认，变更默认聚焦“拒绝”；读取失败按未知处理，90 秒超时按拒绝处理，绝不静默放行。
   3. **macOS 显式中文菜单与本地网络隐私**：`menu-template.ts` 显式提供中文标签并由单测禁止 `close`/`reload`/`forceReload`/`zoomIn`/`zoomOut`/`resetZoom`（防止抢占 `Cmd+W`/`Cmd+R` 或破坏字符网格）；`afterPack` 写入专属 Mach-O `LC_UUID` 并保留 `NSLocalNetworkUsageDescription` 与 UDP discard 权限预检。
+
+---
+
+## ADR-007 使用 SQLite 存储配置，由系统保护凭据
+
+2026-12-26 采纳，取代 ADR-001 中的文件持久化方案。
+
+旧版在每次修改时重写整份文件，主题另存于浏览器。新版由 Electron 主进程统一使用 `node:sqlite` 和 `safeStorage`，支持按记录更新、批量排序回滚和关联约束。无需新增 SQLite 原生依赖。
+
+新库从默认分组开始，旧版数据不导入，原文件保留。跨系统账户恢复时可能需要重新设置凭据。表结构、凭据边界和验证方法见 [SQLite 存储方案](../sqlite-storage.md)。
