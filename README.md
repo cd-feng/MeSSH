@@ -28,7 +28,6 @@ MeSSH 是一款跨平台 SSH 客户端桌面应用，基于 Electron 44、React 
 
 点击工具栏 **AI**，输入 `@` 可指定已保存的会话或当前终端。试试「列出我的最近五个会话」或「登录测试机，逐个重启正在运行的 Docker 容器，失败就停」。登录和信任提示交给本机窗口处理。执行前请核对目标、命令和变更清单。停止助手后，已经发给服务器的操作可能仍在运行。
 
-请勿把密码或私钥发给模型。确认分享终端内容前先检查敏感信息。对话只在内存中保留，操作状态在本机保留 7 天，API Key 由系统密钥库保护。详见 [AI 使用说明](doc/ai-assistant.md) 与 [10 类工具、72 个动作](doc/ai-tools-catalog.md)。
 
 ## 技术栈与运行要求
 
@@ -78,11 +77,11 @@ npm run verify
 
 运行 `npm run dist` 后，双击 `dist/messh-<版本>-setup.exe`。安装向导默认仅为当前用户安装。也可以选择为所有用户安装，Windows 会请求管理员授权。随后可浏览或输入安装目录，确认后再安装。请选择专用于 MeSSH 的目录。
 
-如果安装程序提示无法写入，请检查目标目录权限。项目目录受限时，也可将安装包复制到个人下载目录再打开。详见 [Windows 打包与验收](doc/development-and-release.md#44-windows-打包与验收)。
+如果安装程序提示无法写入，请检查目标目录权限。项目目录受限时，也可将安装包复制到个人下载目录再打开。
 
 ### 版本与升级
 
-提交代码后使用 `npm run push` 推送到 `origin/main`。每批新增提交递增一个补丁号，已手动升版时保留指定版本。普通 Git 推送由 GitHub Actions 补交版本，详见 [版本号管理](doc/development-and-release.md#42-打包关键注意事项必读)。
+提交代码后使用 `npm run push` 推送到 `origin/main`。每批新增提交递增一个补丁号，已手动升版时保留指定版本。
 
 同一 Windows 账户正常覆盖安装会沿用 `%APPDATA%\MeSSH\messh.sqlite3`。升级前可退出程序并备份整个 MeSSH 用户数据目录。跨机器或更换账户时，系统密钥库保护的凭据可能需要重新设置。
 
@@ -97,19 +96,3 @@ npm run verify
 | 全选 / 清屏           | `Cmd+A` / `Cmd+K`             | 右键菜单或终端指令（`Ctrl+A` 保留给远端行首）                                        |
 | 远端历史反向搜索      | `Ctrl+R`                      | `Ctrl+R`（生产环境保留，不触发页面刷新）                                             |
 | 关闭文件管理面板      | `Esc`（仅焦点在面板内时生效） | `Esc`（仅焦点在面板内时生效）                                                        |
-
-## 已知安全边界
-
-- **本地配置**保存在 Electron 用户数据目录的 `messh.sqlite3` 中。首次启动使用空库和默认分组，旧版 `messh-config.enc` 和浏览器主题值原样保留，不导入。密码、私钥、私钥口令经系统 `safeStorage` 加密后写入。主机名、用户名等元数据明文存储。详见 [SQLite 存储方案](doc/sqlite-storage.md)。
-- **SSH 主机密钥验证**：已接入握手流程并与 `~/.ssh/known_hosts` 互通，未知与变更密钥必须经用户确认，超时（90 秒）和 `@revoked` 默认拒绝。
-- **渲染进程边界**：首页和会话管理列表只查询元数据，编辑单条会话时密码与私钥口令仍会进入渲染进程，BrowserWindow 当前为 `sandbox: false`，IPC 尚未统一接入运行时 schema 校验。详情见 [系统架构与设计](doc/design.md#5-安全设计与已知边界)。
-
-## 文档导航
-
-完整索引见 [doc/README.md](doc/README.md)。
-
-- [AI 使用说明](doc/ai-assistant.md) · [工具与权限目录](doc/ai-tools-catalog.md) · [分阶段验证](doc/ai-validation.md)
-- **架构与功能**：[系统架构与当前设计](doc/design.md)
-- **视觉与主题**：[主题系统与液态玻璃设计](doc/theme-system.md) · [内置等宽字体说明](src/renderer/src/assets/fonts/README.md)
-- **开发与发布**：[开发、构建、基准与发布手册](doc/development-and-release.md) · [单终端回环基准工具](tools/terminal-bench/README.md)
-- **决策与验收**：[架构决策记录（ADR）](doc/decisions/README.md) · [2026-12-26 终端体验改造验收报告](doc/terminal-experience-validation.md)
