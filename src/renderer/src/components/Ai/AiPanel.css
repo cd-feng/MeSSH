@@ -76,7 +76,8 @@
   font-size: 12px;
   border-bottom: 1px solid var(--glass-seam);
 }
-.ai-context > span,
+.ai-context > span:not(.anticon),
+.ai-target,
 .ai-thread-item span:last-child,
 .ai-model {
   flex: 1;
@@ -84,6 +85,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+.ai-context .ai-target .ant-select-selector {
+  padding-inline: 2px 12px;
 }
 .ai-resizer {
   flex-shrink: 0;
@@ -230,6 +234,8 @@
   color: var(--accent-color);
 }
 .ai-step summary small {
+  flex-shrink: 0;
+  white-space: nowrap;
   margin-left: auto;
   font-size: 11px;
   color: var(--text-secondary);

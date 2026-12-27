@@ -355,7 +355,11 @@ if (!gotTheLock) {
     registerStoreHandlers(storeService, notifyChange)
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
-    resetAssistant = registerAiHandlers(storeService, () => mainWindow)
+    resetAssistant = registerAiHandlers(
+      storeService,
+      () => mainWindow,
+      () => notifyChange('connections')
+    )
 
     registerWindowHandlers({
       main: () => mainWindow,

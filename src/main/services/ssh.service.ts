@@ -29,12 +29,26 @@ export interface SftpFileItem {
   permissions: number | undefined
 }
 
+interface SessionTarget {
+  connectionId?: string
+  host: string
+  port: number
+  username: string
+}
+
+export interface SessionDescription extends SessionTarget {
+  connected: boolean
+  shellReady: boolean
+}
+
 export interface SSHSessionInfo {
   id: string
   client: Client
   shell: ClientChannel | null
   connected: boolean
   input?: TerminalInputFlow
+  target: SessionTarget
+  owner?: symbol
 }
 
 // 扩展接口：挂载 SFTP 对象
@@ -48,6 +62,7 @@ interface SSHConnectionAttempt {
   socket?: Socket
   client?: Client
   cancelled: boolean
+  owner?: symbol
 }
 
 /** 等待用户确认主机密钥的请求 */
@@ -72,11 +87,11 @@ const TCP_TRANSIENT_RETRY_DELAYS_MS = [250, 750]
 const MACOS_LOCAL_NETWORK_RETRY_DELAYS_MS = [250, 750, 1500, 2500, 4000]
 const TCP_TRANSIENT_ERROR_CODES = new Set(['EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'])
 
-export interface SSHConnectParams {
+export interface SSHConnectParams extends SessionTarget {
   sessionId: string
-  host: string
-  port: number
-  username: string
+  /** 由主进程指定，仅可撤销该次登录拥有的资源。 */
+  owner?: symbol
+  onStage?: (text: string) => void
   authType: 'password' | 'key'
   password?: string
   keyId?: string
@@ -96,6 +111,7 @@ export class SSHService {
   /** 远端关闭后网络资源立即释放，尚未送完的屏幕输出仍按原会话接收 ACK。 */
   private readonly outputs = new Map<string, TerminalOutputPump>()
   private shellOpenPromises: Map<string, Promise<{ success: boolean; error?: string }>> = new Map()
+  private readonly shellWaiters = new WeakMap<SSHSessionInfo, Set<(ready: boolean) => void>>()
   private connectionAttempts: Map<string, SSHConnectionAttempt> = new Map()
   /** 等待用户确认主机密钥的请求，按 requestId 索引 */
   private pendingHostKeyPrompts: Map<string, PendingHostKeyPrompt> = new Map()
@@ -288,6 +304,15 @@ export class SSHService {
       return { success: false, error: '不支持的认证方式' }
     }
 
+    // 应用发起的登录使用独立 ID。重复请求不能抢占已有的手动连接。
+    if (
+      params.owner &&
+      (this.sessions.has(sessionId) ||
+        this.outputs.has(sessionId) ||
+        this.connectionAttempts.has(sessionId))
+    ) {
+      return { success: false, error: '连接标识已在使用，请重新连接' }
+    }
     this.cancelConnectionAttempt(sessionId)
     if (this.sessions.has(sessionId) || this.outputs.has(sessionId)) {
       this.disconnect(sessionId)
@@ -295,7 +320,7 @@ export class SSHService {
     this.pendingTerminalSizes.delete(sessionId)
 
     const readyTimeoutMs = timeout ? timeout * 1000 : 20000
-    const attempt: SSHConnectionAttempt = { cancelled: false }
+    const attempt: SSHConnectionAttempt = { cancelled: false, owner: params.owner }
     this.connectionAttempts.set(sessionId, attempt)
     const isMacOSLocalNetworkTarget =
       process.platform === 'darwin' && isLikelyLocalNetworkHost(host)
@@ -352,10 +377,12 @@ export class SSHService {
       const client = new Client()
       attempt.client = client
       let settled = false
+      let onStage = params.onStage
 
       const settle = (result: ConnectResult | Promise<ConnectResult>): void => {
         if (settled) return
         settled = true
+        onStage = undefined
         login = undefined
         retryAfterTrust = undefined
         if (this.connectionAttempts.get(sessionId) === attempt) {
@@ -396,6 +423,8 @@ export class SSHService {
           port,
           hostKey,
           askUser: (prompt) => {
+            if (!isCurrent()) return Promise.resolve('reject')
+            onStage?.('等待核对服务器主机指纹')
             if (!isCurrent()) return Promise.resolve('reject')
             prompted = true
             return this.requestHostKeyDecision({ sessionId, ...prompt })
@@ -475,6 +504,8 @@ export class SSHService {
 
       const sessionInfo: SSHSessionInfo = {
         id: sessionId,
+        target: { connectionId: params.connectionId, host, port, username },
+        owner: params.owner,
         client,
         shell: null,
         connected: false
@@ -501,6 +532,7 @@ export class SSHService {
         }
         if (this.sessions.get(sessionId) === sessionInfo) {
           this.sendToRenderer(`ssh:error:${sessionId}`, message)
+          this.notifyShell(sessionInfo, false)
         }
         if (!sessionInfo.connected) {
           failBeforeReady(message)
@@ -524,6 +556,7 @@ export class SSHService {
         }
         sessionInfo.connected = false
         if (this.sessions.get(sessionId) === sessionInfo) {
+          this.notifyShell(sessionInfo, false)
           this.pendingTerminalSizes.delete(sessionId)
         }
       })
@@ -535,6 +568,56 @@ export class SSHService {
         settle({ success: false, error: (err as Error).message })
       }
     })
+  }
+
+  /** 真实登录时的目标快照，不包含口令、密码、私钥或运行对象。 */
+  describeSession(sessionId: string): SessionDescription | undefined {
+    const session = this.sessions.get(sessionId)
+    if (!session) return undefined
+    return {
+      ...session.target,
+      connected: session.connected,
+      shellReady: this.hasShell(session)
+    }
+  }
+
+  private hasShell(session: SSHSessionInfo): boolean {
+    return (
+      session.connected &&
+      !!session.input &&
+      !!session.shell &&
+      !session.shell.destroyed &&
+      session.shell.writable !== false
+    )
+  }
+
+  /** 只观察渲染端触发的 openShell。按已认证连接对象等待，ID 被复用也不会绑定到新 Shell。 */
+  waitForShell(sessionId: string, signal?: AbortSignal, timeoutMs = 15_000): Promise<boolean> {
+    const session = this.sessions.get(sessionId)
+    if (!session?.connected || signal?.aborted) return Promise.resolve(false)
+    if (this.hasShell(session)) return Promise.resolve(true)
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
+      return Promise.resolve(false)
+    return new Promise((resolve) => {
+      const waiters = this.shellWaiters.get(session) ?? new Set<(ready: boolean) => void>()
+      const cancel = (): void => finish(false)
+      const timer = setTimeout(cancel, timeoutMs)
+      const finish = (ready: boolean): void => {
+        if (!waiters.delete(finish)) return
+        if (!waiters.size) this.shellWaiters.delete(session)
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
+        resolve(ready && this.sessions.get(sessionId) === session && this.hasShell(session))
+      }
+      waiters.add(finish)
+      this.shellWaiters.set(session, waiters)
+      signal?.addEventListener('abort', cancel, { once: true })
+    })
+  }
+
+  private notifyShell(session: SSHSessionInfo, ready: boolean): void {
+    const waiters = this.shellWaiters.get(session)
+    if (waiters) for (const finish of waiters) finish(ready)
   }
 
   /**
@@ -614,9 +697,13 @@ export class SSHService {
             session.client.end()
           })
 
+          this.notifyShell(session, true)
           resolve({ success: true })
         }
       )
+    }).catch((error: unknown) => {
+      if (this.sessions.get(sessionId) === session) this.disconnect(sessionId)
+      return { success: false, error: error instanceof Error ? error.message : '打开 Shell 失败' }
     })
 
     this.shellOpenPromises.set(sessionId, openPromise)
@@ -652,6 +739,7 @@ export class SSHService {
 
   private finishSession(session: SSHSessionInfo): void {
     const sessionId = session.id
+    this.notifyShell(session, false)
     this.dismissHostKeyPrompts(sessionId)
     this.sessions.delete(sessionId)
     this.pendingTerminalSizes.delete(sessionId)
@@ -682,7 +770,13 @@ export class SSHService {
   /**
    * 断开连接
    */
-  disconnect(sessionId: string): void {
+  disconnect(sessionId: string, owner?: symbol): void {
+    if (
+      owner &&
+      this.connectionAttempts.get(sessionId)?.owner !== owner &&
+      this.sessions.get(sessionId)?.owner !== owner
+    )
+      return
     this.cancelConnectionAttempt(sessionId)
     this.dismissHostKeyPrompts(sessionId)
     this.pendingTerminalSizes.delete(sessionId)
@@ -691,6 +785,7 @@ export class SSHService {
     this.outputs.delete(sessionId)
     const session = this.sessions.get(sessionId)
     if (session) {
+      this.notifyShell(session, false)
       session.connected = false
       this.sessions.delete(sessionId)
       session.input?.dispose()

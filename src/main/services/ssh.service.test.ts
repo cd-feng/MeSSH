@@ -53,6 +53,7 @@ function getInternals(): SSHServiceInternals {
 function addConnectedSession(sessionId: string, client: FakeClient): void {
   getInternals().sessions.set(sessionId, {
     id: sessionId,
+    target: { connectionId: 'saved', host: 'example.com', port: 2222, username: 'temporary' },
     client: client as unknown as Client,
     shell: null,
     connected: true
@@ -74,6 +75,103 @@ describe('SSHService.openShell', () => {
   afterEach(() => {
     sshService.disconnectAll()
     vi.useRealTimers()
+  })
+
+  it('只观察已认证连接，收到通道就绪才返回，提前等待不会创建第二个 Shell', async () => {
+    const id = 'attach-observer'
+    const client = new FakeClient()
+    addConnectedSession(id, client)
+    expect(sshService.describeSession(id)).toEqual({
+      connectionId: 'saved',
+      host: 'example.com',
+      port: 2222,
+      username: 'temporary',
+      connected: true,
+      shellReady: false
+    })
+    const delivered = vi.fn()
+    const waiting = sshService.waitForShell(id).then(delivered)
+    vi.advanceTimersByTime(400)
+    expect(client.shell).not.toHaveBeenCalled()
+    const opening = sshService.openShell(id, 80, 24)
+    const concurrent = sshService.waitForShell(id)
+    await Promise.resolve()
+    expect(delivered).not.toHaveBeenCalled()
+    client.shellCallbacks[0](undefined, new FakeShell() as unknown as ClientChannel)
+    await opening
+    await waiting
+    expect(delivered).toHaveBeenCalledExactlyOnceWith(true)
+    await expect(concurrent).resolves.toBe(true)
+    await expect(sshService.waitForShell(id)).resolves.toBe(true)
+    expect(sshService.describeSession(id)?.shellReady).toBe(true)
+    expect(client.shell).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('超时和取消只撤销对应观察器，不断开手动连接或影响其它观察器', async () => {
+    const id = 'wait-signal'
+    const client = new FakeClient()
+    addConnectedSession(id, client)
+    const abort = new AbortController()
+    const cancelled = sshService.waitForShell(id, abort.signal)
+    const timeout = sshService.waitForShell(id, undefined, 50)
+    const survivor = sshService.waitForShell(id)
+    abort.abort()
+    await expect(cancelled).resolves.toBe(false)
+    vi.advanceTimersByTime(51)
+    await expect(timeout).resolves.toBe(false)
+    expect(sshService.isConnected(id)).toBe(true)
+    const opening = sshService.openShell(id, 80, 24)
+    client.shellCallbacks[0](undefined, new FakeShell() as unknown as ClientChannel)
+    await opening
+    await expect(survivor).resolves.toBe(true)
+    await expect(sshService.waitForShell(id, abort.signal)).resolves.toBe(false)
+    expect(client.end).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('断开后相同 ID 的迟到 Channel 只关闭旧通道，不会使新标签提前就绪', async () => {
+    const id = 'reused-wait'
+    const first = new FakeClient()
+    addConnectedSession(id, first)
+    const oldOpen = sshService.openShell(id, 80, 24)
+    const prior = sshService.waitForShell(id)
+    sshService.disconnect(id)
+    await expect(prior).resolves.toBe(false)
+    expect(sshService.describeSession(id)).toBeUndefined()
+    const second = new FakeClient()
+    addConnectedSession(id, second)
+    const nextOpen = sshService.openShell(id, 80, 24)
+    const current = sshService.waitForShell(id)
+    const late = new FakeShell()
+    first.shellCallbacks[0](undefined, late as unknown as ClientChannel)
+    await expect(oldOpen).resolves.toMatchObject({ success: false })
+    expect(late.close).toHaveBeenCalledOnce()
+    expect(sshService.describeSession(id)?.shellReady).toBe(false)
+    second.shellCallbacks[0](undefined, new FakeShell() as unknown as ClientChannel)
+    await nextOpen
+    await expect(current).resolves.toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('Shell 打开失败立即结束等待，服务同步抛错也能清理', async () => {
+    for (const immediate of [false, true]) {
+      const id = 'failed-wait'
+      const client = new FakeClient()
+      addConnectedSession(id, client)
+      if (immediate)
+        client.shell.mockImplementationOnce(() => {
+          throw new Error('failed')
+        })
+      const waiting = sshService.waitForShell(id)
+      const opening = sshService.openShell(id, 80, 24)
+      if (!immediate)
+        client.shellCallbacks[0](new Error('failed'), undefined as unknown as ClientChannel)
+      await expect(opening).resolves.toMatchObject({ success: false })
+      await expect(waiting).resolves.toBe(false)
+      expect(sshService.isConnected(id)).toBe(false)
+    }
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('复用正在打开的 Shell，避免 StrictMode 创建两个 Channel', async () => {

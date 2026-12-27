@@ -79,6 +79,37 @@ describe('SSHService.connect pending 生命周期', () => {
     sshService.disconnect(connectParams.sessionId)
   })
 
+  it('协作登录不能抢占已有连接，过期取消请求不影响同 ID 的新连接', async () => {
+    const id = connectParams.sessionId
+    const owner = Symbol()
+    const first = sshService.connect({ ...connectParams, owner, connectionId: 'saved' })
+    await emitSocketConnected(0, 1)
+    sshService.disconnect(id, Symbol())
+    expect(fakes.clients[0].end).not.toHaveBeenCalled()
+    fakes.clients[0].emit('ready')
+    await expect(first).resolves.toEqual({ success: true })
+    expect(sshService.describeSession(id)).toEqual({
+      connectionId: 'saved',
+      host: connectParams.host,
+      port: 22,
+      username: 'deploy',
+      connected: true,
+      shellReady: false
+    })
+    await expect(sshService.connect({ ...connectParams, owner: Symbol() })).resolves.toMatchObject({
+      success: false
+    })
+    expect(sshService.isConnected(id)).toBe(true)
+    sshService.disconnect(id, owner)
+    const replacement = sshService.connect({ ...connectParams, username: 'manual' })
+    await emitSocketConnected(1, 2)
+    fakes.clients[1].emit('ready')
+    await replacement
+    sshService.disconnect(id, owner)
+    expect(fakes.clients[1].end).not.toHaveBeenCalled()
+    expect(sshService.describeSession(id)?.username).toBe('manual')
+  })
+
   it('握手完成前收到 close 时结算失败而不是永久挂起', async () => {
     const connectPromise = sshService.connect(connectParams)
     await emitSocketConnected(0, 1)

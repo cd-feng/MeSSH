@@ -58,7 +58,7 @@ async function removeProfile(temp, root, failed) {
     throw new Error('临时目录校验失败，已跳过清理')
   }
   try {
-    await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 })
   } catch (error) {
     if (!failed) throw error
     // 保留最早失败的步骤，避免 Windows 文件占用错误掩盖业务断言。
@@ -186,7 +186,11 @@ export async function withDesktop(executable, test) {
   } finally {
     if (child?.exitCode === null && child.signalCode === null) {
       const exit = once(child, 'exit', { signal: AbortSignal.timeout(5000) }).catch(() => {})
-      await app.evaluate(({ app }) => app.exit(1)).catch(() => {})
+      await app
+        .evaluate(({ app }) => {
+          setImmediate(() => app.exit(1))
+        })
+        .catch(() => {})
       await exit
     }
     await removeProfile(temp, root, failed)

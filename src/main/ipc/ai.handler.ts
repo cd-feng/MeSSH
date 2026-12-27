@@ -20,6 +20,10 @@ import { listPiModels, testPi } from '../ai/pi-adapter'
 import { AiRunService } from '../ai/run-service'
 import { applicationTools } from '../ai/tools/application'
 import { ToolRegistry } from '../ai/tools/registry'
+import { catalogTools } from '../ai/tools/catalog'
+import { tabTools, connectionBinding } from '../ai/tools/tabs'
+import { connectStored } from '../services/connection-coordinator'
+import { sshService } from '../services/ssh.service'
 
 type Owner = () => BrowserWindow | null
 type RequestEvent = IpcMainEvent | IpcMainInvokeEvent
@@ -36,7 +40,11 @@ function owns(event: RequestEvent, owner: Owner): boolean {
   )
 }
 
-export function registerAiHandlers(store: StoreService, owner: Owner): () => void {
+export function registerAiHandlers(
+  store: StoreService,
+  owner: Owner,
+  notify: () => void = () => {}
+): () => void {
   let test: AbortController | undefined
   const pending = new Map<string, (value?: unknown) => void>()
   const send = (channel: string, data: unknown): boolean => {
@@ -63,18 +71,47 @@ export function registerAiHandlers(store: StoreService, owner: Owner): () => voi
       if (!send('ai:ui', { id, command } satisfies AiUiRequest)) cancel()
     })
   }
-  const registry: ToolRegistry = new ToolRegistry(
-    applicationTools({
+  const { tabs, connect } = tabTools({
+    service: sshService,
+    get: (id) => store.getConnectionSummary(id),
+    all: () => store.getConnections(),
+    login: (expected, sessionId, signal, onStage) => {
+      const win = owner()
+      if (!win || win.isDestroyed()) return Promise.resolve({ success: false, cancelled: true })
+      const { connectionTimeout, keepaliveInterval } = store.getSettings() ?? DEFAULT_SETTINGS
+      return connectStored({
+        store,
+        service: sshService,
+        sender: win.webContents,
+        expected,
+        signal,
+        onStage,
+        notify,
+        request: {
+          connectionId: expected.id,
+          sessionId,
+          timeout: connectionTimeout,
+          keepaliveInterval
+        }
+      })
+    }
+  })
+  const registry: ToolRegistry = new ToolRegistry({
+    ...applicationTools({
       platform: process.platform,
       version: app.getVersion(),
       config: () => store.getAiConfig(),
       settings: () => store.getSettings() ?? DEFAULT_SETTINGS,
       test: (signal) => testPi(store.resolveAiConfig(), signal),
       describe: (name, action) => registry.describe(name, action)
-    })
-  )
+    }),
+    ...catalogTools({ store, notify, connect }),
+    tabs
+  })
   const runs = new AiRunService({
     config: () => store.resolveAiConfig(),
+    revision: (kind, id) =>
+      kind === 'session' ? connectionBinding(store.getConnectionSummary(id)) : undefined,
     tools: registry,
     publish: (state) => {
       send('ai:state', state)

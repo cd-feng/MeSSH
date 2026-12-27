@@ -144,6 +144,7 @@ export interface AiPrompt {
   text: string
   mode?: AiMode
   tabId?: string
+  connectionId?: string
 }
 
 export interface AiDecision {
@@ -154,7 +155,32 @@ export interface AiDecision {
 }
 
 export type AiControl = 'pause' | 'resume' | 'cancel' | 'takeOver'
-export type AiUiCommand = { type: 'state' } | { type: 'open'; page: AiPage; section?: AiSection }
+export interface AiTab {
+  id: string
+  connectionId: string
+  sessionId: string
+  title: string
+  status: 'connecting' | 'connected' | 'disconnected' | 'reconnecting'
+  active: boolean
+}
+export type AiTabCommand =
+  | { type: 'tabs' }
+  | {
+      type: 'attach'
+      tabId: string
+      sessionId: string
+      connectionId: string
+      title: string
+      previousSessionId?: string
+      focus: boolean
+    }
+  | { type: 'activate'; tabId: string }
+  | { type: 'move'; tabId: string; anchorId: string; position: 'before' | 'after' }
+  | { type: 'close'; targets: Array<{ tabId: string; sessionId: string; status: AiTab['status'] }> }
+export type AiUiCommand =
+  | { type: 'state' }
+  | { type: 'open'; page: AiPage; section?: AiSection }
+  | AiTabCommand
 
 export interface AiUiRequest {
   id: string

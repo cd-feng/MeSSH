@@ -1,4 +1,5 @@
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, WebContents } from 'electron'
+import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +7,7 @@ import { Server, utils, type Connection } from 'ssh2'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fingerprintSha256, readKnownHosts } from './known-hosts'
 import { SSHService, type HostKeyPromptPayload } from './ssh.service'
+import { connectStored } from './connection-coordinator'
 
 // 走真实的 SSHService 和交互认证，所有主机密钥、文件和监听端口都只用于本次测试。
 describe('同一地址重装服务器后重新信任', () => {
@@ -163,6 +165,59 @@ describe('同一地址重装服务器后重新信任', () => {
     service.respondHostKey(prompts[3].requestId, 'reject')
     await expect(pending).resolves.toMatchObject({ success: false })
     expect(login).not.toHaveBeenCalled()
+  })
+
+  it('共享登录在等待核对指纹时中止，迟到确认不写入且不影响下一次正常登录', async () => {
+    await startServer(0)
+    const abort = new AbortController()
+    const sender = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const target = {
+      id: 'fixture',
+      name: 'local',
+      host,
+      port,
+      username: 'tester',
+      authType: 'password' as const,
+      createdAt: 1
+    }
+    const options = {
+      service,
+      sender: sender as unknown as WebContents,
+      store: {
+        getConnection: () => ({ ...target, password: 'fixture' }),
+        getConnectionSummary: () => target,
+        updateLastConnected: vi.fn(),
+        saveLogin: vi.fn(),
+        getKeyWithPrivate: vi.fn()
+      },
+      request: { connectionId: target.id, sessionId },
+      expected: target,
+      notify: vi.fn(),
+      onStage: vi.fn()
+    }
+    const pending = connectStored({ ...options, signal: abort.signal })
+    await vi.waitFor(() => expect(prompts).toHaveLength(1))
+    expect(options.onStage).toHaveBeenCalledWith('等待核对服务器主机指纹')
+    abort.abort()
+    await expect(pending).resolves.toMatchObject({ success: false, cancelled: true })
+    expect(closed).toContain(prompts[0].requestId)
+    expect(options.notify).not.toHaveBeenCalled()
+    service.respondHostKey(prompts[0].requestId, 'accept')
+    expect(await readKnownHosts(file)).toBe('')
+    const second = connectStored(options)
+    await vi.waitFor(() => expect(prompts).toHaveLength(2))
+    service.respondHostKey(prompts[1].requestId, 'accept')
+    await expect(second).resolves.toEqual({ success: true })
+    expect(service.describeSession(sessionId)).toEqual({
+      host,
+      port,
+      username: 'tester',
+      connectionId: target.id,
+      connected: true,
+      shellReady: false
+    })
+    expect(options.notify).toHaveBeenCalledOnce()
+    expect(sender.listenerCount('destroyed')).toBe(0)
   })
 
   it('主动取消后关闭提示并忽略迟到的确认', async () => {

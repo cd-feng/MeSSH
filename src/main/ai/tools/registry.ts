@@ -1,6 +1,7 @@
 import { compile } from '@earendil-works/pi-schema'
 import type { AiApproval, AiMode, AiOutcome, AiUiCommand } from '../../../shared/ai'
 import type { PiTool } from '../pi-adapter'
+import type { References } from '../references'
 
 export type Args = Record<string, unknown>
 export type Access = 'query' | 'ui' | 'connect' | 'read' | 'change' | 'confirm' | 'local'
@@ -10,7 +11,12 @@ export interface ActionContext {
   runId: string
   operationId: string
   tabId?: string
+  connectionId?: string
   prompt: string
+  refs: References
+  authorize: (kind: string, id: string) => void
+  isAuthorized: (kind: string, id: string) => boolean
+  onFinish: (dispose: () => void) => void
   checkpoint: () => Promise<void>
   ask: (request: Omit<AiApproval, 'id' | 'expiresAt'>) => Promise<string[]>
   progress: (summary: string, target?: string) => void

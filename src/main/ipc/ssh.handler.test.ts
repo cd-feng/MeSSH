@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
@@ -33,6 +34,11 @@ vi.mock('../services/ssh.service', () => ({ sshService: sshServiceMock }))
 import { registerSSHHandlers } from './ssh.handler'
 
 describe('ssh:connect handler', () => {
+  const mainFrame = {}
+  const event = {
+    sender: Object.assign(new EventEmitter(), { mainFrame, isDestroyed: () => false }),
+    senderFrame: mainFrame
+  }
   const notify = vi.fn()
   const request = { sessionId: 'session-1', connectionId: 'saved' }
   const saved = {
@@ -50,6 +56,16 @@ describe('ssh:connect handler', () => {
     registerSSHHandlers(storeServiceMock, notify)
   })
 
+  it('登录仅允许来自同一窗口主框架', async () => {
+    for (const senderFrame of [null, {}]) {
+      await expect(
+        handlers.get('ssh:connect')?.({ ...event, senderFrame }, request)
+      ).resolves.toMatchObject({ success: false })
+    }
+    expect(storeServiceMock.getConnection).not.toHaveBeenCalled()
+    expect(sshServiceMock.connect).not.toHaveBeenCalled()
+  })
+
   it('确认帧只接受正整数代次与序号，不再接收旧的字节 ACK', () => {
     const ack = handlers.get('ssh:ackOutput')!
     ack({}, 'a', 1024)
@@ -62,7 +78,7 @@ describe('ssh:connect handler', () => {
 
   it('按会话 ID 读取凭据，成功后通知两个窗口刷新最近会话', async () => {
     sshServiceMock.connect.mockResolvedValue({ success: true })
-    await handlers.get('ssh:connect')?.({}, request)
+    await handlers.get('ssh:connect')?.(event, request)
     expect(storeServiceMock.getConnection).toHaveBeenCalledWith('saved')
     expect(sshServiceMock.connect).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -88,7 +104,7 @@ describe('ssh:connect handler', () => {
       expect(method).toMatchObject({ type: 'publickey', key: 'test-key', passphrase: 'sample' })
       return { success: true }
     })
-    await handlers.get('ssh:connect')?.({}, { ...request, timeout: 12, keepaliveInterval: 20 })
+    await handlers.get('ssh:connect')?.(event, { ...request, timeout: 12, keepaliveInterval: 20 })
     expect(storeServiceMock.getKeyWithPrivate).toHaveBeenCalledWith('key')
     expect(sshServiceMock.connect).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -101,10 +117,10 @@ describe('ssh:connect handler', () => {
 
   it('缺失的会话不发起连接，连接失败也不能写入最近会话', async () => {
     storeServiceMock.getConnection.mockReturnValueOnce(undefined)
-    expect(await handlers.get('ssh:connect')?.({}, request)).toMatchObject({ success: false })
+    expect(await handlers.get('ssh:connect')?.(event, request)).toMatchObject({ success: false })
     expect(sshServiceMock.connect).not.toHaveBeenCalled()
     sshServiceMock.connect.mockResolvedValue({ success: false })
-    await handlers.get('ssh:connect')?.({}, request)
+    await handlers.get('ssh:connect')?.(event, request)
     expect(storeServiceMock.updateLastConnected).not.toHaveBeenCalled()
     expect(notify).not.toHaveBeenCalled()
   })
@@ -116,7 +132,7 @@ describe('ssh:connect handler', () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const connectHandler = handlers.get('ssh:connect')
-    await expect(connectHandler?.({}, request)).resolves.toEqual({ success: true })
+    await expect(connectHandler?.(event, request)).resolves.toEqual({ success: true })
     expect(storeServiceMock.updateLastConnected).toHaveBeenCalledWith('saved')
     expect(consoleErrorSpy).toHaveBeenCalledWith(
       '更新最后连接时间失败:',
@@ -130,7 +146,7 @@ describe('ssh:connect handler', () => {
       return { success: true, warning: '未能保存主机密钥' }
     })
     // 登录阶段使用已存凭据，无需再次询问或写入。
-    await expect(handlers.get('ssh:connect')?.({}, request)).resolves.toEqual({
+    await expect(handlers.get('ssh:connect')?.(event, request)).resolves.toEqual({
       success: true,
       warning: '未能保存主机密钥'
     })

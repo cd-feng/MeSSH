@@ -6,6 +6,7 @@
 npm run build
 npm run test:desktop
 node tools/ai-smoke/chat.mjs
+npm run test:catalog
 ```
 
 验证打包产物时，将参数指向解包目录中的可执行文件。安装向导无需运行。
@@ -13,6 +14,7 @@ node tools/ai-smoke/chat.mjs
 ```sh
 npm run test:desktop -- --executable dist/win-unpacked/MeSSH.exe
 node tools/ai-smoke/chat.mjs --executable dist/win-unpacked/MeSSH.exe
+npm run test:catalog -- --executable dist/win-unpacked/MeSSH.exe
 ```
 
 ## 验收范围
@@ -29,6 +31,16 @@ node tools/ai-smoke/chat.mjs --executable dist/win-unpacked/MeSSH.exe
 `chat.mjs` 使用真实界面与本地模型协议服务，验证未配置入口、模型列表、推理参数、测试连接、取消、存储隔离、对话切换、暂停继续、中断流式响应和五个应用工具动作。它还会使用一次性 SSH 会话确认关闭 AI 后仍能键入，检查四套主题的宽窄窗口、终端尺寸，以及 SFTP 侧栏切换后目录和通道是否保留。
 
 在有可用系统密钥库的平台，会自动生成一次性测试密钥并检查数据库和公开配置中没有明文。无可用密钥库时，使用无密钥回环模式，也可以加 `--keyless` 单独验证该模式。两个模式都不读取任何用户提供的模型凭据。可用 `--screenshots <目录>` 将界面截图保存在指定的测试输出目录，默认不保存截图。
+
+## 会话、分组与终端标签
+
+`catalog.mjs` 通过回环网关按脚本依次请求 18 个动作。两台临时 SSH 服务使用不同端口和主机密钥。每个步骤只使用应用真实返回的引用，确认和选择都在主窗口操作。模型响应由测试脚本生成，不用于评价外部模型的语言理解能力。
+
+- 测试拒绝与确认保存并登录、主机信任、凭据记忆可用时的改名后重连、取消待登录尝试、同名解析和目标选择。
+- 验证标签激活、排序、关闭和本地配置删除互不混淆。删除配置后通过真实终端收发确认原有连接仍可使用。
+- 在保存成功但用户取消登录后重复请求，必须保持一份配置。等待确认期间由另一个窗口手动更新，旧请求不能覆盖该变更。新对话也不能沿用前一对话的引用。
+
+可以附加 `--screenshots <目录>` 保存创建、同名选择和删除确认界面。各场景使用 `scenario.mjs` 中的 `withAssistant` 和 `call`，检查网关收到的工具声明及实际返回状态。
 
 ## 输出与复用
 

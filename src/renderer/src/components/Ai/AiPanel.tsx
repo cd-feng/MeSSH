@@ -26,6 +26,8 @@ import type {
 } from '../../../../shared/ai'
 import { aiError, useAiStore } from '../../stores/aiStore'
 import { Sparkle } from './AiButton'
+import { AiTarget } from './AiTarget'
+import { promptTarget } from './target'
 import './AiPanel.css'
 
 const modes: Record<AiMode, string> = { preview: '仅预览', confirm: '确认执行', auto: '任务授权' }
@@ -233,6 +235,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const [history, setHistory] = useState(false)
   const [mode, setMode] = useState(config.mode)
   const [sending, setSending] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const current = state.conversations.find((c) => c.id === thread)
   const run = state.run
   const log = useRef<HTMLDivElement>(null)
@@ -244,8 +247,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     setSending(true)
     follow.current = true
     try {
-      const id = await window.api.ai.start({ conversationId: thread, text: draft.trim(), mode })
-      select(id)
+      const id = await window.api.ai.start({
+        conversationId: thread,
+        text: draft.trim(),
+        mode,
+        ...promptTarget()
+      })
+      useAiStore.setState({ thread: id, draft: '' })
     } catch (error) {
       message.error(aiError(error))
     } finally {
@@ -271,7 +279,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     resize.observe(el)
     return () => resize.disconnect()
   }, [enabled, history])
-  const examples = ['查看当前应用版本', '我的终端偏好是什么？', '打开会话管理']
+  const examples = ['列出最近使用的 5 个会话', '整理我的会话分组', '查看已打开的终端']
   const setWidth = (value: number): void =>
     useAiStore.setState({ width: Math.min(660, Math.max(320, value)) })
   return (
@@ -344,7 +352,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
         ) : (
           <>
             <div className="ai-context">
-              <span>{run?.target ?? '应用 · MeSSH'}</span>
+              {run ? (
+                <span title={run.target}>
+                  {run.target ?? useAiStore.getState().target?.label ?? '应用 · MeSSH'}
+                </span>
+              ) : (
+                <AiTarget open={choosing} onOpen={setChoosing} />
+              )}
               <button type="button" className="ai-show-files" onClick={() => show(false)}>
                 查看文件
               </button>
@@ -413,13 +427,19 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             <div className="ai-compose">
               <textarea
                 aria-label="发给 AI 助手"
-                placeholder="描述要完成的操作…"
+                placeholder="描述任务，输入 @ 选择目标…"
                 maxLength={8000}
                 value={draft}
                 ref={input}
                 rows={3}
                 readOnly={sending}
-                onChange={(e) => useAiStore.setState({ draft: e.target.value })}
+                onChange={(e) => {
+                  if (!run && e.target.value === draft + '@' && (!draft || /\s$/.test(draft))) {
+                    setChoosing(true)
+                    return
+                  }
+                  useAiStore.setState({ draft: e.target.value })
+                }}
                 onKeyDown={(e) => {
                   if (
                     e.key === 'Enter' &&

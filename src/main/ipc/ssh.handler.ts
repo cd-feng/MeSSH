@@ -5,17 +5,13 @@
 import { ipcMain, type WebContents } from 'electron'
 import type { SessionRequest, LoginAnswer, ConnectResult } from '../../shared/store'
 import { sshService, type SSHService } from '../services/ssh.service'
-import type { StoreService } from '../services/store.service'
-import { prepareLogin, CANCEL_LOGIN } from '../services/session-login'
-import { askLogin, answerLogin, cancelLogin } from './login-prompts'
+import { connectStored, type LoginStore } from '../services/connection-coordinator'
+import { answerLogin, cancelLogin } from './login-prompts'
 
 export type SessionService = (sender: WebContents) => SSHService
 
 export function registerSSHHandlers(
-  storeService: Pick<
-    StoreService,
-    'getConnection' | 'getKeyWithPrivate' | 'updateLastConnected' | 'saveLogin'
-  >,
+  storeService: LoginStore,
   onConnected: () => void,
   serviceFor: SessionService = () => sshService
 ): void {
@@ -24,47 +20,16 @@ export function registerSSHHandlers(
   })
   ipcMain.handle(
     'ssh:connect',
-    async ({ sender }, request: SessionRequest): Promise<ConnectResult> => {
-      const { connectionId, sessionId, timeout, keepaliveInterval } = request
-      const service = serviceFor(sender)
-      try {
-        const connection = storeService.getConnection(connectionId)
-        if (!connection) return { success: false, error: '会话已删除，请重新选择' }
-        const auth = await prepareLogin(connection, storeService, (prompt) =>
-          askLogin(sender, sessionId, prompt)
-        )
-        const result = await service.connect({
-          sessionId,
-          host: connection.host,
-          port: connection.port,
-          authType: connection.authType,
-          username: auth.username,
-          login: auth.login,
-          timeout,
-          keepaliveInterval
-        })
-        if (!result.success) return { ...result, cancelled: result.error === CANCEL_LOGIN }
-        let warning = result.warning
-        try {
-          auth.save()
-        } catch {
-          warning = [warning, '已连接，但登录信息未能保存。请检查会话和系统密钥库。']
-            .filter(Boolean)
-            .join(' ')
-        }
-        try {
-          storeService.updateLastConnected(connectionId)
-        } catch (error) {
-          console.error('更新最后连接时间失败:', error)
-        }
-        onConnected()
-        return warning ? { ...result, warning } : result
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : '无法读取会话'
-        return { success: false, error: reason, cancelled: reason === CANCEL_LOGIN }
-      } finally {
-        cancelLogin(sender, sessionId)
-      }
+    async ({ sender, senderFrame }, request: SessionRequest): Promise<ConnectResult> => {
+      if (!senderFrame || sender.mainFrame !== senderFrame)
+        return { success: false, error: '该窗口不能发起登录' }
+      return connectStored({
+        service: serviceFor(sender),
+        store: storeService,
+        sender,
+        request,
+        notify: onConnected
+      })
     }
   )
 

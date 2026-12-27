@@ -4,6 +4,7 @@ import { DEFAULT_AI_CONFIG, type AiConfigView, type AiState } from '../../../sha
 interface AssistantState {
   open: boolean
   thread?: string
+  target?: { key: string; label: string; binding: string }
   draft: string
   config: AiConfigView
   state: AiState
@@ -20,7 +21,7 @@ export const useAiStore = create<AssistantState>((set) => ({
   draft: '',
   width: 380,
   show: (open) => set({ open }),
-  select: (thread) => set({ thread, draft: '' }),
+  select: (thread) => set({ thread, draft: '', target: undefined }),
   update: (state) =>
     set((old) => {
       if (state.seq <= old.state.seq) return old
@@ -46,7 +47,12 @@ export function listenForAssistant(): () => void {
   let active = true
   const config = (value: AiConfigView): void => {
     if (!active || value.revision < useAiStore.getState().config.revision) return
-    useAiStore.setState({ config: value })
+    useAiStore.setState((old) => ({
+      config: value,
+      ...(!value.enabled || old.config.baseUrl !== value.baseUrl
+        ? { draft: '', target: undefined }
+        : {})
+    }))
   }
   const state = (value: AiState): void => {
     if (active) useAiStore.getState().update(value)

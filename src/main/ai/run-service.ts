@@ -15,6 +15,7 @@ import {
   type AiAuditEntry
 } from '../../shared/ai'
 import { PiError, runPi } from './pi-adapter'
+import { ConversationRefs } from './references'
 import {
   denied,
   fail,
@@ -46,6 +47,7 @@ export interface RunDependencies {
   ui: (command: AiUiCommand, signal: AbortSignal) => Promise<unknown>
   audit: (entry: AiAuditEntry) => void
   invoke?: typeof runPi
+  revision?: (kind: string, id: string) => string | undefined
 }
 
 interface Active {
@@ -54,11 +56,15 @@ interface Active {
   request: AiPrompt
   stop: AbortController
   seen: Set<string>
+  refs: ConversationRefs
+  grants: Set<string>
+  disposers: Set<() => void>
   resume?: () => void
   answer?: (input?: AiDecision) => void
   buffer?: AiMessage
   textLength: number
   blocked?: boolean
+  selectedSession?: string
 }
 
 class UserDeclined extends Error {}
@@ -85,6 +91,9 @@ function validate(input: AiPrompt): AiPrompt {
     input.text.length > MAX_PROMPT ||
     (input.conversationId !== undefined && typeof input.conversationId !== 'string') ||
     (input.tabId !== undefined && (typeof input.tabId !== 'string' || input.tabId.length > 128)) ||
+    (input.connectionId !== undefined &&
+      (typeof input.connectionId !== 'string' || input.connectionId.length > 128)) ||
+    (input.connectionId && input.tabId) ||
     (input.mode !== undefined && !AI_MODES.includes(input.mode))
   )
     throw new Error('请输入有效指令，最多 8000 个字符')
@@ -92,6 +101,7 @@ function validate(input: AiPrompt): AiPrompt {
     text: input.text.trim(),
     mode: input.mode,
     tabId: input.tabId,
+    connectionId: input.connectionId,
     conversationId: input.conversationId
   }
 }
@@ -103,6 +113,7 @@ function message(role: AiMessage['role'], text: string): AiMessage {
 export class AiRunService {
   private active?: Active
   private conversations: AiConversation[] = []
+  private refs = new Map<string, ConversationRefs>()
   private seq = 0
   private flush?: NodeJS.Timeout
 
@@ -159,6 +170,10 @@ export class AiRunService {
       0,
       MAX_THREADS
     )
+    const refs = this.refs.get(id) ?? new ConversationRefs(this.deps.revision)
+    this.refs.set(id, refs)
+    for (const key of this.refs.keys())
+      if (!this.conversations.some((c) => c.id === key)) this.refs.delete(key)
     const task: Active = {
       view: {
         id: randomUUID(),
@@ -170,6 +185,12 @@ export class AiRunService {
       request,
       stop: new AbortController(),
       seen: new Set(),
+      refs,
+      selectedSession: request.connectionId
+        ? refs.bind('session', request.connectionId)
+        : undefined,
+      grants: new Set(),
+      disposers: new Set(),
       textLength: 0
     }
     this.active = task
@@ -184,6 +205,11 @@ export class AiRunService {
     prior: ReturnType<typeof history>
   ): Promise<void> {
     const { view, thread, stop, request } = task
+    const target = request.connectionId
+      ? '用户指定的会话 sessionRef=' + task.selectedSession
+      : request.tabId
+        ? '用户指定的标签 tabRef=' + task.refs.bind('tab', request.tabId)
+        : '当前范围是应用。先按名称查找唯一目标。'
     try {
       const result = await (this.deps.invoke ?? runPi)({
         config,
@@ -194,7 +220,12 @@ export class AiRunService {
             preview: '仅预览，不执行。',
             confirm: '用户确认后执行。',
             auto: '仅在已授范围内自动执行。'
-          }[view.mode],
+          }[view.mode] +
+          '\n' +
+          target +
+          '\n' +
+          task.refs.hints() +
+          '\n保存会话用 sessions。登录先 sessions.find 再 tabs.open，始终引用结果中的 sessionRef。不要把删除配置当成关闭标签。目标已明确时请实际调用工具。',
         history: prior,
         prompt: request.text,
         signal: stop.signal,
@@ -235,6 +266,8 @@ export class AiRunService {
           )
         )
     } finally {
+      for (const dispose of task.disposers) dispose()
+      task.disposers.clear()
       if (this.active === task) {
         if (stop.signal.aborted) {
           const notice =
@@ -273,6 +306,10 @@ export class AiRunService {
       )
     if (task.view.mode === 'preview' && spec.access !== 'query')
       return JSON.stringify(denied('仅预览模式不能执行该操作'))
+    if (task.selectedSession && !task.refs.resolve('session', task.selectedSession)) {
+      task.blocked = true
+      return JSON.stringify(denied('指定的会话已修改，请重新选择'))
+    }
     task.buffer = undefined
     const step: AiStep = {
       kind: 'step',
@@ -296,6 +333,11 @@ export class AiRunService {
       runId: task.view.id,
       operationId: step.operationId,
       tabId: task.request.tabId,
+      connectionId: task.request.connectionId,
+      refs: task.refs,
+      authorize: (kind, id) => task.grants.add(task.refs.bind(kind, id)),
+      isAuthorized: (kind, id) => task.grants.has(task.refs.bind(kind, id)),
+      onFinish: (dispose) => task.disposers.add(dispose),
       prompt: task.request.text,
       checkpoint: () => this.checkpoint(task),
       ui: async (command) => {
@@ -336,6 +378,7 @@ export class AiRunService {
             : fail('操作未完成，请核对目标与当前状态')
     }
     step.summary = result.summary
+    if (result.status === 'ok') task.refs.remember(result.data)
     if (['denied', 'unknown', 'cancelled', 'partial'].includes(result.status)) task.blocked = true
     step.status = result.status
     step.exitCode = result.exitCode
@@ -420,6 +463,7 @@ export class AiRunService {
   forget(id: string): void {
     if (this.active?.thread.id === id) throw new Error('请先停止当前任务')
     this.conversations = this.conversations.filter((c) => c.id !== id)
+    this.refs.delete(id)
     this.publish()
   }
 
@@ -430,6 +474,7 @@ export class AiRunService {
     task?.answer?.()
     task?.resume?.()
     this.conversations = []
+    this.refs.clear()
     this.publish()
   }
 }

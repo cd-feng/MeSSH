@@ -121,13 +121,11 @@ export async function createSession({ app, page }, server, name, connect = true)
   await editor.getByLabel('会话名称').fill(name)
   await editor.getByLabel('主机地址').fill(server.host)
   await editor.getByRole('spinbutton', { name: '端口' }).fill(String(server.port))
-  const button = editor.locator(
-    connect ? '.form-footer .ant-btn-primary' : '.form-footer .ant-btn-default'
-  )
+  const button = editor.getByRole('button', { name: connect ? '保存并连接' : /^保\s*存$/ })
   await Promise.all([editor.waitForEvent('close'), button.click()])
 }
 
-export async function login({ page, knownHosts }, server, { trust = true } = {}) {
+export async function login({ page, knownHosts }, server, { trust = true, remember = false } = {}) {
   const login = page.locator('.login-dialog')
   await login.getByPlaceholder('服务器登录用户名').fill(server.username)
   await login.locator('.ant-btn-primary').click()
@@ -146,6 +144,7 @@ export async function login({ page, knownHosts }, server, { trust = true } = {})
     await prompt.locator('.ant-btn-primary').click()
   }
   await login.locator('input[type=password]').fill(server.password)
+  if (remember) await login.getByRole('checkbox', { name: '记住密码' }).check()
   assert.ok(readFileSync(knownHosts, 'utf8').split(/\r?\n/).includes(server.hostLine))
   await login.locator('.ant-btn-primary').click()
   await page.locator('.status-connected').waitFor()
@@ -156,10 +155,16 @@ export async function login({ page, knownHosts }, server, { trust = true } = {})
 export async function assertTerminalContains(page, text) {
   await page.getByRole('button', { name: '搜索终端内容' }).click()
   const input = page.getByRole('textbox', { name: '搜索终端内容' })
+  // 每个标签保留上次搜索字串。先清空，保证反复核对同一标记也触发检索。
+  await input.clear()
   await input.fill(text)
   await page
     .locator('.terminal-search-result')
     .filter({ hasText: /^\d+\/[1-9]\d*$/ })
     .waitFor()
   await input.press('Escape')
+  // 终端搜索在下一帧交还焦点，等待它完成后再开始填写下一条对话。
+  await page.waitForFunction(() =>
+    document.activeElement?.classList.contains('xterm-helper-textarea')
+  )
 }

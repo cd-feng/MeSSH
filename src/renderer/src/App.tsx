@@ -3,6 +3,7 @@ import { ConfigProvider, theme, App as AntApp, type ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { AppHeader } from './components/Layout/AppHeader'
 import { AiPanel } from './components/Ai/AiPanel'
+import { attachSession, tabAction } from './components/Ai/tab-actions'
 import { listenForAssistant, useAiStore } from './stores/aiStore'
 import type { AiSection } from '../../shared/ai'
 import { LoginModal } from './components/Connection/LoginModal'
@@ -85,6 +86,8 @@ function AppContent(): JSX.Element {
             break
         }
         window.api.ai.reply(id, true)
+      } else {
+        window.api.ai.reply(id, tabAction(command))
       }
     })
     return () => {
@@ -192,12 +195,12 @@ function AppContent(): JSX.Element {
         message.destroy(key)
         if (result.warning) message.warning(result.warning)
         const connection = original ?? getConnection()
-        useTerminalStore.getState().addTab({
-          id: crypto.randomUUID(),
+        attachSession({
+          tabId: crypto.randomUUID(),
           sessionId,
           connectionId,
           title: connection?.name || connection?.host || 'SSH',
-          type: 'terminal'
+          focus: true
         })
       } catch (error) {
         message.error({ content: '连接异常：' + String(error), key, duration: 5 })
