@@ -87,7 +87,16 @@ function Step({ entry }: { entry: AiStep }): JSX.Element {
       <WarningOutlined />
     )
   return (
-    <details className="ai-step" data-status={entry.status}>
+    <details
+      className="ai-step"
+      data-status={entry.status}
+      open={
+        entry.tool === 'docker' ||
+        entry.status === 'unknown' ||
+        entry.status === 'partial' ||
+        entry.status === 'failed'
+      }
+    >
       <summary>
         <span>{icon}</span>
         <span>{entry.title}</span>
@@ -147,6 +156,16 @@ function Approval({ approval, runId }: { approval: AiApproval; runId: string }):
             </span>
           </label>
         ))}
+        {approval.items?.some((item) => item.command) && (
+          <details className="ai-command-list">
+            <summary>查看已选目标的执行命令</summary>
+            {approval.items
+              .filter((item) => item.command && selected.includes(item.id))
+              .map((item) => (
+                <pre key={item.id}>{item.command}</pre>
+              ))}
+          </details>
+        )}
         {approval.detail && <pre>{approval.detail}</pre>}
       </div>
       <div className="ai-buttons">

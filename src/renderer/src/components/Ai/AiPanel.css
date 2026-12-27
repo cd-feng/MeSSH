@@ -297,6 +297,27 @@
   align-items: start;
   cursor: pointer;
 }
+.ai-approval label > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ai-approval label + label {
+  border-top: 1px solid var(--glass-seam);
+}
+.ai-command-list summary {
+  cursor: pointer;
+  color: var(--accent-color);
+}
+.ai-panel:has(.ai-approval) .ai-compose {
+  display: none;
+}
+.ai-panel:has(.ai-approval) .ai-approval {
+  max-height: 61%;
+}
+.ai-step-body pre {
+  max-height: 200px;
+  overflow: auto;
+}
 .ai-approval input {
   accent-color: var(--accent-color);
   margin-top: 4px;

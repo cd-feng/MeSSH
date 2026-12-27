@@ -144,9 +144,11 @@ export class ToolRegistry {
   tools(
     mode: AiMode,
     execute: (name: string, args: Args, id: string) => Promise<string>,
-    analysisOnly = false
+    analysisOnly = false,
+    restrictToDocker = false
   ): PiTool[] {
     return Object.entries(this.groups).flatMap(([name, group]) => {
+      if (restrictToDocker && name === 'terminal_input') return []
       const actions = Object.entries(group.actions).filter(
         ([, action]) =>
           action.access === 'query' ||

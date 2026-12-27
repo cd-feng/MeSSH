@@ -28,3 +28,9 @@
 - 增加 terminal_view 的 status、read、search、wait 与 terminal_input 的 run、type、interrupt，累计 30 个动作。任务侧栏显示目标、命令和手工接管入口。首条命令要等待真实 Shell 和边界标记就绪。普通手动终端不会注入启动脚本，专用 exec 被拒时恢复普通 Shell。
 - 全量 50 个测试文件、588 条通过，1 条 Windows 平台跳过。类型、生产构建、ESLint、Prettier 通过。生产构建与 Windows 解包程序均通过 5 套桌面回归。解包程序另接 WSL Ubuntu 真实 Bash PTY 验证所有 7 项操作。
 - 桌面测试核对了退出码 0、1、130，拒绝不写入、仅填入不回车、输出默认不分享、授权快照、目标锁定、人工接管、取消不代发中断、超时不重放和重连原引用失效。终端观察器另测宽字符、折行、选区、游标、旧缓冲和敏感提示。
+
+## 阶段 4 · Docker
+
+- docker.list、restart、verify 已接入，累计 33 个动作。先确认读取范围，按正在运行的容器生成清单。批准后检查上下文、引擎、容器 ID、状态和启动时间，逐个重启并检查实际结果。只接受本机 Unix socket。清单最多 50 项且一次有效，超过时按名称分批。已停止的项不启动。
+- 全量 52 个测试文件、664 条通过，1 条 Windows 平台跳过。类型、生产构建、ESLint、Prettier 通过。6 套桌面验收均在生产构建和 Windows 解包程序通过。场景包括取消、排除单项、上下文改变、同名替换、重复申请、部分失败、停止及重连只核查。
+- 另用 `MESSH_TEST_DOCKER_SANDBOX=1` 单独运行 test:docker:isolated。Windows 生产构建和解包程序均经脚本化模型网关、真实回环 SSH、WSL Ubuntu 交互 Bash PTY 操作独立 Docker 29.10.2 引擎。外部检查确认 demo-api 和 demo-worker 均改变启动时间，前者健康，后者没有健康检查。demo-stopped 仍停止且启动时间未变。无日常 Docker Desktop 服务或真实业务容器参与。

@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- 隔离 PTY 场景。 */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import ts from 'typescript'
+import { existsSync } from 'node:fs'
+import { loadProtocol } from './protocol.mjs'
 import { startSsh } from './ssh.mjs'
 
 const useWsl = process.platform === 'win32' && process.env.MESSH_TEST_WSL === 'Ubuntu'
@@ -10,13 +10,7 @@ const useLinux = process.platform === 'linux' && existsSync('/usr/bin/script')
 export const ptyMode = useWsl ? 'WSL Ubuntu' : useLinux ? 'Linux' : '模拟终端'
 
 // 只拉取项目本身的 Bash 引导函数。实际启动使用本机生成的模板，不执行请求中的脚本。
-const source = new URL('../../src/main/services/terminal-commands.ts', import.meta.url)
-const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 }
-})
-const { bashStartup } = await import(
-  'data:text/javascript;base64,' + Buffer.from(outputText).toString('base64')
-)
+const { bashStartup } = await loadProtocol('terminal')
 
 export const samples = Object.freeze({
   visible: "printf '%s-%s\\n' 'VISIBLE' 'CHECK'",
@@ -114,12 +108,9 @@ function simulatedPty(id, channel) {
   }
 }
 
-/** 只接受列出的固定输入。任意其它字节均关闭测试 Channel，绝不向本机进程转发。 */
-export async function startTerminal(root) {
-  const logs = []
-  const children = []
-  const errors = []
-  const prepare = (command) => {
+/** 先严格校验应用的 PTY 启动模板，再允许各个场景接入各自的固定模拟器。 */
+export function preparePty(accept) {
+  return (command) => {
     const id = /MeSSH=([a-f0-9-]{36});/.exec(command)?.[1]
     if (!id) return
     let startup
@@ -129,33 +120,41 @@ export async function startTerminal(root) {
       return
     }
     if (command !== startup) return
-    return (channel) => {
-      const log = []
-      logs.push(log)
-      const fail = () => {
-        errors.push(new Error('终端夹具拒绝未知输入或本机 PTY 启动失败'))
-        channel.close()
-      }
-      const write =
-        useLinux || useWsl
-          ? localPty(root, startup, channel, children, fail)
-          : simulatedPty(id, channel)
-      let pending = ''
-      channel.on('data', (data) => {
-        pending += data.toString('latin1')
-        while (pending) {
-          const input = accepted.find((item) => pending.startsWith(item.wire))
-          if (!input) {
-            if (!accepted.some((item) => item.wire.startsWith(pending))) fail()
-            return
-          }
-          pending = pending.slice(input.wire.length)
-          log.push(input.name)
-          write(input)
-        }
-      })
-    }
+    return (channel) => accept({ channel, id, startup })
   }
+}
+
+/** 只接受列出的固定输入。任意其它字节均关闭测试 Channel，绝不向本机进程转发。 */
+export async function startTerminal(root) {
+  const logs = []
+  const children = []
+  const errors = []
+  const prepare = preparePty(({ channel, id, startup }) => {
+    const log = []
+    logs.push(log)
+    const fail = () => {
+      errors.push(new Error('终端夹具拒绝未知输入或本机 PTY 启动失败'))
+      channel.close()
+    }
+    const write =
+      useLinux || useWsl
+        ? localPty(root, startup, channel, children, fail)
+        : simulatedPty(id, channel)
+    let pending = ''
+    channel.on('data', (data) => {
+      pending += data.toString('latin1')
+      while (pending) {
+        const input = accepted.find((item) => pending.startsWith(item.wire))
+        if (!input) {
+          if (!accepted.some((item) => item.wire.startsWith(pending))) fail()
+          return
+        }
+        pending = pending.slice(input.wire.length)
+        log.push(input.name)
+        write(input)
+      }
+    })
+  })
   const service = await startSsh(undefined, undefined, prepare)
   return Object.assign(service, {
     logs,

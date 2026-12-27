@@ -121,7 +121,7 @@ export interface AiApproval {
   detail?: string
   confirmText?: string
   kind: 'approve' | 'select' | 'batch'
-  items?: Array<{ id: string; label: string; description?: string }>
+  items?: Array<{ id: string; label: string; description?: string; command?: string }>
   expiresAt: number
 }
 

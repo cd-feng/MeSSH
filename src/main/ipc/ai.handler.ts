@@ -25,6 +25,7 @@ import { tabTools, connectionBinding } from '../ai/tools/tabs'
 import { connectStored } from '../services/connection-coordinator'
 import { sshService } from '../services/ssh.service'
 import { terminalTools } from '../ai/tools/terminal'
+import { dockerTools } from '../ai/tools/docker'
 
 type Owner = () => BrowserWindow | null
 type RequestEvent = IpcMainEvent | IpcMainInvokeEvent
@@ -114,6 +115,7 @@ export function registerAiHandlers(
     }),
     ...catalogTools({ store, notify, connect }),
     ...terminalTools(sshService),
+    docker: dockerTools(sshService),
     tabs
   })
   const runs = new AiRunService({
