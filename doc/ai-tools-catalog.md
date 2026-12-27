@@ -1,314 +1,312 @@
 # MeSSH AI 工具目录与手动操作对照表
 
-> [返回实施方案](ai-assistant-plan.md) · 基于 MeSSH 5.0.2 的设计清单。工具尚未实现。以用户能完成的操作为盘点单位，同一功能的按钮、菜单、快捷键和拖拽入口合并。
+> [实施方案](ai-assistant-plan.md) · [验收记录](ai-validation.md) · [动作注册入口](../src/main/ai/tools/index.ts)
+
+MeSSH 将手动操作归为 **9 个应用工具、69 个动作**，另有 **1 个 Docker 工具、3 个动作**。以下 72 个动作均已注册。按钮、右键菜单、快捷键和拖拽如果具有相同效果，共用一个动作。登录验证、主机信任、系统文件选择等环节保留本机交互。
+
+例如，查找生产组的会话使用 `sessions.find`。将其中三台按指定顺序移到归档组，使用 `sessions.move` 并传入有序的 `sessionRefs`、目标 `groupRef` 和 `position="end"`。两次调用使用同一个工具 `sessions`。
 
 ## 如何看这份清单
 
-建议对模型提供 **9 个应用工具，共 69 个动作**。另外为 Docker 配置 **1 个专项工具，3 个动作**。总计 10 个工具、72 个动作。部分动作给已有能力增加了批量参数、状态查询或等待能力。动作数量不等于现有按钮数量。
-
-例如「找出生产组所有会话」只需要 `sessions`，传入 `action=find` 和分组条件。「将其中三台移到归档组并按指定顺序排列」仍用 `sessions`，改为 `action=move`，传入有序引用列表、目标分组和相对位置。
-
-| 工具             | 功能                    | 动作数 | 可选动作                                                                                                                    |
-| ---------------- | ----------------------- | -----: | --------------------------------------------------------------------------------------------------------------------------- |
-| `app`            | 应用、导航与窗口        |      8 | `state`、`open`、`window`、`dialog`、`edit`、`open_link`、`quit`、`help`                                                    |
-| `sessions`       | 已保存的会话            |      9 | `find`、`get`、`select`、`refresh`、`create`、`update`、`login_options`、`move`、`delete`                                   |
-| `groups`         | 会话分组                |      6 | `list`、`create`、`rename`、`move`、`expand`、`delete`                                                                      |
-| `tabs`           | 登录、连接与标签        |      8 | `list`、`new`、`open`、`activate`、`move`、`reconnect`、`cancel_open`、`close`                                              |
-| `terminal_view`  | 终端内容、检索和显示    |      9 | `status`、`read`、`search`、`wait`、`scroll`、`select`、`copy`、`clear`、`retry`                                            |
-| `terminal_input` | 终端键入和命令执行      |      5 | `run`、`type`、`key`、`paste`、`interrupt`                                                                                  |
-| `sftp`           | 文件管理和传输          |     12 | `open`、`switch`、`cancel_open`、`list`、`navigate`、`resize`、`mkdir`、`upload`、`download`、`progress`、`delete`、`close` |
-| `keys`           | 密钥管理器              |      6 | `list`、`generate`、`import`、`rename`、`public_key`、`delete`                                                              |
-| `settings`       | 应用偏好与 AI 配置      |      6 | `read`、`preview`、`save`、`cancel`、`cycle_theme`、`test_ai`                                                               |
-| `docker`         | Docker 专项操作（新增） |      3 | `list`、`restart`、`verify`                                                                                                 |
+| 工具             | 功能                  | 动作数 | 可选动作                                                                                                                    |
+| ---------------- | --------------------- | -----: | --------------------------------------------------------------------------------------------------------------------------- |
+| `app`            | 应用、导航与窗口      |      8 | `state`、`open`、`window`、`dialog`、`edit`、`open_link`、`quit`、`help`                                                    |
+| `sessions`       | 已保存的会话          |      9 | `find`、`get`、`select`、`refresh`、`create`、`update`、`login_options`、`move`、`delete`                                   |
+| `groups`         | 会话分组              |      6 | `list`、`create`、`rename`、`move`、`expand`、`delete`                                                                      |
+| `tabs`           | 登录、连接与标签      |      8 | `list`、`new`、`open`、`activate`、`move`、`reconnect`、`cancel_open`、`close`                                              |
+| `terminal_view`  | 终端内容、检索和显示  |      9 | `status`、`read`、`search`、`wait`、`scroll`、`select`、`copy`、`clear`、`retry`                                            |
+| `terminal_input` | 终端键入和命令执行    |      5 | `run`、`type`、`key`、`paste`、`interrupt`                                                                                  |
+| `sftp`           | 文件管理和传输        |     12 | `open`、`switch`、`cancel_open`、`list`、`navigate`、`resize`、`mkdir`、`upload`、`download`、`progress`、`delete`、`close` |
+| `keys`           | 密钥管理器            |      6 | `list`、`generate`、`import`、`rename`、`public_key`、`delete`                                                              |
+| `settings`       | 应用偏好与 AI 配置    |      6 | `read`、`preview`、`save`、`cancel`、`cycle_theme`、`test_ai`                                                               |
+| `docker`         | Docker 容器盘点与重启 |      3 | `list`、`restart`、`verify`                                                                                                 |
 
 ### 每个工具分几步交付
 
-首个可用版本先做 33 个动作，覆盖会话、分组、连接、读写终端和 Docker。阶段 5 补齐另外 39 个动作。现有人工操作在所有阶段照常可用。首版已有登录、主机信任、文件和密钥管理界面，AI 的直接操作能力按下表逐步开放。
-
-| 工具             | 首个可用版本                                                            | 阶段 5 补齐                                                                                                                 |
-| ---------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `app`            | `state`、`open`、`help`                                                 | `window`、`dialog`、`edit`、`open_link`、`quit`                                                                             |
-| `sessions`       | `find`、`get`、`create`、`update`、`move`、`delete`                     | `select`、`refresh`、`login_options`                                                                                        |
-| `groups`         | `list`、`create`、`rename`、`move`、`delete`                            | `expand`                                                                                                                    |
-| `tabs`           | `list`、`open`、`activate`、`move`、`reconnect`、`cancel_open`、`close` | `new`                                                                                                                       |
-| `terminal_view`  | `status`、`read`、`search`、`wait`                                      | `scroll`、`select`、`copy`、`clear`、`retry`                                                                                |
-| `terminal_input` | `run`、`type`、`interrupt`                                              | `key`、`paste`                                                                                                              |
-| `sftp`           | —                                                                       | `open`、`switch`、`cancel_open`、`list`、`navigate`、`resize`、`mkdir`、`upload`、`download`、`progress`、`delete`、`close` |
-| `keys`           | —                                                                       | `list`、`generate`、`import`、`rename`、`public_key`、`delete`                                                              |
-| `settings`       | `read`、`test_ai`                                                       | `preview`、`save`、`cancel`、`cycle_theme`                                                                                  |
-| `docker`         | `list`、`restart`、`verify`                                             | —                                                                                                                           |
+阶段 0–4 交付了 33 个动作，包含基本导航、会话、分组、登录、终端读写和 Docker。阶段 5 补齐了另外 39 个动作，覆盖窗口、选择器、文件传输、密钥、偏好和终端交互。完整动作表用于查阅，模型每轮收到的工具会随任务和模式变化。
 
 ### 调用规则
 
-- 每次调用选择一个 `action`，同时提供这个动作的多个参数。允许同类目标的数组，不接收任意工具嵌套、任意 IPC 通道名或一串未经检查的动作。
-- 下表中 `?` 表示可选，`[]` 表示有序列表，`/` 表示枚举候选。每个动作分别定义必填、互斥、枚举、长度和结果字段。运行时拒绝不属于该动作的字段。
-- `sessionRef` 指已保存的会话配置，`tabRef` 指稳定的界面标签，`terminalRef` 只指一次已就绪的终端连接。文件视图、密钥、草稿和快照也使用有作用域的引用。模型不能用随意拼写的数据库 ID 或窗口 ID 获得操作权。
-- 由 MeSSH 记录请求来源、任务 ID、步骤 ID、操作人和审批状态。模型不能设置 `approved`、`force` 或降低动作风险。所有工具共用约定的返回结构，完整输出与模型可见摘要分开保存。
-- 应用级能力按业务结果覆盖。按钮和快捷键可以触发同一动作，拖动用目标位置参数表达，悬停信息通过状态或详情返回。没有通用鼠标点击器或全局键盘模拟器。
+- `sessions.find` 表示工具名为 `sessions`，可传入 `{"action":"find","query":"杭州测试机"}`。下表只列 `action` 以外的参数。`?` 表示可选，`/` 表示枚举值，`[]` 表示非空、无重复的数组，默认最多 50 项。说明栏列出特定条件下必须提供的参数。未知字段、错误类型和跨动作参数会被拒绝。
+- `sessionRef` 是保存的配置，`tabRef` 是稳定标签，`terminalRef` 绑定一次就绪的 SSH 连接。引用由应用返回，不能用显示名、数据库 ID 或窗口编号代替。对话可以沿用仍然有效的引用，操作授权按任务核对。重连后要重新获取终端引用。
+- 主进程返回 `status`、`summary`，按需附带 `data`、`errorCode` 和 `exitCode`。本机操作详情 `detail` 不发送给模型。`ok` 可能只表示已受理，例如 `wait=false` 或已请求退出。必须检查实际状态。`partial`、`unknown`、`denied` 或 `cancelled` 会阻止本轮继续执行，不能把已经提交的操作再做一遍。
+- 每次任务最多 12 轮、30 次工具调用。助手确认卡有效期为 120 秒，登录、主机信任和系统对话框各走原有流程。AI 无法设置 `approved`、`force` 或代替用户批准。
+- [任务执行器](../src/main/ai/run-service.ts)只为“连、改、审、交”四类动作持久化操作记录，记录操作标识、任务标识、工具、动作、状态、时间和可用的退出码。保留最近 7 天内最多 1,000 条，不保存对话正文、命令和终端输出。
 
 ### 权限标记
 
-| 标记 | 处理方式                                                                           |
-| ---- | ---------------------------------------------------------------------------------- |
-| 查   | 在用户允许的应用范围内查询最少元数据，避免把整份资产清单发给模型                   |
-| 显   | 可逆的界面操作，一般可直接执行                                                     |
-| 连   | 用户已指定唯一目标时可自动连接，缺少身份或信任时转入本机交互                       |
-| 读   | 仅按本次授权读取限定对象与内容。首次分享终端或文件数据时给出范围提示               |
-| 改   | 展示变更差异，默认确认，可按本次任务限定授权                                       |
-| 审   | 展示目标、影响和参数，明确批准后才能执行。允许明确选择的同类目标整批确认           |
-| 交   | 工具可以发起、定位和等待流程。身份验证、敏感输入或最终决定由用户在可信本机界面完成 |
+每行的单个标记对应[动作注册表](../src/main/ai/tools/registry.ts)中的 `access`。它决定可用模式，额外的确认和条件检查由具体动作负责。
 
-同一行出现多个标记时按实际参数和当前状态执行相应检查。例如查询密钥列表与删除密钥共享工具名，但不能共享授权。以下按功能展开。
+| 标记 | 注册值    | 实际处理                                                         |
+| ---- | --------- | ---------------------------------------------------------------- |
+| 查   | `query`   | 查状态或元数据。选择重名目标、分享地址和用户名等仍需本机交互     |
+| 显   | `ui`      | 导航或调整界面。关闭窗口等操作另有保护                           |
+| 连   | `connect` | 核对连接目标，必要时由用户完成身份验证和主机信任                 |
+| 读   | `read`    | 限定终端、命令、目录或容器范围，按动作获取读取授权               |
+| 改   | `change`  | 展示拟写入的偏好或目录变更，确认后复核并保存                     |
+| 审   | `confirm` | 涉及命令、删除、断开等影响，按具体条件确认目标和范围             |
+| 交   | `local`   | 使用本机控件、系统对话框、剪贴板或当前服务，敏感数据留在本机处理 |
+
+**仅预览**（`preview`）只允许“查”。**确认执行**（`confirm`）与**任务授权**（`auto`）都保留具体动作的确认要求。任务授权在满足条件时可以省去 Docker 盘点提示，重启清单仍需确认。识别为“只分析”时仅开放查询与读取，并排除 Docker。识别为 Docker 重启时不提供自由终端输入。查询工具用法不会提升权限。
 
 ## 1. 应用、导航与窗口 `app`
 
-让助手知道当前在哪个窗口，导航到已有功能。具体业务仍由相应工具负责。
+以 [application.ts](../src/main/ai/tools/application.ts) 和 [application-windows.ts](../src/main/ai/tools/application-windows.ts) 为准。先用 `state` 获取引用，再定向操作主窗口、会话管理、会话编辑或独立文件窗口。
 
-现有代码入口包括 AppHeader、App、window.handler、menu-template、exit-confirmation。
+| 动作        | 对应操作                       | 参数                                                                                                                                             | 权限 | 行为和返回值                                                                                                                                   |
+| ----------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `state`     | 查看版本、平台和工作区         | `include?[]`                                                                                                                                     | 查   | 默认取 `version`、`platform`。还可选 `windows`、`activeTab`、`panels`、`dialogs`、`fields`。活动标签只给连接状态，弹窗和文本框只给可操作的引用 |
+| `open`      | 打开或聚焦功能入口             | `page=home / manager / editor / keys / files / settings / about / ai`、`section?`、`sessionRef?`、`groupRef?`                                    | 显   | `settings` 可指定第 9 节的分区。`editor` 可指定编辑会话或新建所属分组，两者互斥。有标签时 `home` 打开会话管理器，保留连接                      |
+| `window`    | 系统窗口按钮、移动、缩放、置前 | `windowRef`、`operation=focus / minimize / maximize / restore / fullscreen / move / resize / hide / show / front / close`、`enabled?`、`bounds?` | 显   | 全屏仅主窗口并须传 `enabled`。移动传 `bounds={x,y}`，调整大小传 `bounds={width,height}`，先还原再调整。关闭辅助窗口需确认，主窗口走原生确认    |
+| `dialog`    | 定位、移动或取消普通设置弹窗   | `dialogRef`、`operation=focus / move / cancel`、`position?`                                                                                      | 显   | 仅操作本任务打开的普通设置弹窗。移动须传 `position={x,y}`。保留未保存的编辑，不能代点认证或授权                                                |
+| `edit`      | 普通文本框的编辑快捷键         | `fieldRef`、`operation=undo / redo / cut / copy / paste / select_all`                                                                            | 交   | 仅会话名称或选择器搜索框。剪切、复制和粘贴先确认，再由用户在 30 秒内亲自按系统快捷键。不会返回文本框或剪贴板内容                               |
+| `open_link` | 从终端选区打开网页             | `linkRef`                                                                                                                                        | 交   | 使用 `terminal_view.select` 返回的链接引用。展示实际 HTTP(S) 地址，用户批准后复核选区，再交系统浏览器                                          |
+| `quit`      | 退出应用                       | 无                                                                                                                                               | 交   | 返回 `requested=true` 表示已请求退出。最终由原生对话框决定，取消时保留连接                                                                     |
+| `help`      | 查询工具和参数                 | `tool?`、`verb?`                                                                                                                                 | 查   | 不指定工具时返回动作标题。指定工具后可按 `verb` 筛选，返回必填字段、参数定义及权限，并请求加载该工具                                           |
 
-| 动作        | 对应操作                                         | 参数                                                                                                                                             | 权限   | 行为和返回值                                                                      |
-| ----------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------ | --------------------------------------------------------------------------------- |
-| `state`     | 应用版本、平台、窗口和当前工作区                 | `include[]=version / windows / activeTab / panels / dialogs`                                                                                     | 查     | 返回允许查看的状态和引用，弹窗只报类型与是否等待用户                              |
-| `open`      | 打开或聚焦已有功能入口                           | `page=home / manager / editor / keys / files / settings / about / ai`、`sessionRef?`、`groupRef?`、`section?`                                    | 显     | 有标签时以最近会话选择器展示首页内容，不为回到首页关闭连接                        |
-| `window`    | 窗口、弹窗以外的布局及系统菜单                   | `windowRef`、`operation=focus / minimize / maximize / restore / fullscreen / move / resize / hide / show / front / close`、`enabled?`、`bounds?` | 显／审 | 按系统能力返回实际边界。关闭前列出连接、传输和未保存内容，主窗口使用原生确认      |
-| `dialog`    | 移动、定位或取消普通弹窗                         | `dialogRef`、`operation=focus / move / cancel`、`position?`                                                                                      | 显／审 | 只能操作本任务打开的普通界面。放弃未保存内容需确认，信任和授权弹窗不允许代点      |
-| `edit`      | 普通文本框中的撤销、重做、剪切、复制、粘贴、全选 | `fieldRef`、`operation=undo / redo / cut / copy / paste / select_all`                                                                            | 显／交 | 仅限明确指定的非敏感编辑框。剪贴板在本机处理，禁止操作确认控件、AI 输入框或密码框 |
-| `open_link` | 终端中点开网页链接                               | `linkRef`                                                                                                                                        | 交     | 展示真实目标，用原有 http/https 外链通道交给系统浏览器，不自动打开输出里的链接    |
-| `quit`      | 退出整个应用                                     | 无                                                                                                                                               | 交     | 沿用现有退出确认及统一清理，用户取消则保留连接                                    |
-| `help`      | 按需展开某类工具的用法（新增）                   | `tool`、`action?`                                                                                                                                | 查     | 列出当前允许发现的动作、参数与示例，不扩大权限                                    |
+移动窗口时坐标范围为 −100,000 至 100,000，调整大小时宽高范围为 1–16,384，实际边界受可用屏幕和最小尺寸限制。在 Windows 和 Linux 上，主窗口的 `hide` 会最小化窗口，保留任务栏恢复入口。
 
 ## 2. 已保存的会话 `sessions`
 
-会话是保存的服务器配置。一台服务器可关联多个用户或端口，也可打开多个终端。
+[会话目录](../src/main/ai/tools/catalog.ts)负责保存和查找，[选择器与登录设置](../src/main/ai/tools/catalog-views.ts)负责本机交互。默认只保存，`afterSave="connect"` 才会接续登录。用户明确要求只保存时，不接受附带连接的调用。
 
-现有代码入口包括 SessionHome、SessionManager、ConnectionForm、StoreService。
+| 动作            | 对应操作                           | 参数                                                                                                      | 权限 | 行为和返回值                                                                                                            |
+| --------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------- |
+| `find`          | 最近会话、全部会话、搜索和分组过滤 | `query?`、`host?`、`port?`、`user?`、`groupRef?`、`order?=recent / saved`、`limit?`、`cursor?`、`choose?` | 查   | 默认按保存顺序。`recent` 只列成功连接过的会话。返回名称、会话与分组引用、总数及下一页游标。多项精确匹配时默认请用户选择 |
+| `get`           | 查看会话详情                       | `sessionRef`、`fields?[]`                                                                                 | 查   | 默认返回名称、分组、认证类型和最近连接时间。请求 `host`、`username` 或 `user` 时先确认分享。永不返回凭据                |
+| `select`        | 搜索或选中会话行                   | `windowRef?`、`sessionRef?`、`query?`                                                                     | 显   | 默认打开会话管理器，也可定位文件窗口的会话选择器。会话与搜索词互斥，选中不登录                                          |
+| `refresh`       | 首页或列表重新加载                 | `windowRef?`                                                                                              | 显   | 默认刷新主窗口，也支持会话管理和独立文件窗口                                                                            |
+| `create`        | 工具栏或组内新建、保存并连接       | `host`、`port?`、`name?`、`groupRef?`、`color?`、`afterSave?=stay / connect`                              | 改   | 地址只填主机名或 IP，端口 1–65535，默认 22。名称默认取地址，默认组可省略。同组同名会明确提示是否额外新建                |
+| `update`        | 编辑名称、地址、端口、分组和颜色   | `sessionRef`、`patch`、`afterSave?=stay / connect`                                                        | 改   | 只更新提供的字段。主机或端口改变时清除用户名、密码、密钥关联和口令，密钥管理器中的密钥保留                              |
+| `login_options` | 连接时询问、编辑密码或关联密钥     | `sessionRef`、`mode=ask / password_form / key`、`user?`、`keyRef?`                                        | 交   | `ask` 经确认清除已存凭据。其余模式先确认打开本机编辑器，用户填写并保存，最多等待 180 秒。只有 `key` 可指定密钥          |
+| `move`          | 拖动排序、跨分组移动               | `sessionRefs[]`、`position=before / after / end`、`groupRef?`、`anchorRef?`                               | 改   | 按数组顺序移动。前后插入须给同目标组的锚点，移到末尾省略锚点，跨组移到末尾须指定目标组                                  |
+| `delete`        | 删除一个或多个保存项               | `sessionRefs[]`                                                                                           | 审   | 展示各项及已打开标签数，多项可取消勾选。删除配置和登录信息，已连接终端及托管密钥保留，原标签无法再依赖已删除配置重连    |
 
-| 动作            | 对应操作                                             | 参数                                                                                          | 权限   | 行为和返回值                                                              |
-| --------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------- |
-| `find`          | 最近会话、全部会话、搜索、限定分组                   | `query?`、`groupRef?`、`host?`、`port?`、`user?`、`order=recent / saved`、`limit?`、`cursor?` | 查     | 在本地筛选、排序、分页。返回最少候选信息与 sessionRef，重名不自动选第一条 |
-| `get`           | 查看会话信息、地址、最近连接时间和认证方式           | `sessionRef`、`fields?`                                                                       | 查     | 只返回授权的元数据和认证方式，不返回密码、私钥和口令                      |
-| `select`        | 在管理或文件选择窗口中搜索、选中并定位一行           | `windowRef`、`sessionRef?`、`query?`                                                          | 显     | 同步搜索框、展开所在分组并高亮。选择不触发登录                            |
-| `refresh`       | 首页或列表加载失败时重新加载                         | `windowRef?`                                                                                  | 查     | 重新读取已提交的会话和分组，丢弃过期响应                                  |
-| `create`        | 新建会话、在分组中新建、保存或保存并连接             | `host`、`port?`、`name?`、`groupRef?`、`color?`、`afterSave=stay / connect`                   | 改     | 默认端口 22、名称取地址、归默认组。返回新引用，保存成功后可接续 tabs.open |
-| `update`        | 编辑名称、主机、端口、分组、标识色                   | `sessionRef`、`patch`、`afterSave?`                                                           | 改／审 | 只更新提供的字段。改主机或端口需复核，禁止自动将原凭据发送到新地址        |
-| `login_options` | 编辑用户名、连接时询问、关联密钥、保存或清除登录信息 | `sessionRef`、`user?`、`mode=ask / password_form / key`、`keyRef?`                            | 审／交 | 展示差异。更换身份或清除旧凭据要确认，密码及口令在本机表单输入            |
-| `move`          | 拖动会话排序或移动到另一分组                         | `sessionRefs[]`、`groupRef?`、`anchorRef?`、`position=before / after / end`                   | 改     | 模型只描述相对位置，主进程构造完整排序并在事务内校验和保存                |
-| `delete`        | 删除一个或多个已保存的会话                           | `sessionRefs[]`                                                                               | 审     | 逐项显示名称和地址、凭据影响及活动标签。删除配置与关闭已连接标签分开处理  |
+- `get.fields` 可选 `name`、`host`、`port`、`user`、`username`、`groupRef`、`color`、`authType`、`createdAt`、`lastConnectedAt`，始终返回 `sessionRef`。
+- `update.patch` 至少传一项，可用 `name`、`host`、`port`、`groupRef`、`color`。颜色为带 `#` 的 3、6 或 8 位十六进制，更新时 `null` 可清除。名称最多 128 字符。
+- 保存与登录分别结算。若已保存但登录失败或取消，返回 `partial` 和 `saved=true`。避免再次新建。确认后若目录被其他窗口改动，应用会复核版本并阻止用旧预览覆盖新内容。
 
 ## 3. 会话分组 `groups`
 
-分组和会话都支持排序，但默认分组和删除语义不同，因此保留独立工具。
+[分组动作](../src/main/ai/tools/catalog-groups.ts)和会话目录共用确认及事务校验。`groups.list` 与 `sessions.find` 每页默认 20 项，`limit` 为 1–50，`cursor` 为 0–1,000,000 的偏移量。`choose=true` 在多项匹配时只分享本机选择的一项，候选超过 50 项须先缩小范围。
 
-现有代码入口包括 SessionManager、StoreService。
-
-| 动作     | 对应操作                       | 参数                                               | 权限 | 行为和返回值                                                   |
-| -------- | ------------------------------ | -------------------------------------------------- | ---- | -------------------------------------------------------------- |
-| `list`   | 查看分组、顺序、会话数、默认组 | `query?`、`includeCounts?`                         | 查   | 返回 groupRef、名称、是否默认、可操作状态                      |
-| `create` | 新建分组                       | `name`                                             | 改   | 返回 groupRef。名称重复时列出已有候选，避免误建                |
-| `rename` | 重命名分组或默认组             | `groupRef`、`name`                                 | 改   | 保留分组 ID 和已有会话关联                                     |
-| `move`   | 拖动分组到另一分组前后         | `groupRef`、`anchorRef`、`position=before / after` | 改   | 默认组始终排第一，不允许移动默认组                             |
-| `expand` | 展开或折叠分组                 | `windowRef`、`groupRefs[]`、`expanded`             | 显   | 作用于指定的管理窗口或文件会话选择器                           |
-| `delete` | 删除分组                       | `groupRef`                                         | 审   | 预览受影响会话数量，移回当前默认组，不删除会话。默认组不可删除 |
+| 动作     | 对应操作                     | 参数                                                       | 权限 | 行为和返回值                                                                            |
+| -------- | ---------------------------- | ---------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------- |
+| `list`   | 查看分组顺序、会话数和默认组 | `query?`、`includeCounts?`、`limit?`、`cursor?`、`choose?` | 查   | 按名称过滤，返回 `groupRef`、名称和 `isDefault`。按需附带会话数，精确重名时默认提示选择 |
+| `create` | 新建分组                     | `name`                                                     | 改   | 在末尾创建，返回分组引用。同名时返回已有候选并停止创建                                  |
+| `rename` | 重命名分组或默认组           | `groupRef`、`name`                                         | 改   | 保留原关联。与其他组重名时拒绝，名称最多 128 字符                                       |
+| `move`   | 拖动分组到另一组前后         | `groupRef`、`anchorRef`、`position=before / after`         | 改   | 默认组固定在首位，不允许移动到自身                                                      |
+| `expand` | 展开或折叠多组               | `groupRefs[]`、`expanded`、`windowRef?`                    | 显   | 默认打开会话管理器，也可作用于文件窗口的会话选择器                                      |
+| `delete` | 删除分组                     | `groupRef`                                                 | 审   | 确认受影响的会话数后移回默认组，保留全部会话。默认组不能删除                            |
 
 ## 4. 登录、连接与标签 `tabs`
 
-所有“连接服务器”的入口最终使用同一个连接流程。管理窗口双击、首页点击、快捷键和 AI 不各写一套登录逻辑。
+[标签动作](../src/main/ai/tools/tabs.ts)复用[连接协调器](../src/main/services/connection-coordinator.ts)。当前任务已选定或确认目标，或用户明确要求连接且唯一点名目标时，可以直接发起登录。其他情况先核对目标，明确禁止连接时不会登录。身份、密码、密钥选择和主机信任仍由原界面处理。
 
-现有代码入口包括 App.handleConnect、MainContent、terminalStore、ssh.handler、LoginModal、HostKeyPromptModal。
+| 动作          | 对应操作                 | 参数                                                                                         | 权限 | 行为和返回值                                                                                                                         |
+| ------------- | ------------------------ | -------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `list`        | 列出活动、后台和断线标签 | `sessionRef?`、`status?=connected / connecting / reconnecting / disconnected`、`activeOnly?` | 查   | 返回总数及最多 50 个标签。包含 `tabRef`、标题、状态和激活标记，按实际绑定提供 `sessionRef` 和就绪的 `terminalRef`                    |
+| `new`         | 点击加号或新建标签快捷键 | 无                                                                                           | 显   | 有保存项时打开会话管理器，否则打开新建会话窗口                                                                                       |
+| `open`        | 登录指定服务器并显示终端 | `sessionRef`、`mode?=new / reuse_idle`、`focus?`、`wait?`                                    | 连   | 默认新建、聚焦并等待就绪。`reuse_idle` 只复用唯一空闲的任务终端。异步新建传 `wait=false`，用返回的 `attemptRef` 取消或用 `list` 核对 |
+| `activate`    | 切换标签                 | `tabRef`                                                                                     | 显   | 改变可见标签，已绑定的任务不会因此改投其他连接                                                                                       |
+| `move`        | 拖动标签调整顺序         | `tabRef`、`anchorRef`、`position=before / after`                                             | 显   | 使用两个不同的标签引用，保留终端与滚屏                                                                                               |
+| `reconnect`   | 重连断线标签             | `tabRef`                                                                                     | 连   | 仅适用于已断开的标签。保留标签，成功后换发终端引用，旧连接授权不转移                                                                 |
+| `cancel_open` | 取消异步登录             | `attemptRef`                                                                                 | 显   | 只能取消当前任务仍待完成的登录。任务结束也会取消未完成的异步连接                                                                     |
+| `close`       | 断开并关闭标签           | `tabRefs[]`                                                                                  | 审   | 只接受已连接或已断开的标签。整批核对后断开相关 SSH 和文件传输，丢弃滚屏，保留会话配置                                                |
 
-| 动作          | 对应操作                 | 参数                                             | 权限   | 行为和返回值                                                                                                 |
-| ------------- | ------------------------ | ------------------------------------------------ | ------ | ------------------------------------------------------------------------------------------------------------ |
-| `list`        | 列出活动、后台和断线标签 | `sessionRef?`、`status?`、`activeOnly?`          | 查     | 返回 tabRef、标题、关联配置和连接阶段。一个配置可能有多个标签                                                |
-| `new`         | 点击加号、新建标签快捷键 | 无                                               | 显     | 没有指定服务器时沿用现有逻辑，有保存项就打开管理，否则新建会话                                               |
-| `open`        | 登录指定服务器并显示终端 | `sessionRef`、`mode=new / reuse_idle`、`focus?`  | 连／交 | 默认新建可见任务标签。只在已明确指定并且就绪时复用。通过原登录和主机密钥流程，返回绑定本次连接的 terminalRef |
-| `activate`    | 切换或聚焦指定标签       | `tabRef`                                         | 显     | 仅改变可见标签，不修改任务目标                                                                               |
-| `move`        | 拖动标签调整顺序         | `tabRef`、`anchorRef`、`position=before / after` | 显     | 按稳定 tabRef 排序，保留终端和滚屏                                                                           |
-| `reconnect`   | 断线重连                 | `tabRef`                                         | 连／交 | 保留标签，更换运行连接和 terminalRef。原授权、输入队列和未完成动作不随之转移                                 |
-| `cancel_open` | 取消正在进行的登录或重连 | `attemptRef`                                     | 显     | 只能取消本任务的尝试，清理对应登录请求和迟到连接                                                             |
-| `close`       | 关闭标签或断开连接       | `tabRefs[]`                                      | 审     | 已连接时说明会断开 SSH 和相关传输。断线时说明会清除该标签的滚屏记录                                          |
+新建连接完成后检查 `automated`。若为 `false`，说明已经进入普通终端，可继续人工操作。自动提交命令和 Docker 操作要求就绪的 Bash 任务终端。
 
 ## 5. 终端内容、检索和显示 `terminal_view`
 
-把原有查找、选区和查看滚屏的能力变成可限定范围的读取工具。读取屏幕与运行命令分别授权。
+[终端工具](../src/main/ai/tools/terminal.ts)将读取、搜索和等待分开。[选区与显示动作](../src/main/ai/tools/terminal-extra.ts)操作本机 xterm。每个任务只能绑定一个运行中的终端，目标取自真实连接和标签，不能靠当前焦点或标题猜测。敏感提示、全屏交互程序或失效游标会限制读屏。
 
-现有代码入口包括 TerminalView、SearchAddon、GpuStatus、TerminalErrorBoundary、networkStore。
+| 动作     | 对应操作                                           | 参数                                                                                                                                   | 权限 | 行为和返回值                                                                                                                          |
+| -------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `status` | 查看连接、网速、GPU、选区及输入状态                | `terminalRef`、`include?[]`                                                                                                            | 查   | `canInput` 表示当前可接受任务输入。`network` 为应用汇总速率。有效选区可附引用，不返回选区文本                                         |
+| `read`   | 读取当前屏、末尾、选区、指定行、新增内容或命令输出 | `terminalRef`、`source=screen / tail / selection / range / since / command`、`lines?`、`range?`、`cursor?`、`commandRef?`、`maxBytes?` | 读   | 非空快照先在本机过滤、预览，批准后只分享这一份。返回文本、来源、截断标记，适用时附起止行和游标                                        |
+| `search` | 打开或关闭搜索、上一个、下一个                     | `terminalRef`、`query?`、`direction?=first / next / previous / close`、`limit?`、`reveal?`                                             | 读   | 除关闭外须传搜索词并确认。只回传数量、索引与位置。`limit` 默认 10，范围 1–50。默认定位匹配行，`reveal=false` 只检索                   |
+| `wait`   | 等待命令结束、新输出或目标文字                     | `terminalRef`、`until=command_end / new_output / text`、`commandRef?`、`cursor?`、`text?`、`timeoutMs?`                                | 读   | `command_end` 要求命令引用，沿用该命令的分享决定。另两种需确认，只返回是否匹配和游标，`text` 须传文字。默认 15 秒，可设 1–60,000 毫秒 |
+| `scroll` | 滚动到顶部、底部、行号或相对位置                   | `terminalRef`、`to=top / bottom / line / relative`、`value?`                                                                           | 显   | 只有行号或相对滚动传 `value`，绝对值最多 1,000,000。返回实际视窗行，不向服务器发键                                                    |
+| `select` | 引用当前选区、选中行、全选或取消选择               | `terminalRef`、`mode=current / range / all / clear`、`range?`                                                                          | 显   | 仅 `range` 模式需要起止行。返回 `selectionRef`、`textRef`，有效网页选区还有 `linkRef`。只给引用，改变选区后需重新获取                 |
+| `copy`   | 复制终端选区                                       | `terminalRef`、`selectionRef`                                                                                                          | 交   | 本机预览确认并复核选区后写入剪贴板，模型仅获知处理结果                                                                                |
+| `clear`  | 清除本地滚屏                                       | `terminalRef`                                                                                                                          | 审   | 确认后保留当前行，清除历史、选区、旧游标与检索状态。不会运行远端命令                                                                  |
+| `retry`  | 重试 GPU 或终端渲染                                | `tabRef`、`component=gpu / renderer`                                                                                                   | 显   | 用标签引用定位当前已连接的活动标签，仅在相应恢复入口可用时重试                                                                        |
 
-| 动作     | 对应操作                                                 | 参数                                                                                                                                   | 权限   | 行为和返回值                                                       |
-| -------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------ |
-| `status` | 查看连接、编码、协议、收发速度、渲染状态和终端是否可输入 | `terminalRef`、`include?`                                                                                                              | 查     | 返回已脱敏状态，标明网速统计口径。不能用 GPU 正常来判断命令成功    |
-| `read`   | 读取当前屏、最后若干行、选区、指定行、某条命令或新增输出 | `terminalRef`、`source=screen / tail / selection / range / command / since`、`lines?`、`range?`、`commandRef?`、`cursor?`、`maxBytes?` | 读     | 按范围返回文本、来源、截断标记和新游标。无权读取时展示本机授权界面 |
-| `search` | 打开搜索、按关键词查找、上一个、下一个、关闭搜索         | `terminalRef`、`query?`、`direction=first / next / previous / close`、`limit?`、`reveal?`                                              | 读／显 | 返回匹配数和位置。需要时定位到相应行，允许只检索不移动视窗         |
-| `wait`   | 等待命令完成或有限时间内的新输出（新增）                 | `terminalRef`、`until=command_end / new_output / text`、`commandRef?`、`cursor?`、`text?`、`timeoutMs`                                 | 读     | 有超时和取消。文字匹配只表示观察到了内容，不能证明成功             |
-| `scroll` | 滚动历史、回到末尾或指定位置                             | `terminalRef`、`to=top / bottom / line / relative`、`value?`                                                                           | 显     | 只改变视窗，不给远端发送按键                                       |
-| `select` | 选择文本、全选、清空选区                                 | `terminalRef`、`mode=range / all / clear`、`range?`                                                                                    | 显     | 只操作本地选区，不隐式读取或复制内容                               |
-| `copy`   | 复制选中的终端内容                                       | `terminalRef`、`selectionRef`                                                                                                          | 交     | 在本机完成复制，向模型仅返回操作结果                               |
-| `clear`  | 清屏                                                     | `terminalRef`                                                                                                                          | 审     | 区分清空选区与清除本地滚屏，后者需要确认                           |
-| `retry`  | 重试 GPU 或重新渲染初始化失败的终端                      | `tabRef`、`component=gpu / renderer`                                                                                                   | 显     | 仅在相应状态允许时重试，复用现有错误恢复流程                       |
+- `status.include` 可选 `status`、`encoding`、`protocol`、`canInput`、`rows`、`cols`、`active`、`gpu`、`buffer`、`network`、`sensitive`、`hasSelection`、`shellState`。选区引用仅在当前状态能提供时可取。
+- `read` 的 `tail` 默认 80 行，`screen` 默认取当前视窗，`lines` 为 1–500。`range={start,end}` 按本次连接的物理行从 1 计数，包含两端，单次读区间最多 1,000 行。`since` 需要此前的 `cursor`，`command` 需要本任务内已有退出结果的 `commandRef`。`maxBytes` 为 1–16,384 字节。
+- `search.query` 和 `wait.text` 最多 160 字符。文字匹配、收到新输出、等待超时均不能证明命令成功。判断执行结果需核对命令回执和退出码。
 
 ## 6. 终端键入和命令执行 `terminal_input`
 
-这里会改变远端输入。同类操作放在一起，但不能通过把一条命令拆成多次键入绕开确认。
+[输入目标校验](../src/main/ai/tools/terminal-target.ts)会复核连接、标签、普通缓冲区与交互状态。`run` 和 `type` 要求非空单行，最多 4,095 个 UTF-8 字节，拒绝控制字符或识别出的敏感内容。审批时切换标签、人工接管或目标失效会阻止继续提交。
 
-现有代码入口包括 SSHService、TerminalInputFlow、TerminalView、terminal-paste。
+| 动作        | 对应操作                         | 参数                                                                | 权限 | 行为和返回值                                                                                                                                                           |
+| ----------- | -------------------------------- | ------------------------------------------------------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`       | 在可见 Bash 任务终端提交一行命令 | `terminalRef`、`command`、`wait?`、`timeoutMs?`、`outputLimit?`     | 审   | 用户核对目标和命令后只提交一次。默认等待退出，只给状态，可勾选分享有限输出。`wait=false` 返回执行中的 `commandRef`，可在本任务内等待或中断                             |
+| `type`      | 仅填入文字                       | `terminalRef`、`text`                                               | 审   | 确认后填入并交还用户，不发回车，返回 `submitted=false`                                                                                                                 |
+| `key`       | 方向键、补全、退出、历史搜索     | `terminalRef`、`key`、`count?`                                      | 审   | 支持 `ArrowUp / ArrowDown / ArrowLeft / ArrowRight / Tab / Escape / Ctrl+R`。默认 1 次，只有方向键可重复，最多 10 次。`Enter` 虽在枚举中，执行器会拒绝，需用户手动提交 |
+| `paste`     | 粘贴本机剪贴板或当前选区         | `terminalRef`、`source=local_clipboard / approved_text`、`textRef?` | 交   | 选区方式须传同终端的 `textRef`。剪贴板方式先获准读取。两种都在本机核对原文，最多 1 MiB，确认后粘贴并交还用户                                                           |
+| `interrupt` | 请求中断正在执行的命令           | `terminalRef`、`commandRef`                                         | 审   | 确认命令仍在当前终端执行后发送一次 Ctrl+C。后续需再检查退出结果，不能据此报告命令已经终止                                                                              |
 
-| 动作        | 对应操作                               | 参数                                                                | 权限 | 行为和返回值                                                                  |
-| ----------- | -------------------------------------- | ------------------------------------------------------------------- | ---- | ----------------------------------------------------------------------------- |
-| `run`       | 在真实终端输入一条命令、提交并等待结果 | `terminalRef`、`command`、`timeoutMs?`、`outputLimit?`              | 审   | 展示实际命令和目标，取得批准后只执行一次。返回 commandRef、退出状态和有界摘要 |
-| `type`      | 只填入文本，不发送回车                 | `terminalRef`、`text`                                               | 审   | 禁止隐含换行和控制字符。已在运行的交互程序可能立即处理输入，不能按只读对待    |
-| `key`       | 方向键、Tab、回车、Esc、历史搜索等按键 | `terminalRef`、`key`、`count?`                                      | 审   | 采用有限按键枚举。回车提交前检查完整待提交内容。无法可靠还原时交给用户        |
-| `paste`     | 从本机粘贴用户选定的文本               | `terminalRef`、`source=local_clipboard / approved_text`、`textRef?` | 交   | 不把剪贴板交给模型。保持焦点检查、三行及以上确认和 1 MiB 限制                 |
-| `interrupt` | 尝试中断当前前台命令                   | `terminalRef`、`commandRef`                                         | 审   | 只针对当前目标和命令发中断。与本地复制、停止助手分开，需重新观察实际结果      |
+`run.timeoutMs` 默认 60,000，范围 100–600,000 毫秒。`outputLimit` 默认 16,384，范围 1–16,384 字节。停止助手、终端接管和向远端发送中断是不同操作。超时、断线或退出结果未知时不要自动重发。
 
 ## 7. 文件管理和传输 `sftp`
 
-文件管理工具同时支持独立窗口和终端停靠面板。返回的 fileRef 明确绑定连接归属、文件视图和当前目录。
+[文件窗口](../src/main/ai/tools/sftp-windows.ts)与[目录操作](../src/main/ai/tools/sftp.ts)共用 `fileRef`，绑定窗口、连接、SFTP 通道与文件视图。再次打开同一连接时使用最新引用。路径参数只指远端，支持当前目录相对路径、绝对路径和 `~`，最长 4,096 字符。返回上一级用 `navigate` 的 `parent`，不接受路径中的 `..`。模型不能指定任意本地路径。
 
-现有代码入口包括 FileWindow、SftpPanel、sftp.handler、SSHService。
+| 动作          | 对应操作                         | 参数                                                                  | 权限 | 行为和返回值                                                                                                                                |
+| ------------- | -------------------------------- | --------------------------------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`        | 打开停靠面板或独立文件窗口       | `mode=window / dock`、`sessionRef?`、`terminalRef?`、`path?`、`wait?` | 连   | `dock` 须传 `terminalRef`，不能传 `sessionRef` 或 `wait`。`window` 可传 `sessionRef` 单独登录，不开 Shell。就绪后返回 `fileRef`、模式与路径 |
+| `switch`      | 独立窗口切换会话                 | `fileRef`、`sessionRef?`                                              | 审   | 确认后断开当前文件连接，提示传输中断风险。不给目标则返回会话选择器，保留 SSH 终端                                                           |
+| `cancel_open` | 取消独立文件窗口的异步登录       | `attemptRef`                                                          | 显   | 仅撤销本任务未完成的文件登录                                                                                                                |
+| `list`        | 浏览目录、刷新列表、查看条目属性 | `fileRef`、`path?`、`refresh?`、`limit?`、`cursor?`                   | 读   | 非空页逐页预览确认。返回 `entryRef`、名称、类型、大小、修改时间、总数和按需提供的下一页游标。不会读取文件正文                               |
+| `navigate`    | 进入目录、上级、根目录或主目录   | `fileRef`、`to=path / parent / root / home`、`path?`                  | 读   | 仅 `to=path` 时传路径。返回实际路径和文件视图引用，切换目录后要重新获取条目引用                                                             |
+| `resize`      | 拖动停靠分栏                     | `fileRef`、`width`                                                    | 显   | 仅适用于停靠面板。输入 1–8,192 像素，按实际可用空间调整，返回最终宽度                                                                       |
+| `mkdir`       | 新建远端目录                     | `fileRef`、`parent`、`name`                                           | 审   | 名称为单个路径段，最多 255 字符。确认完整路径后复查，不覆盖已有项，成功后刷新                                                               |
+| `upload`      | 选择并上传本地文件               | `fileRef`、`destination`、`selectionRef?`、`selectOnly?`、`wait?`     | 交   | 用户在系统选择器选取最多 50 个普通文件，确认新建或覆盖清单，可取消勾选。`selectOnly=true` 只选择，不能同时传 `selectionRef` 或 `wait`       |
+| `download`    | 下载单个普通文件                 | `fileRef`、`entryRef`、`wait?`                                        | 交   | 用户选择保存位置并确认新建或覆盖。先下载到同目录临时文件，完成后复核再交付                                                                  |
+| `progress`    | 查看传输进度                     | `fileRef`、`transferRef?`                                             | 查   | 查询该连接最近一次传输，返回方向、字节数、百分比、项数与状态。无记录时返回 `idle`，过期传输引用会被拒绝                                     |
+| `delete`      | 删除远端普通文件或空目录         | `fileRef`、`entryRefs[]`                                              | 审   | 最多 20 项，可剔除目标。整批核验后再逐项检查，发生失败或不确定结果时停止并报告。不会递归删除                                                |
+| `close`       | 临时收起或彻底关闭               | `fileRef`、`mode=hide / close`                                        | 审   | `hide` 直接收起，保留连接和目录。`close` 先确认再释放对应文件连接，可能中断传输，不关闭 SSH 终端                                            |
 
-| 动作          | 对应操作                                   | 参数                                                         | 权限   | 行为和返回值                                                                        |
-| ------------- | ------------------------------------------ | ------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------- |
-| `open`        | 打开独立文件窗口或终端旁的文件面板         | `mode=window / dock`、`sessionRef?`、`terminalRef?`、`path?` | 连／交 | 独立窗口使用 filesService，停靠面板绑定已认证的终端。首次进入默认定位登录用户主目录 |
-| `switch`      | 独立文件窗口切换会话                       | `fileRef`、`sessionRef?`                                     | 连／审 | 未指定目标时返回选择器。断开文件连接前检查传输，不影响 SSH 终端                     |
-| `cancel_open` | 取消独立文件连接                           | `attemptRef`                                                 | 显     | 撤销指定的登录尝试，迟到的连接必须释放                                              |
-| `list`        | 查看目录、文件信息、完整修改时间和刷新列表 | `fileRef`、`path?`、`refresh?`、`limit?`、`cursor?`          | 读     | 返回名称、类型、大小、修改时间等有限元数据，不自动读取文件内容                      |
-| `navigate`    | 进入目录、返回上级、点击面包屑或返回主目录 | `fileRef`、`to=path / parent / root / home`、`path?`         | 读     | 返回实际目录和摘要。相对路径以本次绑定的目录为准                                    |
-| `resize`      | 拖动停靠面板宽度                           | `fileRef`、`width`                                           | 显     | 沿用现有分栏尺寸规则，返回实际宽度                                                  |
-| `mkdir`       | 新建远端目录                               | `fileRef`、`parent`、`name`                                  | 审     | 预览完整目标位置并复核目录。成功后刷新相关视图                                      |
-| `upload`      | 选择并上传一个或多个本地文件               | `fileRef`、`destination`、`selectionRef?`                    | 交／审 | 由用户选择源文件，确认覆盖清单。模型不接收本机任意文件读取能力                      |
-| `download`    | 下载单个文件                               | `fileRef`、`entryRef`                                        | 交／审 | 交给系统另存为，确认本地覆盖。首版保持现有单文件语义                                |
-| `progress`    | 查看传输进度和结果                         | `fileRef`、`transferRef?`                                    | 查     | 显示方向、进度和完成状态。现有每会话共享进度，支持可靠并发前同一文件连接串行传输    |
-| `delete`      | 删除远端文件或空目录                       | `fileRef`、`entryRefs[]`                                     | 审     | 核对完整路径和条目类型，逐项报告。保持现有空目录限制，不扩展递归删除                |
-| `close`       | 收起、关闭文件面板或独立文件窗口           | `fileRef`、`mode=hide / close`                               | 显／审 | 临时隐藏保留状态，关闭按现有逻辑释放对应资源，传输中的关闭需确认                    |
+- 独立窗口未指定会话时不能带 `path` 或 `wait`，会显示选择器或返回现有视图。指定新登录且 `wait=false` 时先返回 `attemptRef`。就绪后再对同一目标执行 `open` 获取文件引用。取消或任务结束会终止尚未完成的登录。
+- `list` 默认每页 20 项，`limit` 为 1–50，`cursor` 为 0–1,000,000。单页还受约 12 KiB 的内容预算限制。`refresh=true` 可刷新当前目录的界面。分享范围以确认卡所列条目为准。
+- [上传与下载](../src/main/ai/tools/sftp-transfers.ts)默认等待完成，`wait=false` 时返回 `transferRef`。同一文件连接一次只执行一项传输任务。预选的 `selectionRef` 仅限本任务、同一视图与同一目标目录使用一次，和终端选区不能通用。
 
 ## 8. 密钥管理器 `keys`
 
-区分用户登录密钥与服务器主机密钥。主机信任属于连接验证，不能用密钥管理工具替用户接受。
+[登录密钥工具](../src/main/ai/tools/keys.ts)只处理用户的 SSH 登录密钥。主机密钥信任仍由连接验证流程负责。密钥名称最多 128 字符，模型不接收私钥、口令或本机文件路径。
 
-现有代码入口包括 KeyManagerModal、store.handler、public-key、StoreService。
-
-| 动作         | 对应操作                                   | 参数                                     | 权限   | 行为和返回值                                                           |
-| ------------ | ------------------------------------------ | ---------------------------------------- | ------ | ---------------------------------------------------------------------- |
-| `list`       | 查看名称、类型、时间、可导出状态和引用情况 | `query?`、`keyRef?`、`includeUsage?`     | 查     | 仅返回元数据和引用，默认不发送公钥全文                                 |
-| `generate`   | 生成密钥并提示保存公钥                     | `name`、`algorithm=ED25519 / RSA`        | 审／交 | 调用内置生成流程，私钥在主进程加密保存。取消导出时明确显示密钥已经生成 |
-| `import`     | 从本机导入 SSH 私钥                        | `name?`                                  | 交     | 由本机文件选择器指定来源，主进程导入，模型只收到成功状态和引用         |
-| `rename`     | 重命名密钥                                 | `keyRef`、`name`                         | 改     | 保持 ID，已关联的会话继续可用                                          |
-| `public_key` | 下载或复制公钥                             | `keyRef`、`destination=file / clipboard` | 交     | 复用原有另存为和剪贴板流程。只报告结果                                 |
-| `delete`     | 删除密钥                                   | `keyRefs[]`                              | 审     | 展示影响范围。仍被会话引用的密钥按原规则拒绝删除                       |
+| 动作         | 对应操作               | 参数                                     | 权限 | 行为和返回值                                                                                           |
+| ------------ | ---------------------- | ---------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------ |
+| `list`       | 查找密钥及引用情况     | `query?`、`keyRef?`、`includeUsage?`     | 查   | 返回总数和最多 50 项，包含 `keyRef`、名称、算法、时间、公钥能否导出，可附关联会话数                    |
+| `generate`   | 生成密钥并提示导出公钥 | `name`、`algorithm=ED25519 / RSA`        | 审   | 确认后在本机生成并加密保存私钥，再选择公钥保存位置。取消导出仍保留已生成的密钥，导出失败返回 `partial` |
+| `import`     | 从本机导入私钥         | `name?`                                  | 交   | 确认后打开系统文件选择器，未指定名称时使用“已导入的密钥”，不向模型披露文件名                           |
+| `rename`     | 重命名密钥             | `keyRef`、`name`                         | 改   | 核对新旧名称，确认后保留现有会话关联                                                                   |
+| `public_key` | 下载或复制公钥         | `keyRef`、`destination=file / clipboard` | 交   | 确认后另存为或替换本机剪贴板，工具仅报告操作结果                                                       |
+| `delete`     | 删除一个或多个密钥     | `keyRefs[]`                              | 审   | 任一密钥仍被会话引用时拒绝整批。其余经清单勾选、复核后删除所选密钥及私钥                               |
 
 ## 9. 应用偏好与 AI 配置 `settings`
 
-同一个工具接受多个字段，区分临时预览、保存和取消。不会通过普通设置接口回传 AI 密钥。
+[偏好设置动作](../src/main/ai/tools/application-settings.ts)只保存普通偏好。AI 协议、服务地址、模型、推理等级、密钥和任务模式由用户在 `app.open` 的 `page=settings`、`section=ai` 页面管理。
 
-现有代码入口包括 SettingsModal、settings-diff、settingsStore、themeStore、StoreService。
+| 动作          | 对应操作               | 参数                                                                    | 权限 | 行为和返回值                                                                                                                                    |
+| ------------- | ---------------------- | ----------------------------------------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | 查看应用设置和版本     | `section?=appearance / terminal / connection / ai / about`、`fields?[]` | 查   | 默认合并所有分区，可取最多 16 个字段。AI 分区仅返回 `enabled`、`protocol`、`model`、`reasoning`、`mode`，不含端点和密钥。关于分区返回 `version` |
+| `preview`     | 预览一组偏好           | `patch`                                                                 | 显   | 有变更时返回 `draftRef` 和 `changes`，仅主题、字号和光标闪烁即时预览。已有草稿或设置窗口忙时拒绝覆盖                                            |
+| `save`        | 保存一个或多个偏好     | `draftRef?`、`patch?`                                                   | 改   | 两者必须且只能传一个。确认差异后复核被修改的字段，再写入设置。减少滚屏行数会提示可能丢失历史内容                                                |
+| `cancel`      | 取消并还原预览         | `draftRef`                                                              | 显   | 仅还原与该引用匹配的活动草稿，不放弃用户的手动编辑                                                                                              |
+| `cycle_theme` | 点击标题栏循环切换主题 | 无                                                                      | 改   | 确认后按 `light → dark → cyberpunk → sakura` 循环切换并保存                                                                                     |
+| `test_ai`     | 测试当前模型连接       | 无                                                                      | 交   | 说明可能产生的费用，用户批准后向当前服务发送合成测试内容，最多三次请求，返回文本、工具和推理支持情况及可能的提示                                |
 
-| 动作          | 对应操作                                 | 参数                                                 | 权限   | 行为和返回值                                                                          |
-| ------------- | ---------------------------------------- | ---------------------------------------------------- | ------ | ------------------------------------------------------------------------------------- |
-| `read`        | 查看外观、终端、连接设置或 AI 启用状态   | `section?`、`fields?`                                | 查     | 返回指定字段及生效时机。AI 字段仅给出必要的服务名称、模型、等级和是否已配置           |
-| `preview`     | 主题试切、终端字号示例、预览多个偏好调整 | `patch`                                              | 显     | 返回 draftRef 和前后差异。沿用设置面板的即时预览语义，尚未写库                        |
-| `save`        | 保存一个或多个设置                       | `draftRef 或 patch`                                  | 改／交 | 仅提交变更字段。AI 服务地址、密钥、权限策略与数据共享范围只能打开本机设置交给用户修改 |
-| `cancel`      | 取消设置并还原预览                       | `draftRef`                                           | 显     | 只取消本任务的草稿，不丢弃用户同时编辑的内容                                          |
-| `cycle_theme` | 点击标题栏循环切换主题                   | 无                                                   | 改     | 按既有四套主题顺序切换、保存并同步其它窗口                                            |
-| `test_ai`     | 测试用户配置的模型连接和工具能力（新增） | `profileRef`、`check=text / tools / reasoning / all` | 交     | 只测试用户已指定的端点，用合成内容，向用户说明可能产生 API 费用                       |
+`patch` 至少包含一项。外观分区支持 `theme` 和 `rememberWindowSize`。终端分区支持 `fontSize`（10–24）、`scrollback`（1,000–100,000 行）和 `cursorBlink`。连接分区支持 `connectionTimeout`（5–60 秒）和 `keepaliveInterval`（10–120 秒），从下次连接生效。设置工具的 `preview` 会改变界面，需要允许界面操作的任务模式。
 
-## 10. Docker 专项操作（新增） `docker`
+## 10. Docker 容器盘点、重启与复核 `docker`
 
-把高频而且容易误操作的流程交给 MeSSH 执行。模型提出目标，本地生成具体命令和验证条件，无需每一条 Docker 子命令都注册一个工具。
+[Docker 专项工具](../src/main/ai/tools/docker.ts)借助远端服务器上的可见 Bash 任务终端，通过 Docker CLI 查询该服务器的本地 Unix 套接字。上下文指向另一个远程端点、终端被接管、容器身份改变或结果无法核实时，会中止相应操作。用户能在终端看见实际命令。
 
-现有代码入口包括 组合 tabs、terminal_view、terminal_input 对应的本地能力。
+| 动作      | 对应操作                 | 参数                                                                   | 权限 | 行为和返回值                                                                                                                                                          |
+| --------- | ------------------------ | ---------------------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list`    | 盘点容器并生成清单       | `terminalRef`、`scope?=running / all`、`names?[]`                      | 读   | 默认列运行中的容器，按名称精确过滤，过滤后最多 50 项。返回 `snapshotRef`、容器引用、名称、状态、跳过和未找到的项。完整 ID 和引擎端点保留在本机                        |
+| `restart` | 确认清单后逐个重启       | `snapshotRef`、`containerRefs[]`、`strategy?=serial`、`stopOnFailure?` | 审   | 仅接受同一清单里正在运行的容器。用户核对命令并可取消勾选。按原清单顺序串行执行，每个容器都复核。默认遇失败即停，明确设为 `false` 可在确定失败时继续，结果未知始终停止 |
+| `verify`  | 复核已提交容器的重启结果 | `snapshotRef`、`terminalRef?`、`containerRefs?[]`、`timeoutMs?`        | 读   | 默认检查本清单已提交项，指定未执行项时标记跳过。重新连接同一目标后可传新终端引用。单项健康检查默认等待 30 秒，范围 1–60,000 毫秒。绝不会重启容器                      |
 
-| 动作      | 对应操作                   | 参数                                                                  | 权限 | 行为和返回值                                                             |
-| --------- | -------------------------- | --------------------------------------------------------------------- | ---- | ------------------------------------------------------------------------ |
-| `list`    | 列出容器并准备范围快照     | `terminalRef`、`scope=running / all`、`names?`                        | 读   | 返回 Docker 上下文、容器标识、名称、状态和 snapshotRef。仅取必要字段     |
-| `restart` | 按已核对清单重启           | `snapshotRef`、`containerRefs[]`、`strategy=serial`、`stopOnFailure?` | 审   | 根据快照在本地生成计划。同一批共享一次范围确认，逐个执行、复核并记录状态 |
-| `verify`  | 核对重启后的运行与健康状态 | `snapshotRef`、`containerRefs?`、`timeoutMs?`                         | 读   | 比较启动时间、状态和可用的健康信息。不重复执行重启                       |
+1. **盘点授权。** 通常需确认本次读取。任务授权模式下，用户明确提及容器或 Docker，且终端已在本任务中获准使用或由用户指定时，可直接盘点。同任务同连接可复用盘点授权。
+2. **清单确认。** 每个对话最多保留 8 份清单，每份在 10 分钟内只能用于一次重启。即使 `scope=all`，已停止、暂停和正在重启的容器也不可选作重启目标。确认后先复核整批，再逐项检查上下文、引擎、容器标识、名称和启动时间。
+3. **报告结果。** [复核逻辑](../src/main/ai/tools/docker-engine.ts)检查新的启动时间、运行状态和健康检查。未配置健康检查时只能说明容器重新运行，不能推断业务健康。中断或断线后沿用原清单做 `verify`，不重复发送重启请求。
 
 ## 11. 容易遗漏的入口和边界
 
-| 手动入口                                                                       | 统一映射及结果                                                                                                                                              |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 首页最近卡片、会话管理双击、回车、右键「连接」、手动选中后点连接               | `sessions.find` 或 `sessions.select` 解析目标，`tabs.open` 承担连接。最近记录仍按成功时间更新                                                               |
-| 分组右键新建、工具栏新建、编辑后保存并连接                                     | `sessions.create / update` 共用同一份字段校验。带上分组和 `afterSave`，保存成功与连接成功分别报告                                                           |
-| 登录用户名、密码或密钥切换、记住用户名、记住密码或密钥、记住私钥口令、认证重试 | `tabs.open / reconnect` 或 `sftp.open / switch` 暂停，原有 LoginModal 与密钥管理器接手。AI 只知道需要用户处理、已完成或已取消                               |
-| 首次信任、主机密钥变化、不同密钥类型、拒绝、超时                               | 复用 HostKeyPromptModal 和主进程验证。工具可提示用户前往核对，不能填写信任决定或改写 known_hosts                                                            |
-| 默认组改名、删除非空分组、跨分组拖放                                           | `groups.rename / delete` 和 `sessions.move`。默认组保留原 ID，删除其它分组把会话移回默认组                                                                  |
-| 终端右键、Cmd/Ctrl 组合键、搜索框回车和 Esc                                    | 选区、搜索、复制和清屏归 `terminal_view`。粘贴、实际发往远端的按键和中断归 `terminal_input`。Ctrl+C 在有选区时复制，无选区时才可能中断                      |
-| 窗口位置记忆、全屏、切换主题、字号与光标                                       | `app.window` 处理当前窗口状态，`settings` 处理持久设置。字号 10–24、回滚 1,000–100,000 行、光标闪烁即时生效。连接超时 5–60 秒、保活 10–120 秒下一次连接生效 |
-| 独立文件窗口「切换会话」、停靠面板关闭、Esc、拖动分栏                          | `sftp.switch / close / resize` 使用相应窗口的连接。只切换 AI 与文件面板的可见性时不释放文件连接                                                             |
-| 密钥生成、导入、下载或复制公钥、重命名、删除                                   | `keys` 调用同一套本机能力。私钥、口令、系统密钥库授权和系统文件选择永远留在本机交互环节                                                                     |
-| 登录失败、设置取消、关闭标签、关闭应用、系统弹窗                               | 工具返回明确的取消或失败状态。不能自动点「确定」。系统级跨应用操作、系统服务、开发者工具及操作系统权限提示不开放给模型                                      |
-| 控制 AI 自身                                                                   | 用户通过界面管理开始、暂停、停止、接管、确认及策略。助手可报告当前任务状态，不能批准自己、打开自己的自动授权、重定向模型服务或抹掉审计记录                  |
+| 手动入口                                                           | 统一映射及结果                                                                                                                              |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 首页最近卡片、会话管理双击、回车、右键“连接”、选中后点连接         | `sessions.find` 获取引用，`sessions.select` 只定位界面，`tabs.open` 负责登录。最近会话按成功连接时间更新                                    |
+| 分组右键新建、工具栏新建、编辑后保存并连接                         | `sessions.create` 或 `sessions.update`。选定分组并传 `afterSave="connect"`，保存和登录的结果分别报告                                        |
+| 登录用户名、密码或密钥切换、记住用户名、密码、密钥或口令、认证重试 | `tabs.open / reconnect` 或 `sftp.open / switch` 暂停等待登录界面处理。预先编辑已存登录方式用 `sessions.login_options`                       |
+| 首次信任、主机重装后指纹变化、不同密钥类型、拒绝、超时             | 沿用主进程验证和主机密钥弹窗，用户核对后决定。工具不能替用户接受或修改 `known_hosts`                                                        |
+| 默认组改名、删除非空分组、跨组拖动、选择器折叠                     | `groups.rename / delete / expand` 和 `sessions.move`。删除非默认组后，已有会话回到默认组                                                    |
+| 终端右键、Cmd/Ctrl 组合键、搜索框回车和 Esc                        | `terminal_view` 负责选区、检索、复制和清屏。`terminal_input` 负责粘贴、输入和命令中断。手动复制选区与请求中断分别处理，工具没有全局按键接口 |
+| 窗口位置记忆、全屏、主题、字号和光标                               | `app.window` 操作当前窗口，`settings` 管理偏好。终端渲染设置保存后应用，连接超时和保活从下次连接生效                                        |
+| 独立文件窗口切换会话、停靠面板关闭、Esc、拖动分栏                  | `sftp.switch / close / resize` 使用目标文件视图。切换 AI 与文件面板的可见性时保留文件连接                                                   |
+| 密钥生成、导入、下载或复制公钥、重命名和删除                       | `keys` 调用本机密钥管理能力。私钥、口令、系统密钥库授权和文件选择留在本机                                                                   |
+| 登录失败、设置取消、关标签、退出应用、系统弹窗                     | 处理各动作返回的失败、取消或已请求状态。系统权限提示、跨应用控制和开发者工具不开放给模型                                                    |
+| 管理助手自身                                                       | 开始、暂停、继续、停止、接管、确认与任务模式由用户控制。工具不能批准自己、重定向模型服务、修改模型密钥或删除审计记录                        |
 
 ## 12. 如何控制工具数量
 
-1. **同一业务对象、相似参数合并。** 查看终端最后 20 行和最后 100 行只差一个参数。读取选区和按命令读取用 `source` 区分。排序和跨分组移动共用有序列表与锚点。
-2. **将读屏、输入和连接生命周期分开。** 解释输出时只提供读取能力。支持所有工具不等于每轮把 72 个动作都发给模型。根据目标、意图、当前授权和连接状态裁剪动作枚举与字段。
-3. **先限定动作，再展开结构。** 兼容丰富 JSON Schema 的服务按动作使用可判别的参数分支。兼容能力较弱的网关使用受限的平铺字段，必填、互斥与未知字段仍在本机按动作校验。禁止用无约束的 JSON 字符串替代参数定义。
-4. **批量只接受同类动作。** 例如同组移动 5 个会话，一次提交有序引用。涉及删除或重启，界面逐项列明并允许排除。一次确认绑定具体列表，后续新增目标需重新确认。批量不等于并行执行。
-5. **组合操作复用底层能力。** 保存并连接、生成密钥后导出公钥、盘点后重启容器等操作都保留各步骤结果。成功的步骤不会因后续失败被重做。新增专项工具前，先判断通用动作能否稳定、低成本地完成任务。
+1. **按对象合并参数。** 读取 20 行和 100 行共用 `terminal_view.read`。移动一个会话和按顺序移动一批会话都用 `sessions.move`。
+2. **按任务提供工具。** [工具选择逻辑](../src/main/ai/tool-selection.ts)结合请求和前次引用调整每轮声明。以“登录后重启容器”为例，应用先提供查找会话的能力，取得目标后提供连接，再提供容器动作。缺少类别时用 `app.help` 并传 `tool` 查询。
+3. **每次只提交一个动作。** 模型看到的是该工具当前动作的合并参数表，主进程再按单个动作严格校验。`INVALID_ARGUMENT` 表示参数不符，已知动作会附必填项和字段定义。`BINDING_EXPIRED` 表示目标已变更，应重新取得引用并核对。
+4. **批量按实际影响确认。** 会话移动和标签关闭按整份列表确认。会话或文件删除、上传及容器重启可在批量清单中排除目标。新增目标必须重新核对。
 
 ### 三组调用示意
 
-以下仅展示给模型的业务参数。引用均为虚构示例，审批、用户选择与实际连接由主进程处理。
+以下 JSON 用 `tool` 标注工具名，`args` 才是传给该工具的参数。数组表示按时间排列的调用记录，不可整批提交。示例引用是占位符，实际调用必须等上一步返回有效引用。
+
+**登录指定服务器并重启运行中的容器。** 仅在唯一目标被确认、任务终端可用、容器清单已经核对时继续。`restart` 已逐项复核，结果明确时无需再调用 `verify`。
 
 ```json
 [
-  { "tool": "sessions", "action": "find", "query": "xxx", "groupRef": "g_prod" },
-  { "tool": "tabs", "action": "open", "sessionRef": "s_7", "mode": "new" },
-  { "tool": "docker", "action": "list", "terminalRef": "t_4", "scope": "running" },
+  { "tool": "sessions", "args": { "action": "find", "query": "杭州测试机", "choose": true } },
+  { "tool": "tabs", "args": { "action": "open", "sessionRef": "session_demo" } },
   {
     "tool": "docker",
-    "action": "restart",
-    "snapshotRef": "snap_2",
-    "containerRefs": ["c_api", "c_web"],
-    "strategy": "serial"
-  },
-  { "tool": "docker", "action": "verify", "snapshotRef": "snap_2" }
-]
-```
-
-上面是调用记录，每一步都要等待前一步的实际结果。执行重启前会暂停等待授权。执行器已有完整复核结果时，最后一步可读取这份结果，避免重复查询。
-
-```json
-[
-  {
-    "tool": "terminal_view",
-    "action": "read",
-    "terminalRef": "t_4",
-    "source": "tail",
-    "lines": 50
+    "args": { "action": "list", "terminalRef": "terminal_demo", "scope": "running" }
   },
   {
-    "tool": "terminal_view",
-    "action": "search",
-    "terminalRef": "t_4",
-    "query": "error",
-    "limit": 3,
-    "reveal": true
+    "tool": "docker",
+    "args": {
+      "action": "restart",
+      "snapshotRef": "snapshot_demo",
+      "containerRefs": ["c_api", "c_web"],
+      "strategy": "serial"
+    }
   }
 ]
 ```
 
-上面的任务只分析和定位内容，无需向模型提供终端写入能力。
+**只读分析当前终端。** 先获取活动标签中的终端引用，读屏前由用户确认分享内容。检索只返回匹配数量和位置。
 
 ```json
 [
-  { "tool": "groups", "action": "list", "query": "测试组" },
+  { "tool": "tabs", "args": { "action": "list", "activeOnly": true, "status": "connected" } },
+  {
+    "tool": "terminal_view",
+    "args": { "action": "read", "terminalRef": "terminal_demo", "source": "tail", "lines": 50 }
+  },
+  {
+    "tool": "terminal_view",
+    "args": {
+      "action": "search",
+      "terminalRef": "terminal_demo",
+      "query": "error",
+      "limit": 3,
+      "reveal": false
+    }
+  }
+]
+```
+
+**在指定组内创建会话并连接。** 名称和地址是新建动作的顶层参数，修改已有配置时才用 `patch`。
+
+```json
+[
+  { "tool": "groups", "args": { "action": "list", "query": "测试组" } },
   {
     "tool": "sessions",
-    "action": "create",
-    "name": "杭州测试机",
-    "host": "192.0.2.10",
-    "port": 2222,
-    "groupRef": "g_test",
-    "afterSave": "connect"
+    "args": {
+      "action": "create",
+      "name": "杭州测试机",
+      "host": "192.0.2.10",
+      "port": 2222,
+      "groupRef": "group_demo",
+      "afterSave": "connect"
+    }
   }
 ]
 ```
 
-## 13. 后续开发如何防止漏项
+## 13. 如何维护目录
 
-实现时建立一份带版本的动作注册表。每项登记工具名、动作名、参数、输出、权限、支持平台、来源界面、执行函数和验收用例。界面与 AI 共享业务动作，用不同入口收集输入。
-
-- 每个正式用户功能至少有一条映射，或明确标注「本机交互」「系统能力」。新增菜单、按钮或快捷键时同步维护映射和测试。
-- 每个动作至少覆盖有效参数、非法参数、权限拒绝、对象不存在四类用例。写入动作再测用户取消、重复请求、执行中断和结果未知。
-- 从注册表自动生成简版工具说明及详细清单。使用场景测试检查模型能否正确选工具和参数，同时记录工具描述占用、工具调用次数和误选率。
+- 新增按钮、菜单、快捷键或拖拽动作时，先判断能否映射到已有业务动作。明确哪些步骤由用户在本机完成。
+- 注册或修改动作时，同步维护顶部总表、分组详情、参数示例及相应执行器测试。工具名、动作名、权限和参数定义以[主进程注册表](../src/main/ai/tools/registry.ts)及各工具实现为准。
+- 运行 `npm test -- src/main/ai/tools/coverage.test.ts`。[目录断言](../src/main/ai/tools/coverage.test.ts)会比对总表、注册表和模型声明的动作集合，并检查权限声明、额外字段、缺少必填项以及预览和受限任务的工具范围。参数组合、取消、目标变化和实际界面行为还要由对应工具测试和[桌面回环验收](../tools/ai-smoke/README.md)覆盖。

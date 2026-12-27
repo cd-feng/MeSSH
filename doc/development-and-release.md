@@ -1,6 +1,6 @@
 # 开发、构建、基准与发布手册
 
-> **生效基准**：2026-12-27 · MeSSH `5.0.2` 起 · Electron `44.13.3` · Node.js `>= 22.19.0`
+> 生效基准为 MeSSH `5.1.0`、Electron `44.13.3` 和 Node.js `>= 22.19.0`。
 
 ---
 
@@ -55,7 +55,40 @@ npm run typecheck
 npx eslint --no-cache .
 npx prettier --check .
 npm run build
+
+# 包括上述检查、全仓 ESLint 零警告和隔离桌面测试
+npm run verify
 ```
+
+### 助手验收
+
+可用 `npm test -- src/main/ai/pi-capabilities.test.ts` 对照 Pi 内置目录并逐项验证请求参数。使用本地网关，不调用厂商服务。
+
+`npm run test:ui` 运行 12 套生产桌面测试，需要可用的图形环境。每套创建临时 HOME 和用户数据目录。`test:protocols` 使用真实 Pi SDK 和本地协议网关。`test:upgrade` 用合成登录信息演练 v2 快照、v3 迁移、停用与恢复。Linux 验证已加密凭据需要可用且独立的 Secret Service。指定 `--executable` 可改测解包程序，例如 `npm run test:protocols -- --executable "E:/preview/win-unpacked/MeSSH.exe"`。
+
+真实推理、WSL、Docker 和性能测试单独运行。下例适用于 Windows PowerShell 和已经启动的本机无密钥测试模型。请按服务实际配置修改端口和模型 ID。
+
+```powershell
+$env:MESSH_TEST_MODEL_PORT = '8080'
+$env:MESSH_TEST_MODEL_ID = 'local-model'
+$env:MESSH_TEST_MODEL_PROTOCOL = 'openai-completions'
+npm run test:local
+
+$env:MESSH_TEST_WSL = 'Ubuntu'
+npm run test:terminal
+
+$env:MESSH_TEST_DOCKER_SANDBOX = '1'
+npm run test:docker:isolated
+npm run test:docker:isolated -- --live
+
+npm run test:performance -- --smoke
+```
+
+- `test:local` 只访问指定的 `127.0.0.1` 测试端口，不读取云端密钥。要求模型能从中文任务中自主选择工具。支持 Chat Completions、Responses 和 Anthropic Messages 三种本机测试入口。使用应用版本和临时会话的实际内容断言结果。
+- Docker 真实演练使用 Windows 和 WSL Ubuntu x64，需要允许在 WSL 内创建私有命名空间、临时 cgroup 和测试引擎。脚本下载固定摘要的 Docker 29.10.2 官方静态包，或读取 `MESSH_TEST_DOCKER_ARCHIVE` 指向的相同归档并校验。SSH 测试端只接受本次临时引擎的查询和指定容器操作。默认采用脚本化模型，`--live` 改用上述本地推理服务。
+- 单终端与完整应用的三组对照方法见 [性能基准](../tools/terminal-bench/README.md)。macOS 两种架构的交叉检查与原生验收分别见 [macOS 说明](../tools/ai-smoke/macos.md)。历次数据见 [分阶段验证](ai-validation.md)。
+- 打包时检查 `app.asar` 顶层仅有 `node_modules`、`out`、`package.json` 和 `resources`。对照当前构建中的协议模块、许可证、字体与应用版本。测试源码、报告、旧安装包和临时数据库均不应进入分发物。
+- 如有 5.0.2 的原始解包程序，运行 `npm run test:upgrade -- --previous "D:/old/win-unpacked/MeSSH.exe" --executable "D:/preview/win-unpacked/MeSSH.exe"`。两个程序只使用同一份临时测试数据。脚本核对旧版包身份，恢复升级前快照后才启动旧版，随后验证再次升级。
 
 ### 门禁约定
 

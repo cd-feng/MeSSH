@@ -1,6 +1,6 @@
 # AI 助手分阶段验证
 
-基线为 `8c03aef`（5.0.2）。[实施方案](ai-assistant-plan.md) 与 [工具目录](ai-tools-catalog.md) 为设计目标，实际验证以本文记录为准。所有模型协议、SSH、凭据和容器测试只使用受控测试数据。
+基线为 `8c03aef`（5.0.2）。[实施方案](ai-assistant-plan.md) 记录设计目标，[工具目录](ai-tools-catalog.md) 对照实际实现。模型协议、SSH、凭据和容器测试只使用受控测试数据。
 
 ## 阶段 0 · 技术验证
 
