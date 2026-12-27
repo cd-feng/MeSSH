@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import ssh from 'ssh2'
 
 /** 只接受回环连接，永远不在本机执行收到的文本。 */
-export async function startSsh(onShell) {
+export async function startSsh(onShell, onSftp) {
   const host = '127.0.0.1'
   const username = 'messh-test'
   const password = randomBytes(16).toString('hex')
@@ -34,6 +34,12 @@ export async function startSsh(onShell) {
     client.on('session', (accept) => {
       const session = accept()
       session.on('exec', (_, reject) => reject())
+      session.on('sftp', (allow, reject) => {
+        if (!onSftp) return reject()
+        const sftp = allow()
+        sftp.on('error', () => client.end())
+        onSftp(sftp)
+      })
       session.on('pty', (allow) => {
         counts.pty++
         allow()
@@ -64,6 +70,43 @@ export async function startSsh(onShell) {
       await new Promise((resolve) => server.close(resolve))
     }
   }
+}
+
+/** 两级内存目录。用子目录证明切换侧栏后保持了文件视图和 SFTP Channel。 */
+export function readOnlyDirectory() {
+  const home = '/home/tester'
+  const timestamp = Math.floor(Date.now() / 1000)
+  const state = { opened: 0, closed: 0, paths: [] }
+  function serve(sftp) {
+    state.opened++
+    const directory = (path) => path === home || path === home + '/demo'
+    const handles = new Map()
+    let next = 0
+    sftp.once('close', () => state.closed++)
+    sftp.on('REALPATH', (id) => sftp.name(id, [{ filename: home, longname: '', attrs: {} }]))
+    sftp.on('OPENDIR', (id, path) => {
+      if (!directory(path)) return sftp.status(id, 2)
+      state.paths.push(path)
+      const handle = Buffer.from(String(++next))
+      handles.set(handle.toString(), path)
+      sftp.handle(id, handle)
+    })
+    sftp.on('READDIR', (id, handle) => {
+      const path = handles.get(handle.toString())
+      if (!path) return sftp.status(id, 1)
+      handles.delete(handle.toString())
+      const filename = path === home ? 'demo' : 'preview.log'
+      const attrs = {
+        mode: path === home ? 0o40755 : 0o100644,
+        size: 64,
+        atime: timestamp,
+        mtime: timestamp
+      }
+      sftp.name(id, [{ filename, longname: filename, attrs }])
+    })
+    sftp.on('CLOSE', (id) => sftp.status(id, 0))
+  }
+  return { serve, state }
 }
 
 /** 使用实际会话编辑器和登录界面，不向数据库注入已认证状态。 */

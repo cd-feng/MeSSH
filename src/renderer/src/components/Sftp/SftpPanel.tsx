@@ -76,11 +76,13 @@ function formatSize(bytes: number): string {
 // 列表内显示短时间戳（面板宽度有限），完整时间放到 Tooltip 里
 function formatShortTime(ts: number): string {
   const d = new Date(ts)
+  if (!Number.isFinite(d.getTime())) return '—'
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 function formatFullTime(ts: number): string {
   const d = new Date(ts)
+  if (!Number.isFinite(d.getTime())) return '未提供修改时间'
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
 }
 

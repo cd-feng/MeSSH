@@ -1,5 +1,6 @@
 import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
+import type { AiApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
 import type {
   AppSettings,
@@ -148,6 +149,8 @@ interface SftpAPI {
 }
 
 interface CustomAPI {
+  /** 只向主窗口提供。其它窗口的 preload 白名单不包含此属性。 */
+  ai: AiApi
   window: WindowAPI
   gpu: {
     getStatus: () => Promise<GpuStatus>

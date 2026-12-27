@@ -1,4 +1,5 @@
-import { closeSync, mkdirSync, openSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -59,7 +60,42 @@ const schema = `
     window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1)),
     theme TEXT
   ) STRICT;
-  PRAGMA user_version = 2;
+`
+
+// v1 的窗口记忆默认关闭。升级后一次性启用，后续遵循用户的开关。
+const migrateWindows = `
+  ALTER TABLE settings ADD COLUMN window_x INTEGER;
+  ALTER TABLE settings ADD COLUMN window_y INTEGER;
+  ALTER TABLE settings ADD COLUMN window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1));
+  UPDATE settings SET remember_window_size = 1;
+`
+
+const aiSchema = `
+  CREATE TABLE ai_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    base_url TEXT NOT NULL,
+    model TEXT NOT NULL,
+    reasoning TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    auth TEXT NOT NULL CHECK (auth IN ('none', 'key')),
+    allow_insecure_http INTEGER NOT NULL CHECK (allow_insecure_http IN (0, 1)),
+    api_key BLOB,
+    revision INTEGER NOT NULL CHECK (revision > 0)
+  ) STRICT;
+
+  CREATE TABLE ai_operations (
+    operation_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_ref TEXT,
+    status TEXT NOT NULL CHECK (status IN ('running','ok','partial','denied','failed','cancelled','unknown')),
+    at INTEGER NOT NULL,
+    exit_code INTEGER
+  ) STRICT;
+  CREATE INDEX ai_operations_time ON ai_operations(at DESC);
+  PRAGMA user_version = 3;
 `
 
 export function transaction(db: DatabaseSync, write: () => void): void {
@@ -75,6 +111,29 @@ export function transaction(db: DatabaseSync, write: () => void): void {
   }
 }
 
+/** 旧版程序不能直接打开 v3。由 SQLite 生成一致快照，凭据始终是原密文，不导出明文。 */
+function backupBeforeUpgrade(db: DatabaseSync, path: string, version: 1 | 2): void {
+  const backup = `${path}-before-v3-from-v${version}-${Date.now()}-${randomUUID()}.bak`
+  closeSync(openSync(backup, 'wx', 0o600))
+  try {
+    // VACUUM INTO 会包含 WAL 上已提交的数据，不复制已删除的内容，也不能在事务内调用。
+    db.prepare('VACUUM main INTO ?').run(backup)
+    const check = new DatabaseSync(backup, { readOnly: true })
+    try {
+      if (
+        check.prepare('PRAGMA user_version').get()?.user_version !== version ||
+        check.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
+      )
+        throw new Error('升级前数据库备份校验失败，原文件已保留。')
+    } finally {
+      check.close()
+    }
+  } catch (error) {
+    unlinkSync(backup)
+    throw error
+  }
+}
+
 export function openStoreDatabase(userData: string): DatabaseSync {
   mkdirSync(userData, { recursive: true, mode: 0o700 })
   const path = join(userData, DATABASE_FILENAME)
@@ -85,19 +144,17 @@ export function openStoreDatabase(userData: string): DatabaseSync {
     db.exec('PRAGMA trusted_schema = OFF')
     const version = db.prepare('PRAGMA user_version').get()?.user_version
     if (version === 0) {
-      transaction(db, () => db.exec(schema))
-    } else if (version === 1) {
-      // v1 的窗口记忆默认关闭。升级后一次性启用，后续遵循用户的开关。
-      transaction(db, () =>
-        db.exec(`
-        ALTER TABLE settings ADD COLUMN window_x INTEGER;
-        ALTER TABLE settings ADD COLUMN window_y INTEGER;
-        ALTER TABLE settings ADD COLUMN window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1));
-        UPDATE settings SET remember_window_size = 1;
-        PRAGMA user_version = 2;
-      `)
-      )
-    } else if (version !== 2) {
+      transaction(db, () => db.exec(schema + aiSchema))
+    } else if (version === 1 || version === 2) {
+      const before = db.prepare('PRAGMA data_version').get()?.data_version
+      backupBeforeUpgrade(db, path, version)
+      transaction(db, () => {
+        if (db.prepare('PRAGMA data_version').get()?.data_version !== before)
+          throw new Error('备份期间配置数据库已变更，请退出其他实例后重试。')
+        if (version === 1) db.exec(migrateWindows)
+        db.exec(aiSchema)
+      })
+    } else if (version !== 3) {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')
     }
     return db

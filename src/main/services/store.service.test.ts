@@ -301,7 +301,9 @@ describe('SQLite 配置存储', () => {
     })
     store.close()
     const db = new DatabaseSync(join(dir, DATABASE_FILENAME))
-    db.exec(`ALTER TABLE settings DROP COLUMN window_x;
+    db.exec(`DROP TABLE ai_config;
+      DROP TABLE ai_operations;
+      ALTER TABLE settings DROP COLUMN window_x;
       ALTER TABLE settings DROP COLUMN window_y;
       ALTER TABLE settings DROP COLUMN window_maximized;
       PRAGMA user_version=1;`)

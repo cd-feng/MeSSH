@@ -1,4 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import type { AiAuditEntry, AiConfig, AiConfigChange, AiConfigView } from '../../shared/ai'
+import { AiStore } from './ai-store'
 import {
   DEFAULT_SETTINGS,
   isThemeMode,
@@ -40,6 +42,7 @@ function readKeyInfo(row: Row): KeyInfo {
 
 export class StoreService {
   private readonly db: DatabaseSync
+  private readonly ai: AiStore
   private closed = false
 
   constructor(
@@ -47,6 +50,15 @@ export class StoreService {
     private readonly storage: SecretStorage
   ) {
     this.db = openStoreDatabase(userData)
+    try {
+      this.ai = new AiStore(this.db, {
+        encrypt: (value) => this.encrypt(value),
+        decrypt: (blob) => this.decrypt(blob)
+      })
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
   }
 
   close(): void {
@@ -75,6 +87,26 @@ export class StoreService {
     if (!(value instanceof Uint8Array)) throw new Error('凭据格式错误')
     this.checkStorage()
     return this.storage.decryptString(Buffer.from(value))
+  }
+
+  getAiConfig(): AiConfigView {
+    return this.ai.config()
+  }
+
+  resolveAiConfig(input?: AiConfigChange): AiConfig & { apiKey?: string } {
+    return this.ai.resolve(input)
+  }
+
+  saveAiConfig(input: AiConfigChange): AiConfigView {
+    return this.ai.save(input)
+  }
+
+  saveAiOperation(entry: AiAuditEntry): void {
+    this.ai.saveOperation(entry)
+  }
+
+  listAiOperations(limit?: number): AiAuditEntry[] {
+    return this.ai.operations(limit)
   }
 
   private readConnection(row: Row): StoredConnection {

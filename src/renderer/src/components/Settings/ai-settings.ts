@@ -1,0 +1,130 @@
+import type { AiConfig, AiConfigChange, AiConfigView, AiTestResult } from '../../../../shared/ai'
+
+/** 保持草稿和已保存视图分离。密钥原文只能来自用户本次输入。 */
+export interface AiDraft {
+  saved: AiConfigView
+  value: AiConfigChange
+}
+
+export function startAiDraft(saved: AiConfigView): AiDraft {
+  const { baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision } = saved
+  return {
+    saved,
+    value: { baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision }
+  }
+}
+
+function address(text: string): string {
+  const url = URL.parse(text.trim())
+  if (!url) return text.trim()
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/(?:chat\/completions|models)$/i, '')
+  return url.href
+}
+
+export function canKeepKey({ saved, value }: AiDraft): boolean {
+  return saved.hasKey && address(saved.baseUrl) === address(value.baseUrl)
+}
+
+/** 地址变化时连尚未保存的密钥与明文连接授权也一并撤销。 */
+export function editAiDraft(draft: AiDraft, patch: Partial<AiConfigChange>): AiDraft {
+  const value = { ...draft.value, ...patch }
+  if (address(value.baseUrl) !== address(draft.value.baseUrl)) {
+    delete value.apiKey
+    value.allowInsecureHttp = false
+  }
+  if (value.auth === 'none' || value.apiKey === '' || value.apiKey === undefined) {
+    delete value.apiKey
+  }
+  if (value.apiKey === null) value.enabled = false
+  return { saved: draft.saved, value }
+}
+
+export function aiChanged({ saved, value }: AiDraft): boolean {
+  const fields: (keyof AiConfig)[] = [
+    'enabled',
+    'baseUrl',
+    'model',
+    'reasoning',
+    'mode',
+    'auth',
+    'allowInsecureHttp'
+  ]
+  return fields.some((key) => saved[key] !== value[key]) || value.apiKey !== undefined
+}
+
+export function needsHttpConsent(text: string): boolean {
+  const url = URL.parse(text.trim())
+  return (
+    !!url && url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  )
+}
+
+export function aiChange(draft: AiDraft): AiConfigChange {
+  const result = {
+    ...draft.value,
+    baseUrl: draft.value.baseUrl.trim(),
+    model: draft.value.model.trim()
+  }
+  if (result.auth === 'none' && draft.saved.hasKey) result.apiKey = null
+  return result
+}
+
+/** 提供即时提示。最终配置校验与密钥绑定仍由主进程负责。 */
+export function aiIssue(draft: AiDraft, purpose: 'save' | 'test' | 'list'): string | undefined {
+  const change = aiChange(draft)
+  const required = purpose !== 'save' || change.enabled
+  if (!change.baseUrl && (required || change.apiKey)) return '请填写接口地址'
+  if (
+    change.baseUrl.length > 2048 ||
+    change.model.length > 256 ||
+    /\p{Cc}/u.test(change.baseUrl + change.model)
+  )
+    return '请检查接口地址或模型 ID 的长度和格式'
+  if (change.baseUrl) {
+    const url = URL.parse(change.baseUrl)
+    if (!url || !['http:', 'https:'].includes(url.protocol))
+      return '请填写完整的 HTTP 或 HTTPS 接口地址'
+    if (url.username || url.password || url.href.includes('?') || url.href.includes('#'))
+      return '接口地址不能包含凭据、查询参数或锚点'
+    if (needsHttpConsent(change.baseUrl) && !change.allowInsecureHttp)
+      return '明文传输可能泄露密钥和对话，请改用 HTTPS 或明确允许明文连接'
+  }
+  if (change.apiKey && !/^[\x21-\x7e]{1,4096}$/.test(change.apiKey))
+    return '请检查 API Key 是否包含空格或无效字符'
+  if (draft.saved.hasKey && !canKeepKey(draft) && change.apiKey === undefined)
+    return '接口地址已变化，请重新输入或清除原 API Key'
+  if (
+    required &&
+    change.auth === 'key' &&
+    !change.apiKey &&
+    (!canKeepKey(draft) || change.apiKey === null)
+  )
+    return '请填写 API Key，或为无需认证的服务勾选「无密钥」'
+  if (required && purpose !== 'list' && !change.model) return '请填写模型 ID 或获取模型列表'
+  return undefined
+}
+
+export function testSummary(result: AiTestResult): string {
+  if (result.reasoning === false) return '对话可用，所选推理等级不受支持，请改用「跟随模型」。'
+  if (!result.tools) return '对话可用，工具调用不可用。请选用支持工具调用的模型。'
+  return result.reasoning
+    ? '连接成功，工具调用可用，推理参数已接受。'
+    : '连接成功，流式对话和工具调用可用。'
+}
+
+/** 不回显 IPC 原始错误，避免代理返回的内容或请求头进入界面。 */
+export function aiFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : ''
+  if (/取消|AbortError/.test(message)) return '请求已取消'
+  if (/认证失败|401|403/.test(message)) return '认证失败，请检查 API Key 和模型权限'
+  if (/推理等级/.test(message)) return '模型不支持所选推理等级，请改用「跟随模型」'
+  if (/超时/.test(message)) return '请求超时，请检查模型服务'
+  if (/限流|429/.test(message)) return '服务限流，请稍后重试'
+  if (/重定向/.test(message)) return '请直接填写最终服务地址，不支持重定向'
+  if (/已变|重新加载|重新打开/.test(message)) return '配置已变化，请重新打开设置'
+  if (/密钥库/.test(message)) return '系统密钥库不可用，请先启用并解锁密钥库'
+  if (/工具调用/.test(message)) return '工具调用不可用，请检查接口兼容性'
+  if (/明文/.test(message)) return '请使用 HTTPS 或明确允许明文连接'
+  if (/API Key|密钥/.test(message)) return '请检查当前服务的 API Key'
+  return '请检查接口地址、模型 ID 和网络连接'
+}

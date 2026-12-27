@@ -18,6 +18,7 @@ import { App as AntApp, Tooltip } from 'antd'
 import { useThemeStore, THEME_LABELS } from '../../stores/themeStore'
 import type { ThemeMode } from '../../stores/themeStore'
 import logo from '../../assets/messh.svg'
+import { AiButton } from '../Ai/AiButton'
 import './AppHeader.css'
 
 interface AppHeaderProps {
@@ -189,6 +190,8 @@ export function AppHeader({
             icon={<FolderOpenOutlined />}
             onClick={() => window.api.window.openFiles()}
           />
+          <span className="tool-divider" aria-hidden="true" />
+          <AiButton />
           <span className="tool-divider" aria-hidden="true" />
           <ToolButton
             label={fullScreen ? '退出全屏' : '全屏'}

@@ -1,0 +1,164 @@
+import { compile } from '@earendil-works/pi-schema'
+import type { AiApproval, AiMode, AiOutcome, AiUiCommand } from '../../../shared/ai'
+import type { PiTool } from '../pi-adapter'
+
+export type Args = Record<string, unknown>
+export type Access = 'query' | 'ui' | 'connect' | 'read' | 'change' | 'confirm' | 'local'
+export interface ActionContext {
+  mode: AiMode
+  signal: AbortSignal
+  runId: string
+  operationId: string
+  tabId?: string
+  prompt: string
+  checkpoint: () => Promise<void>
+  ask: (request: Omit<AiApproval, 'id' | 'expiresAt'>) => Promise<string[]>
+  progress: (summary: string, target?: string) => void
+  ui: (command: AiUiCommand) => Promise<unknown>
+}
+export interface ActionResult {
+  status: AiOutcome
+  summary: string
+  data?: unknown
+  errorCode?: string
+  exitCode?: number
+  /** 仅用于本机任务记录的详细信息，不回传模型。 */
+  detail?: string
+}
+export interface Action {
+  title: string
+  access: Access
+  fields?: Record<string, Args>
+  required?: string[]
+  run: (ctx: ActionContext, args: Args) => ActionResult | Promise<ActionResult>
+}
+export interface ToolGroup {
+  description: string
+  actions: Record<string, Action>
+}
+export type ToolGroups = Record<string, ToolGroup>
+
+export const str = (maxLength = 256): Args => ({ type: 'string', minLength: 1, maxLength })
+export const choice = (...values: string[]): Args => ({ type: 'string', enum: values })
+export const list = (items: Args, maxItems = 50): Args => ({
+  type: 'array',
+  items,
+  minItems: 1,
+  uniqueItems: true,
+  maxItems
+})
+export const integer = (minimum: number, maximum: number): Args => ({
+  type: 'integer',
+  minimum,
+  maximum
+})
+export const flag = { type: 'boolean' }
+export const object = (properties: Args, required: string[] = []): Args => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false
+})
+export const ok = (summary: string, data?: unknown): ActionResult => ({
+  status: 'ok',
+  summary,
+  data
+})
+export const fail = (summary: string, errorCode = 'ACTION_FAILED'): ActionResult => ({
+  status: 'failed',
+  summary,
+  errorCode
+})
+export const denied = (summary: string): ActionResult => ({
+  status: 'denied',
+  summary,
+  errorCode: 'NOT_AUTHORIZED'
+})
+
+/** 同一个工具共享声明，实际校验必须细到 action。模型不能修改权限、审批状态或跨动作带参。 */
+export class ToolRegistry {
+  private readonly checks = new Map<string, (args: unknown) => boolean>()
+
+  constructor(readonly groups: ToolGroups) {
+    for (const [name, group] of Object.entries(groups)) {
+      for (const [verb, action] of Object.entries(group.actions)) {
+        const schema = object({ action: choice(verb), ...action.fields }, [
+          'action',
+          ...(action.required ?? [])
+        ])
+        this.checks.set(name + '.' + verb, compile(schema).check)
+      }
+    }
+  }
+
+  lookup(tool: string, args: Args): Action | undefined {
+    const verb = args.action
+    if (
+      typeof verb !== 'string' ||
+      !Object.hasOwn(this.groups, tool) ||
+      !Object.hasOwn(this.groups[tool].actions, verb) ||
+      !this.checks.get(tool + '.' + verb)?.(args)
+    )
+      return
+    return this.groups[tool].actions[verb]
+  }
+
+  describe(name?: string, action?: string): Args {
+    const output: Args = {}
+    for (const [tool, group] of Object.entries(this.groups)) {
+      if (name && name !== tool) continue
+      output[tool] = Object.fromEntries(
+        Object.entries(group.actions)
+          .filter(([verb]) => !action || verb === action)
+          .map(([verb, spec]) => [
+            verb,
+            name
+              ? {
+                  title: spec.title,
+                  required: spec.required ?? [],
+                  fields: spec.fields ?? {},
+                  access: spec.access
+                }
+              : spec.title
+          ])
+      )
+    }
+    return output
+  }
+
+  tools(
+    mode: AiMode,
+    execute: (name: string, args: Args, id: string) => Promise<string>
+  ): PiTool[] {
+    return Object.entries(this.groups).flatMap(([name, group]) => {
+      const actions = Object.entries(group.actions).filter(
+        ([, action]) => mode !== 'preview' || action.access === 'query'
+      )
+      if (!actions.length) return []
+      const fields: Record<string, Args> = { action: choice(...actions.map(([verb]) => verb)) }
+      const descriptions: string[] = []
+      for (const [verb, action] of actions) {
+        const names = Object.keys(action.fields ?? {})
+        for (const [key, schema] of Object.entries(action.fields ?? {})) {
+          const existing = fields[key]
+          if (!existing || JSON.stringify(existing) === JSON.stringify(schema)) fields[key] = schema
+          else if (Array.isArray(existing.enum) && Array.isArray(schema.enum))
+            fields[key] = choice(...new Set([...existing.enum, ...schema.enum]))
+          else throw new Error(`工具参数定义不一致 ${name}.${key}`)
+        }
+        const usage = names
+          .map((key) => key + (action.required?.includes(key) ? '' : '?'))
+          .join(',')
+        descriptions.push(`${verb}(${usage}) ${action.title}`)
+      }
+      return [
+        {
+          name,
+          description: [group.description, ...descriptions].join('\n'),
+          parameters: object(fields, ['action']),
+          execute: (args: Args, _signal: AbortSignal, id: string) => execute(name, args, id)
+        }
+      ]
+    })
+  }
+}

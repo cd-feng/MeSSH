@@ -98,6 +98,28 @@
 .header-btn:active {
   background: var(--active-bg);
 }
+.session-tools .ai-trigger {
+  display: inline-flex;
+  justify-content: center;
+  gap: 4px;
+  color: var(--accent-color);
+  font: 650 12px var(--font-sans);
+  width: auto;
+  padding: 0 8px;
+}
+.ai-trigger[aria-expanded='true'] {
+  background: var(--glass-sheen) var(--active-bg);
+  box-shadow: var(--glass-polish);
+}
+.ai-trigger i {
+  width: 6px;
+  height: 6px;
+  background: var(--success-color);
+  border-radius: 50%;
+}
+.ai-trigger:is([data-phase='waiting'], [data-phase='paused']) i {
+  background: var(--warning-color);
+}
 .header-btn:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: -2px;

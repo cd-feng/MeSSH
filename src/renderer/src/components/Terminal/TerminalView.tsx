@@ -32,6 +32,7 @@ import { useTerminalStore, type TabStatus } from '../../stores/terminalStore'
 import { useNetworkStore } from '../../stores/networkStore'
 import { utf8ByteLength } from '../../utils/utf8ByteLength'
 import { SftpPanel } from '../Sftp/SftpPanel'
+import { useAiStore } from '../../stores/aiStore'
 import { SFTP_PANEL_DEFAULT_WIDTH, clampSftpPanelWidth } from '../Sftp/sftp-panel-geometry'
 import { getTerminalShortcutAction } from './terminal-shortcuts'
 import { pasteTerminalText } from './terminal-paste'
@@ -763,7 +764,8 @@ export function TerminalView({
       // 非激活标签为 display:none，clientWidth 为 0；此时收敛会把用户设定的宽度
       // 误压到下限，切回来就"变小了"。测不到宽度就跳过。
       const containerWidth = element.clientWidth
-      if (containerWidth <= 0) return
+      element.toggleAttribute('data-compact-sidebar', containerWidth > 0 && containerWidth < 686)
+      if (containerWidth <= 0 || (containerWidth < 686 && useAiStore.getState().open)) return
       setSftpWidth((current) => clampSftpPanelWidth(current, containerWidth))
     })
     observer.observe(element)
@@ -783,6 +785,11 @@ export function TerminalView({
   }, [])
 
   const handleSftpToggle = useCallback((): void => {
+    if (useAiStore.getState().open && (terminalViewRef.current?.clientWidth ?? 0) < 686) {
+      useAiStore.getState().show(false)
+      setSftpOpen(true)
+      return
+    }
     setSftpOpen((previous) => !previous)
   }, [])
 

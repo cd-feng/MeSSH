@@ -1,0 +1,73 @@
+import { create } from 'zustand'
+import { DEFAULT_AI_CONFIG, type AiConfigView, type AiState } from '../../../shared/ai'
+
+interface AssistantState {
+  open: boolean
+  thread?: string
+  draft: string
+  config: AiConfigView
+  state: AiState
+  width: number
+  show: (open: boolean) => void
+  select: (thread?: string) => void
+  update: (state: AiState) => void
+}
+
+export const useAiStore = create<AssistantState>((set) => ({
+  open: false,
+  config: DEFAULT_AI_CONFIG,
+  state: { seq: -1, conversations: [] },
+  draft: '',
+  width: 380,
+  show: (open) => set({ open }),
+  select: (thread) => set({ thread, draft: '' }),
+  update: (state) =>
+    set((old) => {
+      if (state.seq <= old.state.seq) return old
+      const threadStillExists = state.conversations.some((c) => c.id === old.thread)
+      const newApproval =
+        state.run?.approval && state.run.approval.id !== old.state.run?.approval?.id
+      const newRun = state.run && state.run.id !== old.state.run?.id
+      return {
+        state,
+        open: newApproval ? true : old.open,
+        thread:
+          newApproval || newRun
+            ? state.run?.conversationId
+            : threadStillExists
+              ? old.thread
+              : undefined
+      }
+    })
+}))
+
+export function listenForAssistant(): () => void {
+  const api = window.api.ai
+  let active = true
+  const config = (value: AiConfigView): void => {
+    if (!active || value.revision < useAiStore.getState().config.revision) return
+    useAiStore.setState({ config: value })
+  }
+  const state = (value: AiState): void => {
+    if (active) useAiStore.getState().update(value)
+  }
+  const clean = [api.onState(state), api.onConfigChanged(config)]
+  void api
+    .getConfig()
+    .then(config)
+    .catch(() => {})
+  void api
+    .getState()
+    .then(state)
+    .catch(() => {})
+  return () => {
+    active = false
+    clean.forEach((fn) => fn())
+  }
+}
+
+export function aiError(error: unknown): string {
+  return error instanceof Error
+    ? error.message.replace(/^Error invoking remote method '[^']+': (?:\w+Error: |Error: )?/, '')
+    : '操作未能完成'
+}

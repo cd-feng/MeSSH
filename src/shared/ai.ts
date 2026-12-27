@@ -1,0 +1,174 @@
+/** 公开配置和密钥写入是两个单向契约。普通设置和窗口广播均不能包含密钥。 */
+export const AI_REASONING = [
+  'default',
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+] as const
+export type AiReasoning = (typeof AI_REASONING)[number]
+export const AI_MODES = ['preview', 'confirm', 'auto'] as const
+export type AiMode = (typeof AI_MODES)[number]
+
+export interface AiConfig {
+  enabled: boolean
+  baseUrl: string
+  model: string
+  reasoning: AiReasoning
+  mode: AiMode
+  auth: 'none' | 'key'
+  allowInsecureHttp: boolean
+}
+
+export interface AiConfigView extends AiConfig {
+  hasKey: boolean
+  revision: number
+}
+
+export interface AiConfigChange extends AiConfig {
+  revision: number
+  /** 省略时仅允许在同一地址保留，null 删除，非空字符串替换。 */
+  apiKey?: string | null
+}
+
+export const DEFAULT_AI_CONFIG: AiConfigView = {
+  enabled: false,
+  baseUrl: '',
+  model: '',
+  auth: 'key',
+  reasoning: 'default',
+  mode: 'confirm',
+  allowInsecureHttp: false,
+  hasKey: false,
+  revision: 0
+}
+
+export interface AiTestResult {
+  text: true
+  tools: boolean
+  reasoning: boolean | null
+  warning?: string
+}
+
+export type AiOutcome = 'ok' | 'partial' | 'denied' | 'failed' | 'cancelled' | 'unknown'
+
+/** 只记录元数据，不持久化命令、对话、模型回复、用户名、地址或认证字段。 */
+export interface AiAuditEntry {
+  operationId: string
+  runId: string
+  tool: string
+  action: string
+  targetRef?: string
+  status: AiOutcome | 'running'
+  at: number
+  exitCode?: number
+}
+
+export interface AiSettingsAPI {
+  getConfig: () => Promise<AiConfigView>
+  saveConfig: (input: AiConfigChange) => Promise<AiConfigView>
+  listModels: (input: AiConfigChange) => Promise<string[]>
+  testConfig: (input: AiConfigChange) => Promise<AiTestResult>
+  cancelTest: () => Promise<void>
+  onConfigChanged: (callback: (config: AiConfigView) => void) => () => void
+}
+
+export const AI_SECTIONS = ['appearance', 'terminal', 'connection', 'ai', 'about'] as const
+export type AiSection = (typeof AI_SECTIONS)[number]
+export const AI_PAGES = [
+  'home',
+  'manager',
+  'editor',
+  'keys',
+  'files',
+  'settings',
+  'about',
+  'ai'
+] as const
+export type AiPage = (typeof AI_PAGES)[number]
+
+export interface AiMessage {
+  kind: 'message'
+  id: string
+  role: 'user' | 'assistant' | 'notice'
+  text: string
+  at: number
+}
+
+export interface AiStep extends AiAuditEntry {
+  kind: 'step'
+  title: string
+  summary: string
+  detail?: string
+}
+
+export interface AiConversation {
+  id: string
+  title: string
+  entries: Array<AiMessage | AiStep>
+  updatedAt: number
+}
+
+export interface AiApproval {
+  id: string
+  title: string
+  description: string
+  detail?: string
+  confirmText?: string
+  kind: 'approve' | 'select' | 'batch'
+  items?: Array<{ id: string; label: string; description?: string }>
+  expiresAt: number
+}
+
+export interface AiRun {
+  id: string
+  conversationId: string
+  mode: AiMode
+  phase: 'thinking' | 'working' | 'waiting' | 'paused' | 'stopping'
+  target?: string
+  approval?: AiApproval
+  activity?: string
+}
+
+export interface AiState {
+  seq: number
+  conversations: AiConversation[]
+  run?: AiRun
+}
+
+export interface AiPrompt {
+  conversationId?: string
+  text: string
+  mode?: AiMode
+  tabId?: string
+}
+
+export interface AiDecision {
+  runId: string
+  approvalId: string
+  accept: boolean
+  selected?: string[]
+}
+
+export type AiControl = 'pause' | 'resume' | 'cancel' | 'takeOver'
+export type AiUiCommand = { type: 'state' } | { type: 'open'; page: AiPage; section?: AiSection }
+
+export interface AiUiRequest {
+  id: string
+  command: AiUiCommand
+}
+
+export interface AiApi extends AiSettingsAPI {
+  getState: () => Promise<AiState>
+  start: (input: AiPrompt) => Promise<string>
+  control: (runId: string, command: AiControl) => Promise<void>
+  decide: (input: AiDecision) => Promise<void>
+  forget: (id: string) => Promise<void>
+  operations: () => Promise<AiAuditEntry[]>
+  onState: (callback: (state: AiState) => void) => () => void
+  onUi: (callback: (request: AiUiRequest) => void) => () => void
+  reply: (id: string, value: unknown) => void
+}

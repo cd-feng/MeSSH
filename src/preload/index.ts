@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
+import type { AiApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
 import type {
   AppSettings,
@@ -40,7 +41,26 @@ const role: WindowRole = process.argv.includes('--messh-window=files')
       ? 'editor'
       : 'main'
 
+const ai: AiApi = {
+  getConfig: () => ipcRenderer.invoke('ai:getConfig'),
+  saveConfig: (input) => ipcRenderer.invoke('ai:saveConfig', input),
+  listModels: (input) => ipcRenderer.invoke('ai:listModels', input),
+  testConfig: (input) => ipcRenderer.invoke('ai:testConfig', input),
+  cancelTest: () => ipcRenderer.invoke('ai:cancelTest'),
+  onConfigChanged: (cb) => subscribe('ai:configChanged', cb),
+  getState: () => ipcRenderer.invoke('ai:getState'),
+  start: (input) => ipcRenderer.invoke('ai:start', input),
+  control: (id, command) => ipcRenderer.invoke('ai:control', id, command),
+  decide: (input) => ipcRenderer.invoke('ai:decide', input),
+  forget: (id) => ipcRenderer.invoke('ai:forget', id),
+  operations: () => ipcRenderer.invoke('ai:operations'),
+  onState: (cb) => subscribe('ai:state', cb),
+  onUi: (cb) => subscribe('ai:ui', cb),
+  reply: (id, value) => ipcRenderer.send('ai:reply', id, value)
+}
+
 const api = {
+  ai,
   // 窗口控制
   window: {
     role,

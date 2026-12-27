@@ -2,6 +2,9 @@ import { useEffect, useState, useCallback, type JSX } from 'react'
 import { ConfigProvider, theme, App as AntApp, type ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { AppHeader } from './components/Layout/AppHeader'
+import { AiPanel } from './components/Ai/AiPanel'
+import { listenForAssistant, useAiStore } from './stores/aiStore'
+import type { AiSection } from '../../shared/ai'
 import { LoginModal } from './components/Connection/LoginModal'
 import { FileWindow } from './components/Sftp/FileWindow'
 import { SessionManager } from './components/Layout/SessionManager'
@@ -31,12 +34,64 @@ function AppContent(): JSX.Element {
     groupId?: string
     error?: string
   } | null>(null)
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<AiSection>()
   const [keysOpen, setKeysOpen] = useState(false)
   const { message } = AntApp.useApp()
   const openNew = useCallback((groupId?: string) => window.api.window.openEditor({ groupId }), [])
   const openManager = useCallback(() => window.api?.window.openManager(), [])
   const openKeys = useCallback(() => setKeysOpen(true), [])
+
+  useEffect(() => {
+    if (role !== 'main' || !window.api?.ai) return
+    const dispose = listenForAssistant()
+    const off = window.api.ai.onUi(({ id, command }) => {
+      const { tabs, activeTabId } = useTerminalStore.getState()
+      if (command.type === 'state') {
+        const active = tabs.find((tab) => tab.id === activeTabId)
+        window.api.ai.reply(id, {
+          windows: { role: 'main', tabs: tabs.length },
+          activeTab: active ? { status: active.status } : null,
+          panels: {
+            ai: useAiStore.getState().open,
+            sftp: !!document.querySelector('.terminal-view-active .sftp-dock')
+          },
+          dialogs: document.querySelectorAll('.ant-modal').length
+        })
+      } else if (command.type === 'open') {
+        switch (command.page) {
+          case 'home':
+            if (tabs.length) openManager()
+            break
+          case 'manager':
+            openManager()
+            break
+          case 'editor':
+            openNew()
+            break
+          case 'keys':
+            openKeys()
+            break
+          case 'files':
+            window.api.window.openFiles()
+            break
+          case 'settings':
+            setSettingsSection(command.section ?? 'appearance')
+            break
+          case 'about':
+            setSettingsSection('about')
+            break
+          case 'ai':
+            useAiStore.getState().show(true)
+            break
+        }
+        window.api.ai.reply(id, true)
+      }
+    })
+    return () => {
+      dispose()
+      off()
+    }
+  }, [role, openKeys, openManager, openNew])
 
   useEffect(() => {
     if (files) document.title = '文件管理 · MeSSH'
@@ -209,7 +264,7 @@ function AppContent(): JSX.Element {
         onNew={openNew}
         onOpen={openManager}
         onOpenKeys={openKeys}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => setSettingsSection('appearance')}
       />
       {role === 'editor' ? (
         editor?.error ? (
@@ -240,8 +295,13 @@ function AppContent(): JSX.Element {
               onOpenManager={openManager}
               onConnect={handleConnect}
             />
+            <AiPanel configure={() => setSettingsSection('ai')} />
           </div>
-          <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+          <SettingsModal
+            open={!!settingsSection}
+            initialSection={settingsSection}
+            onClose={() => setSettingsSection(undefined)}
+          />
           <KeyManagerModal open={keysOpen} onClose={() => setKeysOpen(false)} />
         </>
       )}

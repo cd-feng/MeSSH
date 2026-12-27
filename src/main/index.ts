@@ -20,6 +20,7 @@ import { registerSSHHandlers } from './ipc/ssh.handler'
 import { registerStoreHandlers } from './ipc/store.handler'
 import { registerSftpHandlers } from './ipc/sftp.handler'
 import { registerClipboardHandlers } from './ipc/clipboard.handler'
+import { registerAiHandlers } from './ipc/ai.handler'
 import { installApplicationMenu } from './menu'
 import { createExitConfirmation } from './exit-confirmation'
 import { centeredBounds, managerMinimum, mainMinimum, restoreMainBounds } from './window-bounds'
@@ -32,6 +33,7 @@ const filesService = new SSHService()
 let managerWindow: BrowserWindow | null = null
 let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
+let resetAssistant: () => void
 const macVibrancy = process.platform === 'darwin'
 const windowsAcrylic = process.platform === 'win32' && Number(release().split('.')[2]) >= 22621
 
@@ -259,10 +261,15 @@ function notifyChange(change: StoreChange): void {
 function createWindow(): void {
   mainWindow = createAppWindow()
   exitConfirmation.guardWindow(mainWindow)
+  mainWindow.webContents.on('render-process-gone', resetAssistant)
+  mainWindow.webContents.on('did-start-navigation', (_, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) resetAssistant()
+  })
   mainWindow.once('closed', () => {
     if (windowBoundsTimer) clearTimeout(windowBoundsTimer)
     windowBoundsTimer = null
     mainWindow = null
+    resetAssistant()
     for (const editor of editors.keys()) editor.destroy()
     managerWindow?.destroy()
     filesWindow?.destroy()
@@ -348,6 +355,7 @@ if (!gotTheLock) {
     registerStoreHandlers(storeService, notifyChange)
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
+    resetAssistant = registerAiHandlers(storeService, () => mainWindow)
 
     registerWindowHandlers({
       main: () => mainWindow,

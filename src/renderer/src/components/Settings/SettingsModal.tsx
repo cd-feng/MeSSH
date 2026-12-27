@@ -12,6 +12,7 @@ import { MovableModal } from '../Layout/movable-modal'
 import { useEffect, useState, type JSX } from 'react'
 import { App as AntApp, Button, InputNumber, Modal, Switch } from 'antd'
 import {
+  ApiOutlined,
   BgColorsOutlined,
   CheckOutlined,
   CodeOutlined,
@@ -23,6 +24,9 @@ import {
   SunOutlined,
   ThunderboltOutlined
 } from '@ant-design/icons'
+import type { AiSection } from '../../../../shared/ai'
+import { AiSettingsSection } from './AiSettingsSection'
+import { aiChange, aiChanged, aiFailure, aiIssue, startAiDraft, type AiDraft } from './ai-settings'
 import { THEME_CYCLE, THEME_LABELS, useThemeStore, type ThemeMode } from '../../stores/themeStore'
 import { THEME_PALETTES } from '../../styles/theme-palettes'
 import { useSettingsStore, type AppSettings } from '../../stores/settingsStore'
@@ -33,12 +37,11 @@ import './SettingsModal.css'
 interface SettingsModalProps {
   open: boolean
   onClose: () => void
+  initialSection?: AiSection
 }
 
-type SectionId = 'appearance' | 'terminal' | 'connection' | 'about'
-
 interface SectionMeta {
-  id: SectionId
+  id: AiSection
   label: string
   description: string
   icon: JSX.Element
@@ -53,6 +56,7 @@ const SECTIONS: SectionMeta[] = [
     description: '超时与保活',
     icon: <SafetyCertificateOutlined />
   },
+  { id: 'ai', label: 'AI 助手', description: '模型与执行模式', icon: <ApiOutlined /> },
   { id: 'about', label: '关于', description: '版本与生效说明', icon: <InfoCircleOutlined /> }
 ]
 
@@ -87,13 +91,21 @@ function TerminalSample({ mode, size }: { mode: ThemeMode; size: number }): JSX.
   )
 }
 
-export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Element {
+export function SettingsModal({
+  open,
+  onClose,
+  initialSection = 'appearance'
+}: SettingsModalProps): JSX.Element {
   const mode = useThemeStore((state) => state.mode)
   const setMode = useThemeStore((state) => state.setMode)
   const settings = useSettingsStore((state) => state.settings)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
 
-  const [activeSection, setActiveSection] = useState<SectionId>('appearance')
+  const [section, setSection] = useState<AiSection>()
+  const activeSection = section ?? initialSection
+  const [ai, setAi] = useState<AiDraft>()
+  const [aiBusy, setAiBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [edits, setEdits] = useState<Partial<AppSettings>>({})
   const [version, setVersion] = useState('')
   /** 首次预览主题时记录的基准主题；null 表示本次未改动主题 */
@@ -122,7 +134,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
   /** 展示值 = 已保存设置叠加本次编辑 */
   const effective: AppSettings = { ...settings, ...edits }
   const themeDirty = modeAtOpen !== null && mode !== modeAtOpen
-  const dirty = themeDirty || hasSettingsChanged(settings, effective)
+  const generalDirty = themeDirty || hasSettingsChanged(settings, effective)
+  const aiDirty = !!ai && aiChanged(ai)
+  const dirty = generalDirty || aiDirty
 
   const handleFieldChange = <K extends keyof AppSettings>(
     field: K,
@@ -136,24 +150,50 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
     setMode(next)
   }
 
-  const handleCancel = (): void => {
-    // 主题是即时预览的，取消必须还原，否则“取消”名不副实。
-    if (themeDirty && modeAtOpen !== null) setMode(modeAtOpen)
+  const close = (): void => {
+    setSection(undefined)
+    setAi(undefined)
+    setAiBusy(false)
     setModeAtOpen(null)
     setEdits({})
     onClose()
   }
 
+  const handleCancel = (): void => {
+    if (saving) return
+    // 主题是即时预览的，取消必须还原，否则“取消”名不副实。
+    if (themeDirty && modeAtOpen !== null) setMode(modeAtOpen)
+    close()
+  }
+
   const handleSave = async (): Promise<void> => {
+    if (saving || aiBusy || !dirty) return
+    const issue = ai && aiDirty && aiIssue(ai, 'save')
+    if (issue) {
+      setSection('ai')
+      message.warning(issue)
+      return
+    }
+    setSaving(true)
+    let aiSaved = false
     try {
-      await updateSettings({ ...edits, ...(themeDirty ? { theme: mode } : {}) })
-      setModeAtOpen(null)
-      setEdits({})
+      if (ai && aiDirty) {
+        const config = await window.api.ai.saveConfig(aiChange(ai))
+        setAi(startAiDraft(config))
+        aiSaved = true
+      }
+      if (generalDirty) await updateSettings({ ...edits, ...(themeDirty ? { theme: mode } : {}) })
       message.success('设置已保存')
-      onClose()
+      close()
     } catch (error) {
-      console.error('设置保存失败:', error)
-      message.error('设置保存失败')
+      if (aiDirty && !aiSaved) {
+        setSection('ai')
+        message.error('AI 设置保存失败，' + aiFailure(error))
+      } else {
+        message.error(aiSaved ? 'AI 设置已保存，其他偏好保存失败，请重试' : '设置保存失败')
+      }
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -166,6 +206,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
         centered
         width="min(880px, calc(100vw - 48px))"
         destroyOnHidden
+        closable={!saving}
         maskClosable={false}
         className="settings-modal"
         title={
@@ -195,15 +236,23 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
               {dirty && <em className="settings-modal-dirty">有未保存的修改</em>}
             </span>
             <div className="settings-modal-footer-actions">
-              <Button onClick={handleCancel}>取消</Button>
-              <Button type="primary" icon={<SaveOutlined />} disabled={!dirty} onClick={handleSave}>
+              <Button disabled={saving} onClick={handleCancel}>
+                取消
+              </Button>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                loading={saving}
+                disabled={!dirty || aiBusy}
+                onClick={handleSave}
+              >
                 保存
               </Button>
             </div>
           </div>
         }
       >
-        <div className="settings-layout">
+        <div className="settings-layout" inert={saving}>
           <nav className="settings-nav" aria-label="设置分类">
             {SECTIONS.map((section) => {
               const isActive = activeSection === section.id
@@ -213,7 +262,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
                   type="button"
                   className={`settings-nav-item ${isActive ? 'settings-nav-item-active' : ''}`}
                   aria-current={isActive ? 'page' : undefined}
-                  onClick={() => setActiveSection(section.id)}
+                  onClick={() => setSection(section.id)}
                 >
                   <span className="settings-nav-icon" aria-hidden="true">
                     {section.icon}
@@ -227,7 +276,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
             })}
           </nav>
 
-          <div className="settings-content">
+          <div className="settings-content" key={activeSection}>
             {activeSection === 'appearance' && (
               <section className="settings-section">
                 <header className="settings-section-head">
@@ -402,6 +451,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
                   </div>
                 </div>
               </section>
+            )}
+
+            {open && activeSection === 'ai' && (
+              <AiSettingsSection draft={ai} onChange={setAi} onBusy={setAiBusy} />
             )}
 
             {activeSection === 'about' && (

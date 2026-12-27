@@ -8,9 +8,9 @@ import {
   mkdtempSync,
   readdirSync,
   realpathSync,
-  rmSync,
   statSync
 } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -51,6 +51,19 @@ function treeBytes(path) {
   if (stat.isSymbolicLink()) return 0
   if (!stat.isDirectory()) return stat.size
   return readdirSync(path).reduce((sum, file) => sum + treeBytes(join(path, file)), 0)
+}
+
+async function removeProfile(temp, root, failed) {
+  if (dirname(root) !== temp || !basename(root).startsWith(prefix) || realpathSync(root) !== root) {
+    throw new Error('临时目录校验失败，已跳过清理')
+  }
+  try {
+    await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 })
+  } catch (error) {
+    if (!failed) throw error
+    // 保留最早失败的步骤，避免 Windows 文件占用错误掩盖业务断言。
+    console.warn('无法清理本次测试目录', root, error.code)
+  }
 }
 
 export async function memory(app) {
@@ -107,6 +120,7 @@ export async function withDesktop(executable, test) {
   const errors = []
   let app
   let child
+  let failed = false
   try {
     const env = environment(root)
     mkdirSync(userData, { mode: 0o700 })
@@ -166,18 +180,15 @@ export async function withDesktop(executable, test) {
     assert.deepEqual(errors, [], '桌面测试出现未捕获异常')
     await quit(app)
     console.log('[desktop] 取消退出、确认退出均通过')
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
     if (child?.exitCode === null && child.signalCode === null) {
       const exit = once(child, 'exit', { signal: AbortSignal.timeout(5000) }).catch(() => {})
       await app.evaluate(({ app }) => app.exit(1)).catch(() => {})
       await exit
     }
-    if (
-      dirname(root) === temp &&
-      basename(root).startsWith(prefix) &&
-      realpathSync(root) === root
-    ) {
-      rmSync(root, { recursive: true, force: true, maxRetries: 5 })
-    }
+    await removeProfile(temp, root, failed)
   }
 }

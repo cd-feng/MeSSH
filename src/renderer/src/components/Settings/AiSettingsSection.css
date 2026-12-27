@@ -1,0 +1,108 @@
+/* 增加 AI 配置区高度；900×600 窗口仍可看到保存、取消和待确认项。 */
+.settings-layout:has(.ai-settings) {
+  height: clamp(320px, calc(100vh - 190px), 494px);
+}
+.settings-content:has(.ai-settings) {
+  padding: 18px 22px;
+}
+.ai-settings {
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.ai-settings-header,
+.ai-settings-line,
+.ai-settings-test,
+.ai-settings-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ai-settings-header {
+  margin-bottom: 14px;
+}
+.ai-settings-header .settings-section-title {
+  margin: 0;
+}
+.ai-settings-protocol {
+  color: var(--text-secondary);
+  font-size: 11px;
+  margin-right: auto;
+}
+.ai-settings-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+  padding: 14px 16px;
+}
+.ai-settings-line > label:first-child {
+  flex: 0 0 68px;
+  font-weight: 500;
+}
+.ai-settings-line > .ant-input,
+.ai-settings-line > .ant-select {
+  min-width: 0;
+  flex: 1;
+}
+.ai-settings-line .ant-checkbox-wrapper,
+.ai-settings-line .ant-btn,
+.ai-settings-test .ant-btn {
+  flex-shrink: 0;
+}
+.ai-settings-line .ant-btn-link {
+  padding-inline: 2px;
+  color: var(--accent-color);
+}
+.ai-settings-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+  border-top: 1px solid var(--glass-seam);
+  padding-top: 12px;
+}
+.ai-settings-warning,
+.ai-settings-hint,
+.ai-settings-result {
+  line-height: 1.6;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.ai-settings-warning {
+  margin-left: 78px;
+  color: var(--warning-color);
+}
+.ai-settings-fields .ai-settings-hint {
+  margin-left: 78px;
+}
+.ai-settings-test {
+  margin-block: 14px 10px;
+}
+.ai-settings-result {
+  flex: 1;
+  gap: 6px;
+}
+.ai-settings-result[data-state='error'] {
+  color: var(--danger-color);
+}
+.ai-settings-result[data-state='success'] {
+  color: var(--success-color);
+}
+.ai-settings-result[data-state='warning'] {
+  color: var(--warning-color);
+}
+@media (max-width: 800px) {
+  .ai-settings-header,
+  .ai-settings-line,
+  .ai-settings-test {
+    flex-wrap: wrap;
+  }
+  .ai-settings-options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .ai-settings-line > .ant-input,
+  .ai-settings-line > .ant-select {
+    flex-basis: 160px;
+  }
+}
