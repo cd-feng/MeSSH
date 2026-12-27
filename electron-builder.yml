@@ -4,7 +4,11 @@ afterPack: ./build/macos-main-executable-uuid.cjs
 directories:
   buildResources: build
 files:
+  - 'out/**/*'
+  - 'resources/**/*'
+  - 'package.json'
   - '!dist/**'
+  - '!output/**'
   - '!**/.vscode/*'
   - '!src/*'
   - '!doc/*'

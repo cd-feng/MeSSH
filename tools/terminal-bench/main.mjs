@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 /* global __BENCH_FRAMES__ */
-import { app, BrowserWindow, ipcMain, session } from 'electron'
+import { app, BrowserWindow, ipcMain, session, powerMonitor } from 'electron'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFileSync, realpathSync, lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -38,6 +39,13 @@ function finish(error, report) {
   finished = true
   sshService.disconnectAll()
   if (error) {
+    if (app.isReady() && win && !win.isDestroyed())
+      console.error('显示诊断', {
+        visible: win.isVisible(),
+        minimized: win.isMinimized(),
+        focused: win.isFocused(),
+        desktop: powerMonitor.getSystemIdleState(30)
+      })
     console.error('测量中止：', error.message)
     app.exit(1)
   } else process.stdout.write('MESSH_BENCH:' + JSON.stringify(report) + '\n', () => app.exit(0))
@@ -100,7 +108,7 @@ async function run() {
     height: 700,
     useContentSize: true,
     show: false,
-    focusable: false,
+    focusable: config.pin && process.platform === 'win32',
     alwaysOnTop: config.pin,
     title: 'MeSSH — 仅回环测试',
     webPreferences: {
@@ -117,7 +125,9 @@ async function run() {
       visibleOnFullScreen: true,
       skipTransformProcessType: true
     })
-  win.showInactive()
+  // Windows 的非聚焦置顶窗口仍可能被 Chromium 视为 hidden，保留默认后台节流。
+  if (config.pin && process.platform === 'win32') win.show()
+  else win.showInactive()
   const wc = win.webContents
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('will-navigate', (event) => event.preventDefault())
@@ -137,6 +147,7 @@ async function run() {
     maxIpcBytes = 0,
     echoTail = ''
   const arrivals = []
+  const forwardedData = createHash('sha256')
   // 用开始累计字节位置匹配 SSH 分片与发出的 IPC 批次，不修改业务调度逻辑。
   sshService.setMainWindow({
     isDestroyed: () => win.isDestroyed(),
@@ -144,6 +155,7 @@ async function run() {
       send(channel, payload) {
         if (channel === `ssh:data:${sessionId}`) {
           const now = performance.now()
+          forwardedData.update(__BENCH_FRAMES__ ? payload.data : payload)
           const size = __BENCH_FRAMES__ ? payload.bytes : Buffer.byteLength(payload)
           forwarded += size
           maxIpcBytes = Math.max(maxIpcBytes, size)
@@ -252,6 +264,7 @@ async function run() {
       compositing,
       ...result,
       ...measurements,
+      sha256: forwardedData.digest('hex'),
       maxPendingBytes,
       maxIpcBytes,
       sshWriteMs: summary(inputTime),

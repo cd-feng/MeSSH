@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { performance } from 'node:perf_hooks'
@@ -10,7 +10,7 @@ const chunk = Buffer.from(
   '\x1b[36m08:16:32\x1b[0m [worker] 收到测试数据 ' + 'a'.repeat(45) + '\r\n'
 )
 
-function block(index) {
+export function block(index) {
   const data = Buffer.alloc(blockBytes, 32)
   const prefix = `batch=${String(index).padStart(6, '0')}\r\n`
   data.write(prefix)
@@ -25,7 +25,11 @@ function block(index) {
 
 export async function listen(ssh, config) {
   const host = '127.0.0.1'
-  const { private: key, public: publicKey } = ssh.utils.generateKeyPairSync('ed25519')
+  let pair = ssh.utils.generateKeyPairSync('ed25519')
+  for (let n = 0; n < 2 && ssh.utils.parseKey(pair.private) instanceof Error; n++)
+    pair = ssh.utils.generateKeyPairSync('ed25519')
+  const { private: key, public: publicKey } = pair
+  const sent = createHash('sha256')
   const password = randomBytes(24).toString('hex')
   const server = new ssh.Server({ hostKeys: [key] })
   const delays = []
@@ -48,7 +52,7 @@ export async function listen(ssh, config) {
         session.on('subsystem', (_, reject) => reject())
         session.on('sftp', (_, reject) => reject())
         session.once('pty', (allow) => allow())
-        session.once('shell', (allow) => runChannel(allow(), config, delays))
+        session.once('shell', (allow) => runChannel(allow(), config, delays, sent))
       })
     })
   })
@@ -60,6 +64,7 @@ export async function listen(ssh, config) {
   return {
     port,
     delays,
+    digest: () => sent.digest('hex'),
     password,
     hostLine: `[${host}]:${port} ${algorithm} ${encoded}\n`,
     close() {
@@ -69,7 +74,11 @@ export async function listen(ssh, config) {
   }
 }
 
-function runChannel(channel, config, delays) {
+function runChannel(channel, config, delays, sent) {
+  function write(data) {
+    sent.update(data)
+    return channel.write(data)
+  }
   let running = false
   let next = 0
   let ended = false
@@ -92,7 +101,7 @@ function runChannel(channel, config, delays) {
       const echo = () => {
         if (ended) return
         delays.push(performance.now() - arrived)
-        channel.write(`\x1b7\x1b[1;1H\x1b[2K${marker}\x1b8`)
+        write(`\x1b7\x1b[1;1H\x1b[2K${marker}\x1b8`)
       }
       if (config.delay) setTimeout(echo, config.delay)
       else echo()
@@ -102,11 +111,11 @@ function runChannel(channel, config, delays) {
   })
 
   async function produce() {
-    channel.write('\x1b[2;28r\x1b[2;1HREADY;\r\n')
+    write('\x1b[2;28r\x1b[2;1HREADY;\r\n')
     const start = performance.now()
     for (let index = 0; index < config.blocks; index++) {
       if (ended) return
-      if (!channel.write(block(index))) await once(channel, 'drain')
+      if (!write(block(index))) await once(channel, 'drain')
       if (config.scenario === 'mixed') {
         const due = start + ((index + 1) * 1000) / (64 * config.rate)
         if (due > performance.now()) await delay(due - performance.now())
@@ -114,7 +123,8 @@ function runChannel(channel, config, delays) {
     }
     if (ended) return
     if (config.scenario === 'burst') {
+      sent.update('FINISH;\r\n')
       channel.end('FINISH;\r\n', () => channel.close())
-    } else channel.write('FINISH;\r\n')
+    } else write('FINISH;\r\n')
   }
 }

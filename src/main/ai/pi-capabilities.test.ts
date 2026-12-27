@@ -7,8 +7,18 @@ import { MISTRAL_MODELS } from '@earendil-works/pi-ai/providers/mistral.models'
 import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models'
 import { describe, expect, it } from 'vitest'
 import { protocolServer } from '../../../tools/ai-smoke/pi-gateway.mjs'
+import { AI_REASONING } from '../../shared/ai'
 import { runPi } from './pi-adapter'
 import { getModelCapabilities } from './pi-capabilities'
+
+const catalogs = [
+  OPENAI_MODELS,
+  AZURE_MODELS,
+  ANTHROPIC_MODELS,
+  GOOGLE_MODELS,
+  GOOGLE_VERTEX_MODELS,
+  MISTRAL_MODELS
+]
 
 describe('Pi 模型推理能力', () => {
   it('Claude 自适应推理合并 minimal 和 low，按型号保留 max 与 xhigh', () => {
@@ -109,14 +119,6 @@ describe('Pi 模型推理能力', () => {
   })
 
   it('逐个比对 Pi 内置目录，结果排除地址、提供商、密钥及无关兼容参数', () => {
-    const catalogs = [
-      OPENAI_MODELS,
-      AZURE_MODELS,
-      ANTHROPIC_MODELS,
-      GOOGLE_MODELS,
-      GOOGLE_VERTEX_MODELS,
-      MISTRAL_MODELS
-    ]
     for (const catalog of catalogs) {
       for (const model of Object.values(catalog)) {
         // Azure 目录还收录了使用 Chat Completions 的第三方模型。
@@ -149,6 +151,52 @@ describe('Pi 模型推理能力', () => {
 })
 
 describe('Pi 能力目录的实际请求', () => {
+  it('逐个发送目录支持的推理档位，验证原生参数互异且不支持的档位不触网', async () => {
+    const gateway = await protocolServer()
+    const apiKey = 'local-capability-fixture'
+    try {
+      for (const catalog of catalogs) {
+        for (const { api: protocol, id: model } of Object.values(catalog)) {
+          if (protocol === 'openai-completions') continue
+          const capabilities = getModelCapabilities(protocol, model)!
+          const used = new Set<string>()
+          for (const reasoning of AI_REASONING) {
+            const tag = [protocol, model, reasoning].join(' / ')
+            gateway.select(protocol, () => ({ text: 'OK' }))
+            const config = { protocol, model, reasoning, baseUrl: gateway.origin, apiKey }
+            const task = runPi({ config, systemPrompt: 'Local fixture', prompt: 'Echo OK' })
+            if (!capabilities.levels.includes(reasoning)) {
+              await expect(task, tag).rejects.toMatchObject({ code: 'REASONING' })
+              expect(gateway.calls, tag).toHaveLength(0)
+              continue
+            }
+            await expect(task, tag).resolves.toMatchObject({ text: 'OK' })
+            expect(gateway.calls, tag).toHaveLength(1)
+            const { body, path } = gateway.calls[0]
+            expect(path + JSON.stringify(body), tag).not.toContain(apiKey)
+            const google = body.generationConfig?.thinkingConfig
+            const values = [
+              body.reasoning_effort,
+              body.reasoning?.effort,
+              body.output_config?.effort,
+              body.thinking?.budget_tokens,
+              body.thinking?.type,
+              google?.thinkingBudget,
+              google?.thinkingLevel,
+              body.prompt_mode
+            ].filter((value) => value !== undefined)
+            if (reasoning === 'off') expect(['none', 'disabled', 0], tag).toContain(values[0])
+            expect(values.length === 0, tag).toBe(reasoning === 'default')
+            const wire = JSON.stringify(values)
+            expect(used.has(wire), tag).toBe(false)
+            used.add(wire)
+          }
+        }
+      }
+    } finally {
+      await gateway.close()
+    }
+  }, 45_000)
   it.each([
     [
       'anthropic-messages',

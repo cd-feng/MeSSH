@@ -1,7 +1,16 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, realpathSync, lstatSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  lstatSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  existsSync
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -67,6 +76,7 @@ const config = {
     'dark',
     'light',
     'cyberpunk',
+    'sakura',
     'nord',
     'dracula',
     'gruvbox',
@@ -93,7 +103,12 @@ const binary = {
   linux: 'electron'
 }[process.platform]
 // 只复用已安装的运行时，避免调用 Electron 42+ 的自动下载入口。
-const exe = realpathSync(join(root, 'node_modules/electron/dist', binary))
+const runtime = join(root, 'node_modules/electron')
+const redirect = join(runtime, 'path.txt')
+const executable = existsSync(redirect) ? readFileSync(redirect, 'utf8').trim() : binary
+const exe = realpathSync(
+  join(process.env.ELECTRON_OVERRIDE_DIST_PATH || join(runtime, 'dist'), executable)
+)
 const tempBase = realpathSync(tmpdir())
 const home = mkdtempSync(join(tempBase, 'messh-loop-'))
 const profile = join(home, 'profile')
@@ -120,7 +135,15 @@ try {
     },
     minify: true
   }
-  await build({
+  // Windows 上 esbuild 子进程可能无法写入临时目录。由创建本轮目录的 Node 写入构建结果。
+  async function bundle(options) {
+    const { outputFiles } = await build({ ...options, write: false })
+    for (const file of outputFiles) {
+      if (dirname(file.path) !== home) throw new Error('基准资源超出临时目录')
+      writeFileSync(file.path, file.contents, { flag: 'wx', mode: 0o600 })
+    }
+  }
+  await bundle({
     ...common,
     entryPoints: [join(here, 'main.mjs')],
     outfile: join(home, 'main.cjs'),
@@ -139,7 +162,7 @@ try {
       }
     ]
   })
-  await build({
+  await bundle({
     ...common,
     entryPoints: [join(here, 'renderer.mjs')],
     outfile: join(home, 'terminal.js'),
@@ -180,9 +203,14 @@ try {
   }
   for (const key of [
     'PATH',
+    'PATHEXT',
+    'SystemDrive',
+    'ComSpec',
     'LANG',
     'LC_ALL',
     'DISPLAY',
+    'XAUTHORITY',
+    'DBUS_SESSION_BUS_ADDRESS',
     'WAYLAND_DISPLAY',
     'XDG_RUNTIME_DIR',
     'SystemRoot',
@@ -213,8 +241,20 @@ try {
   const result = output.split('\n').find((line) => line.startsWith('MESSH_BENCH:'))
   if (code !== 0 || !result) throw new Error(`Electron 测试未完成，退出码 ${code ?? signal}`)
   const report = JSON.parse(result.slice('MESSH_BENCH:'.length))
+  if (report.sha256 !== fixture.digest()) throw new Error('从回环夹具到 IPC 的字节内容或顺序不同')
+  if (
+    config.protocol === 'frames' &&
+    (report.maxIpcBytes > 131072 || report.maxWriteBytes > 131072)
+  )
+    throw new Error('单批次超过 128 KiB')
   if (fixture.delays.length !== config.samples) throw new Error('夹具发送的回显数与采样数不符')
-  console.log(JSON.stringify({ ...report, fixtureEchoDelayMs: summary(fixture.delays) }, null, 2))
+  console.log(
+    JSON.stringify(
+      { ...report, digestMatched: true, fixtureEchoDelayMs: summary(fixture.delays) },
+      null,
+      2
+    )
+  )
 } finally {
   clearTimeout(timer)
   fixture?.close()

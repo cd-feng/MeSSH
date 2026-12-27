@@ -105,25 +105,64 @@ async function quit(app) {
 
 /** 使用全新 HOME 和 Chromium profile，验证路径后才允许测试创建会话。 */
 export async function withDesktop(executable, test) {
+  return withDesktopRestarts(executable, ({ launch }) => launch(test))
+}
+
+function desktopTarget(executable) {
   const packaged = Boolean(executable)
   const executablePath = packaged ? resolve(executable) : electron
-  assert.ok(existsSync(executablePath), '找不到 Electron 或 MeSSH 程序')
+  assert.ok(
+    existsSync(executablePath) && statSync(executablePath).isFile(),
+    '找不到 Electron 或 MeSSH 程序'
+  )
   if (!packaged) {
     for (const file of ['main/index.js', 'preload/index.js', 'renderer/index.html']) {
       assert.ok(existsSync(join(project, 'out', file)), '请先运行 npm run build')
     }
   }
+  return { executablePath, packaged }
+}
+
+/** 复用本次创建的隔离目录。可切换测试程序，须等待上一次进程正常退出。 */
+export async function withDesktopRestarts(executable, test) {
+  const current = desktopTarget(executable)
   const temp = realpathSync(tmpdir())
   const root = mkdtempSync(join(temp, prefix))
   const userData = join(root, 'profile')
   const knownHosts = join(root, '.ssh', 'known_hosts')
-  const errors = []
-  let app
-  let child
   let failed = false
   try {
     const env = environment(root)
     mkdirSync(userData, { mode: 0o700 })
+    const profile = { root, userData, knownHosts }
+    let fresh = true
+    let running = false
+    const launch = async (inspect, alternate) => {
+      assert.ok(!running, '不能并发启动同一份配置')
+      const target = alternate === undefined ? current : desktopTarget(alternate)
+      running = true
+      await runDesktop({ ...target, env, ...profile }, fresh, inspect)
+      running = false
+      fresh = false
+    }
+    return await test({ ...profile, launch })
+  } catch (error) {
+    failed = true
+    throw error
+  } finally {
+    await removeProfile(temp, root, failed)
+  }
+}
+
+async function runDesktop(
+  { executablePath, packaged, env, root, userData, knownHosts },
+  fresh,
+  test
+) {
+  const errors = []
+  let app
+  let child
+  try {
     const started = performance.now()
     app = await electronDriver.launch({
       executablePath,
@@ -154,11 +193,13 @@ export async function withDesktop(executable, test) {
     context.on('weberror', (event) => errors.push(event.error().message))
     context.on('page', (page) => page.on('crash', () => errors.push('渲染进程崩溃')))
     const page = await app.firstWindow({ timeout: 15000 })
-    await page.locator('.home-welcome').waitFor()
+    await page.locator(fresh ? '.home-welcome' : '.session-home').waitFor()
     assert.equal(new URL(page.url()).protocol, 'file:')
-    assert.equal(await page.locator('.recent-card').count(), 0)
+    if (fresh) {
+      assert.equal(await page.locator('.recent-card').count(), 0)
+      assert.ok(!existsSync(knownHosts))
+    }
     assert.ok(existsSync(join(userData, 'messh.sqlite3')))
-    assert.ok(!existsSync(knownHosts))
     const readyMs = Math.round(performance.now() - started)
     // 固定采样间隔便于每阶段对比，业务动作只等实际 UI 或协议事件。
     await delay(1000)
@@ -180,9 +221,6 @@ export async function withDesktop(executable, test) {
     assert.deepEqual(errors, [], '桌面测试出现未捕获异常')
     await quit(app)
     console.log('[desktop] 取消退出、确认退出均通过')
-  } catch (error) {
-    failed = true
-    throw error
   } finally {
     if (child?.exitCode === null && child.signalCode === null) {
       const exit = once(child, 'exit', { signal: AbortSignal.timeout(5000) }).catch(() => {})
@@ -193,6 +231,5 @@ export async function withDesktop(executable, test) {
         .catch(() => {})
       await exit
     }
-    await removeProfile(temp, root, failed)
   }
 }
