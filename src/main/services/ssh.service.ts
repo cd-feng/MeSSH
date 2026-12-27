@@ -17,6 +17,7 @@ import {
 import { TerminalInputFlow } from './terminal-input-flow'
 import { isTerminalCommand, TerminalCommands } from './terminal-commands'
 import { isSensitivePrompt, isTerminalReply } from '../../shared/terminal-replies'
+import type { TerminalKey } from '../../shared/ai-terminal'
 import { TerminalOutputPump } from './terminal-output-pump'
 import { SFTP_FALLBACK_PATH, resolveSftpHomePath } from '../ipc/sftp-home'
 import { resolveKnownHostsPath } from './known-hosts'
@@ -57,6 +58,7 @@ export interface SSHSessionInfo {
 // 扩展接口：挂载 SFTP 对象
 interface SSHSessionInfoExt extends SSHSessionInfo {
   sftp?: SFTPWrapper
+  sftpToken?: symbol
   sftpOpenPromise?: Promise<SFTPWrapper>
   sftpOpenId?: symbol
 }
@@ -657,6 +659,33 @@ export class SSHService {
     return true
   }
 
+  /** 有限按键只能在干净的任务提示行使用一次，后续编辑及提交交给用户。 */
+  keyTask(sessionId: string, key: TerminalKey, count: number): boolean {
+    const session = this.sessions.get(sessionId)
+    if (
+      !session ||
+      session.commands?.state !== 'ready' ||
+      key === 'Enter' ||
+      !Number.isSafeInteger(count) ||
+      count < 1 ||
+      count > 10
+    )
+      return false
+    const keys: Record<Exclude<TerminalKey, 'Enter'>, string> = {
+      ArrowUp: '\x1b[A',
+      ArrowDown: '\x1b[B',
+      ArrowLeft: '\x1b[D',
+      ArrowRight: '\x1b[C',
+      Tab: '\t',
+      Escape: '\x1b',
+      'Ctrl+R': '\x12'
+    }
+    if (!Object.hasOwn(keys, key) || (count > 1 && !key.startsWith('Arrow'))) return false
+    if (!this.writeTask(session, keys[key].repeat(count))) return false
+    session.commands.takeOver()
+    return true
+  }
+
   private writeTask(session: SSHSessionInfo, text: string): boolean {
     if (this.sessions.get(session.id) !== session || !this.hasShell(session) || !session.input)
       return false
@@ -962,6 +991,14 @@ export class SSHService {
         }
 
         ext.sftp = sftp
+        ext.sftpToken = Symbol(sessionId)
+        // SFTP 子系统可能独立于 SSH 终端关闭，旧 Channel 的迟到 close 不得清理新连接。
+        sftp.once?.('close', () => {
+          if (ext.sftp === sftp) {
+            ext.sftp = undefined
+            ext.sftpToken = undefined
+          }
+        })
         resolve(sftp)
       })
     })
@@ -999,6 +1036,24 @@ export class SSHService {
       console.warn('[MeSSH] 无法解析远端主目录，回退到根目录:', (err as Error).message)
       return SFTP_FALLBACK_PATH
     }
+  }
+
+  /** 绑定已打开的 SFTP 通道。重连或关闭后同名的 SSH 会话也不能继承原文件操作。 */
+  sftpToken(sessionId: string): symbol | undefined {
+    const session = this.sessions.get(sessionId) as SSHSessionInfoExt | undefined
+    return session?.connected && session.sftp ? session.sftpToken : undefined
+  }
+
+  /** AI 路径校验必须拿到远端解析结果。无法确认时不能使用主目录的兜底行为。 */
+  async sftpRealpath(sessionId: string, path: string): Promise<string | undefined> {
+    const token = this.sftpToken(sessionId)
+    if (!token) return
+    const sftp = await this.getSftp(sessionId)
+    return new Promise((resolve) => {
+      sftp.realpath(path, (error, actual) => {
+        resolve(!error && this.sftpToken(sessionId) === token ? actual : undefined)
+      })
+    })
   }
 
   /**
@@ -1044,7 +1099,8 @@ export class SSHService {
     sessionId: string,
     remotePath: string,
     localPath: string,
-    fileName: string
+    fileName: string,
+    progress?: (transferred: number, total: number) => void
   ): Promise<{ success: boolean; error?: string }> {
     try {
       const sftp = await this.getSftp(sessionId)
@@ -1063,6 +1119,7 @@ export class SSHService {
           localPath,
           {
             step: (transferred: number, _chunk: number, total: number) => {
+              progress?.(transferred, total)
               const percent = totalSize > 0 ? Math.round((transferred / total) * 100) : 0
               this.sendToRenderer('sftp:progress', {
                 sessionId,
@@ -1095,7 +1152,8 @@ export class SSHService {
     sessionId: string,
     localPath: string,
     remotePath: string,
-    fileName: string
+    fileName: string,
+    progress?: (transferred: number, total: number) => void
   ): Promise<{ success: boolean; error?: string }> {
     try {
       const sftp = await this.getSftp(sessionId)
@@ -1105,6 +1163,7 @@ export class SSHService {
           remotePath,
           {
             step: (transferred: number, _chunk: number, total: number) => {
+              progress?.(transferred, total)
               const percent = total > 0 ? Math.round((transferred / total) * 100) : 0
               this.sendToRenderer('sftp:progress', {
                 sessionId,

@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { Client, Server, utils } from 'ssh2'
+import { generateVerifiedPair } from './public-key'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { verifyHostKey, type HostKeyPromptInfo } from './host-key-verification'
 import { fingerprintSha256, readKnownHosts } from './known-hosts'
@@ -23,7 +24,7 @@ describe('主机密钥验证（真实握手）', () => {
     directory = await fs.mkdtemp(join(process.cwd(), '.host-key-e2e-'))
     knownHostsPath = join(directory, 'known_hosts')
 
-    hostKey = utils.generateKeyPairSync('ed25519')
+    hostKey = generateVerifiedPair('ED25519')
 
     server = new Server({ hostKeys: [hostKey.private] }, (client) => {
       // 主机密钥校验发生在认证之前，这里直接拒绝认证即可

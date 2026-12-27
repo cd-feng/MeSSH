@@ -24,7 +24,7 @@ export const useKeyStore = create<KeyState>((set) => ({
     }
   },
 
-  addKey: (key) => set((state) => ({ keys: [...state.keys, key] })),
+  addKey: (key) => set((state) => ({ keys: [...state.keys.filter((k) => k.id !== key.id), key] })),
 
   removeKey: (id) => set((state) => ({ keys: state.keys.filter((k) => k.id !== id) }))
 }))

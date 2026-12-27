@@ -6,6 +6,29 @@ import { createServer } from 'node:http'
 const model = 'messh-test'
 const host = '127.0.0.1'
 
+// Windows 可将动态端口范围设置在 1024–15000。即使 listen(0) 成功，
+// Node/Chromium 的 Fetch 也会在发出请求前拦截这些端口（例如 3659）。
+// https://fetch.spec.whatwg.org/#port-blocking（另含 Undici 拦截的 6679）
+const blocked = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669,
+  6679, 6697, 10080
+])
+
+/** 仅为本机 HTTP 夹具选择端口，真实的监听、请求和响应错误全部原样上报。 */
+export async function listenModel(server) {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    server.listen(0, host)
+    await once(server, 'listening')
+    const { port, address } = server.address()
+    assert.equal(address, host)
+    if (port >= 1024 && !blocked.has(port)) return `http://${host}:${port}`
+    const closed = once(server, 'close')
+    server.close()
+    await closed
+  }
+  throw new Error('无法为本机模型夹具分配 Fetch 支持的临时端口')
+}
+
 /** reply(body, index, signal) 返回文本、异步文本片段或 {tool, args}。 */
 export async function startModel(reply, { apiKey } = {}) {
   const requests = []
@@ -85,12 +108,9 @@ export async function startModel(reply, { apiKey } = {}) {
       response.end()
     }
   })
-  server.listen(0, host)
-  await once(server, 'listening')
-  const { port, address } = server.address()
-  assert.equal(address, host)
+  const origin = await listenModel(server)
   return {
-    baseUrl: `http://${host}:${port}/v1`,
+    baseUrl: origin + '/v1',
     model,
     requests,
     get lists() {

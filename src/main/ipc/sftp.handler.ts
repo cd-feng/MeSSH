@@ -5,6 +5,66 @@
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import type { SessionService } from './ssh.handler'
 import { getLocalFileName } from './sftp-path'
+import {
+  cancelTransfer,
+  finishTransfer,
+  onProgress,
+  reserveTransfer,
+  transferBusy,
+  type Transfer
+} from '../services/sftp-transfer'
+
+export async function selectSftpSources(owner: BrowserWindow): Promise<string[]> {
+  const result = await dialog.showOpenDialog(owner, {
+    title: '选择要上传的文件',
+    properties: ['openFile', 'multiSelections']
+  })
+  return result.canceled ? [] : result.filePaths
+}
+
+export async function selectSftpDestination(
+  owner: BrowserWindow,
+  fileName: string
+): Promise<string | undefined> {
+  // 远端名称只能作为文件名提示，不能决定本机目标目录。
+  const name = getLocalFileName(fileName)
+  const defaultPath =
+    /[\p{Cc}\p{Bidi_Control}<>:"|?*]/u.test(name) || name === '.' || name === '..'
+      ? 'download'
+      : name
+  const result = await dialog.showSaveDialog(owner, { title: '保存文件', defaultPath })
+  return result.canceled ? undefined : result.filePath
+}
+
+const occupied = { success: false, error: '此连接已有文件传输，请等待完成。' }
+const cancelled = { success: false, error: '已取消' }
+
+async function manualTransfer(
+  owner: object,
+  id: string,
+  direction: Transfer['direction'],
+  run: (transfer: Transfer) => Promise<{ success: boolean; error?: string; count?: number }>
+): Promise<{ success: boolean; error?: string; count?: number }> {
+  const transfer = reserveTransfer(owner, id, direction)
+  if (!transfer) return occupied
+  try {
+    const result = await run(transfer)
+    finishTransfer(
+      transfer,
+      result.success
+        ? 'ok'
+        : transfer.completed
+          ? 'partial'
+          : result.error === '已取消'
+            ? 'cancelled'
+            : 'failed'
+    )
+    return result
+  } catch {
+    finishTransfer(transfer, 'failed')
+    return { success: false, error: '文件传输未完成，请检查连接和文件权限。' }
+  }
+}
 
 export function registerSftpHandlers(serviceFor: SessionService): void {
   // 列出目录
@@ -21,71 +81,81 @@ export function registerSftpHandlers(serviceFor: SessionService): void {
   ipcMain.handle(
     'sftp:download',
     async (_event, sessionId: string, remotePath: string, fileName: string) => {
-      // 弹出保存对话框
-      const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(_event.sender)!, {
-        title: '保存文件',
-        defaultPath: fileName
+      const service = serviceFor(_event.sender)
+      const token = service.sftpToken(sessionId)
+      return manualTransfer(service, sessionId, 'download', async (transfer) => {
+        const destination = await selectSftpDestination(
+          BrowserWindow.fromWebContents(_event.sender)!,
+          fileName
+        )
+        if (
+          !destination ||
+          transfer.abort.signal.aborted ||
+          !token ||
+          token !== service.sftpToken(sessionId)
+        )
+          return cancelled
+        return service.sftpDownload(
+          sessionId,
+          remotePath,
+          destination,
+          fileName,
+          onProgress(transfer)
+        )
       })
-      if (result.canceled || !result.filePath) {
-        return { success: false, error: '已取消' }
-      }
-      return serviceFor(_event.sender).sftpDownload(
-        sessionId,
-        remotePath,
-        result.filePath,
-        fileName
-      )
     }
   )
 
   // 上传文件（带进度回调）
   ipcMain.handle('sftp:upload', async (_event, sessionId: string, remotePath: string) => {
-    // 弹出文件选择对话框
-    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(_event.sender)!, {
-      title: '选择要上传的文件',
-      properties: ['openFile', 'multiSelections']
+    const service = serviceFor(_event.sender)
+    const token = service.sftpToken(sessionId)
+    return manualTransfer(service, sessionId, 'upload', async (transfer) => {
+      const paths = await selectSftpSources(BrowserWindow.fromWebContents(_event.sender)!)
+      if (!paths.length) return cancelled
+      transfer.count = paths.length
+      const failed: string[] = []
+      for (const localPath of paths) {
+        if (transfer.abort.signal.aborted || !token || token !== service.sftpToken(sessionId))
+          return cancelled
+        const fileName = getLocalFileName(localPath)
+        const targetPath = remotePath === '/' ? `/${fileName}` : `${remotePath}/${fileName}`
+        const r = await service.sftpUpload(
+          sessionId,
+          localPath,
+          targetPath,
+          fileName,
+          onProgress(transfer)
+        )
+        if (r.success) transfer.completed++
+        else failed.push(fileName)
+      }
+      if (!failed.length) return { success: true, count: paths.length }
+      return { success: false, error: `${failed.length} 个文件上传失败: ${failed.join(', ')}` }
     })
-    if (result.canceled || result.filePaths.length === 0) {
-      return { success: false, error: '已取消' }
-    }
-
-    const results: { file: string; success: boolean; error?: string }[] = []
-    for (const localPath of result.filePaths) {
-      const fileName = getLocalFileName(localPath)
-      const targetPath = remotePath === '/' ? `/${fileName}` : `${remotePath}/${fileName}`
-      const r = await serviceFor(_event.sender).sftpUpload(
-        sessionId,
-        localPath,
-        targetPath,
-        fileName
-      )
-      results.push({ file: fileName, ...r })
-    }
-    const failed = results.filter((r) => !r.success)
-    if (failed.length === 0) {
-      return { success: true, count: results.length }
-    }
-    return {
-      success: false,
-      error: `${failed.length} 个文件上传失败: ${failed.map((f) => f.file).join(', ')}`
-    }
   })
 
   // 创建目录
   ipcMain.handle('sftp:mkdir', async (_event, sessionId: string, remotePath: string) => {
-    return serviceFor(_event.sender).sftpMkdir(sessionId, remotePath)
+    const service = serviceFor(_event.sender)
+    return transferBusy(service, sessionId) ? occupied : service.sftpMkdir(sessionId, remotePath)
   })
 
   // 删除文件或空目录
   ipcMain.handle(
     'sftp:delete',
     async (_event, sessionId: string, remotePath: string, isDirectory: boolean) => {
-      return serviceFor(_event.sender).sftpDelete(sessionId, remotePath, isDirectory)
+      const service = serviceFor(_event.sender)
+      return transferBusy(service, sessionId)
+        ? occupied
+        : service.sftpDelete(sessionId, remotePath, isDirectory)
     }
   )
 
   // 断开 SFTP 子系统（保留 SSH 连接）
   ipcMain.on('sftp:disconnect', (_event, sessionId: string) => {
-    serviceFor(_event.sender).sftpDisconnect(sessionId)
+    const service = serviceFor(_event.sender)
+    cancelTransfer(service, sessionId)
+    service.sftpDisconnect(sessionId)
   })
 }

@@ -2,6 +2,7 @@ import type { AiTerminalUiResult } from '../../../shared/ai-terminal'
 import { isTerminalCommand, type TerminalCommandResult } from '../../services/terminal-commands'
 import { cleanText, MAX_SHARED_BYTES, redactSecrets, shareText } from '../privacy'
 import { bindTerminal, canWrite, type BoundTerminal, type TerminalAccess } from './terminal-target'
+import { selectionRefs, terminalExtensions } from './terminal-extra'
 import {
   choice,
   denyTarget,
@@ -145,6 +146,7 @@ function waitWithin(
 }
 
 export function terminalTools(service: TerminalAccess): ToolGroups {
+  const extra = terminalExtensions(service)
   // 命令输出只在本轮任务内可取，任务结束即释放。超时、断线和接管不会导致重发。
   const commands = new Map<string, Observation>()
   const onTerminal =
@@ -218,12 +220,13 @@ export function terminalTools(service: TerminalAccess): ToolGroups {
       description:
         '查询指定 terminalRef。read 按范围分享，search 只返回匹配位置。命令结果仅在本任务有效，等待不等于成功。',
       actions: {
+        ...extra.view,
         status: {
           title: '查看终端状态',
           access: 'query',
           fields: { ...targetField, include: list(str(48)) },
           required: ['terminalRef'],
-          run: onTerminal(async (_ctx, target, args) => {
+          run: onTerminal(async (ctx, target, args) => {
             const view = await target.view({
               action: 'status',
               include: args.include as string[] | undefined
@@ -246,6 +249,7 @@ export function terminalTools(service: TerminalAccess): ToolGroups {
               network: view.network,
               sensitive: view.sensitive,
               hasSelection: view.hasSelection,
+              ...selectionRefs(ctx, target, view),
               shellState: target.shell?.state ?? 'manual'
             }
             const include = args.include as string[] | undefined
@@ -389,6 +393,7 @@ export function terminalTools(service: TerminalAccess): ToolGroups {
       description:
         '仅可操作已就绪的可见 Bash 任务终端。run 只执行一行，默认等待退出，wait=false 可再用 commandRef 查询或中断。type 仅填入并交给用户。',
       actions: {
+        ...extra.input,
         run: {
           title: '执行终端命令',
           access: 'confirm',

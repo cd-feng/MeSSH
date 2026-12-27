@@ -9,6 +9,7 @@
  * - 取消会清空 `edits`；保存后 store 即最新值，清空 `edits` 结果不变。
  */
 import { MovableModal } from '../Layout/movable-modal'
+import { dismissPreview, usePreferencePreview } from './application-preview'
 import { useEffect, useState, type JSX } from 'react'
 import { App as AntApp, Button, InputNumber, Modal, Switch } from 'antd'
 import {
@@ -106,6 +107,10 @@ export function SettingsModal({
   const [ai, setAi] = useState<AiDraft>()
   const [aiBusy, setAiBusy] = useState(false)
   const [saving, setSaving] = useState(false)
+  const preview = usePreferencePreview((state) => state.current)
+  useEffect(() => {
+    if (open) dismissPreview()
+  }, [open])
   const [edits, setEdits] = useState<Partial<AppSettings>>({})
   const [version, setVersion] = useState('')
   /** 首次预览主题时记录的基准主题；null 表示本次未改动主题 */
@@ -199,6 +204,14 @@ export function SettingsModal({
 
   return (
     <>
+      {!open && preview && (
+        <div className="ai-preference-notice" role="status">
+          <span>正在预览助手建议的设置，尚未保存。10 分钟后自动还原。</span>
+          <button type="button" onClick={() => dismissPreview(preview.id)}>
+            还原预览
+          </button>
+        </div>
+      )}
       <Modal
         modalRender={MovableModal}
         open={open}
@@ -210,7 +223,16 @@ export function SettingsModal({
         maskClosable={false}
         className="settings-modal"
         title={
-          <div className="settings-modal-title">
+          <div
+            className="settings-modal-title"
+            data-assistant-settings={
+              activeSection === 'ai' || aiBusy || aiDirty || saving
+                ? 'protected'
+                : dirty
+                  ? 'dirty'
+                  : 'clean'
+            }
+          >
             <span className="settings-modal-title-main">设置</span>
             <span className="settings-modal-title-sub">偏好保存在本机</span>
           </div>

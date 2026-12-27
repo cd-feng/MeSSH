@@ -194,6 +194,18 @@ export class StoreService {
     return row && this.readConnection(row)
   }
 
+  /** 仅在用户明确选择“连接时询问”后调用。不需要先解密旧凭据。 */
+  forgetLogin(id: string, username: string): void {
+    const update = this.db
+      .prepare(
+        `UPDATE connections SET username=?, auth_type='password',
+      password=NULL, key_id=NULL, passphrase=NULL WHERE id=?`
+      )
+      .run(username, id)
+    if (!update.changes) throw new Error('会话已经删除')
+    this.catalogVersion++
+  }
+
   saveConnection(conn: StoredConnection): void {
     const keyAuth = conn.authType === 'key'
     const password = !keyAuth && conn.password !== undefined ? this.encrypt(conn.password) : null

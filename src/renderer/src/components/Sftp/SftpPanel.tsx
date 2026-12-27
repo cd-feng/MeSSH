@@ -39,6 +39,7 @@ import {
   CloseOutlined,
   DeleteOutlined
 } from '@ant-design/icons'
+import { registerSftpPanel, sftpDirectoryLoaded, sftpPaths as pathCache } from './ai-sftp'
 import './SftpPanel.css'
 
 interface SftpFileItem {
@@ -86,9 +87,6 @@ function formatFullTime(ts: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
 }
 
-/** 每个 sessionId 的目录路径缓存：主动关闭时才清除 */
-const pathCache = new Map<string, string>()
-
 export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelProps): JSX.Element {
   const [currentPath, setCurrentPath] = useState('/')
   const [files, setFiles] = useState<SftpFileItem[]>([])
@@ -104,6 +102,8 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
 
   const panelRef = useRef<HTMLDivElement>(null)
   const loadRequestIdRef = useRef(0)
+  const [viewId] = useState(() => crypto.randomUUID())
+  const directory = useRef<{ path?: string; busy: boolean }>({ busy: true })
   const isMountedRef = useRef(true)
 
   useEffect(() => {
@@ -116,26 +116,33 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
 
   // 加载目录
   const loadDirectory = useCallback(
-    async (path: string) => {
-      if (!window.api?.sftp || !isMountedRef.current) return
+    async (path: string): Promise<boolean> => {
+      if (!window.api?.sftp || !isMountedRef.current) return false
       const requestId = ++loadRequestIdRef.current
+      directory.current.busy = true
       setLoading(true)
       try {
         const result = await window.api.sftp.list(sessionId, path)
-        if (!isMountedRef.current || requestId !== loadRequestIdRef.current) return
+        if (!isMountedRef.current || requestId !== loadRequestIdRef.current) return false
         if (result.success && result.data) {
           setFiles(result.data)
           setCurrentPath(path)
           pathCache.set(sessionId, path)
+          directory.current.path = path
+          return true
         } else {
           message.error(`加载失败: ${result.error}`)
+          return false
         }
       } catch (err) {
-        if (!isMountedRef.current || requestId !== loadRequestIdRef.current) return
+        if (!isMountedRef.current || requestId !== loadRequestIdRef.current) return false
         message.error(`加载失败: ${err}`)
+        return false
       } finally {
         if (isMountedRef.current && requestId === loadRequestIdRef.current) {
           setLoading(false)
+          directory.current.busy = false
+          sftpDirectoryLoaded(sessionId)
         }
       }
     },
@@ -190,6 +197,22 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
     window.api?.sftp.disconnect(sessionId)
     onClose()
   }, [sessionId, onClose])
+
+  useEffect(
+    () =>
+      registerSftpPanel(sessionId, {
+        snapshot: () => {
+          const { path, busy } = directory.current
+          return path && isMountedRef.current
+            ? { viewId, sessionId, path, busy, revision: loadRequestIdRef.current }
+            : undefined
+        },
+        navigate: loadDirectory,
+        close: handleManualClose,
+        settled: () => setTransferProgress(null)
+      }),
+    [sessionId, viewId, loadDirectory, handleManualClose]
+  )
 
   // Esc 关闭：仅当焦点在面板内、或焦点不在任何输入目标上时才消费，
   // 否则会抢走终端里 vim / readline 的 Esc。

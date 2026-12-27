@@ -13,6 +13,7 @@ export type Shell = Pick<
 export interface TerminalAccess extends Pick<SSHService, 'describeSession'> {
   commandsFor: (sessionId: string) => Shell | undefined
   typeTaskText: (sessionId: string, text: string) => boolean
+  keyTask?: SSHService['keyTask']
 }
 export interface BoundTerminal {
   tab: AiTab
@@ -76,13 +77,17 @@ export async function bindTerminal(
     shell,
     current,
     view: async (request) => {
-      const result = await ctx.ui({
+      const command: AiTerminalUiCommand = {
         ...request,
         type: 'terminal',
         sessionId: id,
         tabId: tab.id,
         runId: ctx.runId
-      })
+      }
+      const result =
+        request.action === 'copy' || request.action === 'prepare_paste'
+          ? await ctx.ui(command, 'main', 125_000)
+          : await ctx.ui(command)
       if (!current()) return { ok: false, errorCode: 'BINDING_EXPIRED' }
       if (!result || typeof result !== 'object' || !('ok' in result))
         return {

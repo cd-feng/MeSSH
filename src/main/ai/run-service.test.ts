@@ -60,6 +60,19 @@ function call(
 }
 
 describe('应用助手与任务生命周期', () => {
+  it('按任务裁剪模型工具，查询帮助后才能在该轮发现其它类别', async () => {
+    const shown: boolean[] = []
+    const { service, idle } = setup(async (opts) => {
+      shown.push(opts.showTool!('sftp'), opts.showTool!('docker'))
+      await call(opts, 'app', { action: 'help', tool: 'sftp' })
+      shown.push(opts.showTool!('sftp'))
+    })
+    service.start({ text: '查看已保存的会话' })
+    await idle()
+    service.start({ text: '登录演示机重启 Docker 容器' })
+    await idle()
+    expect(shown).toEqual([false, false, true, false, true, true])
+  })
   it('未启用、已关闭对话、过长消息及已保存的密钥均不会触发网络请求', () => {
     const invoke = vi.fn()
     const { service, config } = setup(invoke)

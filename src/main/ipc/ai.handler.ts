@@ -5,27 +5,14 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent
 } from 'electron'
-import { randomUUID } from 'node:crypto'
-import type {
-  AiConfigChange,
-  AiControl,
-  AiDecision,
-  AiPrompt,
-  AiUiCommand,
-  AiUiRequest
-} from '../../shared/ai'
-import { DEFAULT_SETTINGS } from '../../shared/store'
+import type { AiConfigChange, AiControl, AiDecision, AiPrompt } from '../../shared/ai'
 import type { StoreService } from '../services/store.service'
 import { listPiModels, testPi } from '../ai/pi-adapter'
 import { AiRunService } from '../ai/run-service'
-import { applicationTools } from '../ai/tools/application'
-import { ToolRegistry } from '../ai/tools/registry'
-import { catalogTools } from '../ai/tools/catalog'
-import { tabTools, connectionBinding } from '../ai/tools/tabs'
-import { connectStored } from '../services/connection-coordinator'
+import { connectionBinding } from '../ai/tools/tabs'
 import { sshService } from '../services/ssh.service'
-import { terminalTools } from '../ai/tools/terminal'
-import { dockerTools } from '../ai/tools/docker'
+import { desktopTools, type AiDesktop } from '../ai/tools'
+import { AiViewRouter } from './ai-view'
 
 type Owner = () => BrowserWindow | null
 type RequestEvent = IpcMainEvent | IpcMainInvokeEvent
@@ -45,79 +32,18 @@ function owns(event: RequestEvent, owner: Owner): boolean {
 export function registerAiHandlers(
   store: StoreService,
   owner: Owner,
-  notify: () => void = () => {}
+  desktop: AiDesktop
 ): () => void {
   let test: AbortController | undefined
-  const pending = new Map<string, (value?: unknown) => void>()
+  const router = new AiViewRouter(desktop.window)
   const send = (channel: string, data: unknown): boolean => {
     const win = owner()
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false
     win.webContents.send(channel, data)
     return true
   }
-  const ui = (command: AiUiCommand, signal: AbortSignal): Promise<unknown> => {
-    signal.throwIfAborted()
-    const id = randomUUID()
-    return new Promise((resolve, reject) => {
-      const cancel = (): void => finish()
-      const timer = setTimeout(
-        cancel,
-        command.type === 'terminal' && command.action === 'wait' ? command.timeoutMs + 3000 : 15_000
-      )
-      const finish = (value?: unknown): void => {
-        if (!pending.delete(id)) return
-        clearTimeout(timer)
-        signal.removeEventListener('abort', cancel)
-        if (value === undefined) reject(new Error('应用界面暂时不可用'))
-        else resolve(value)
-      }
-      pending.set(id, finish)
-      signal.addEventListener('abort', cancel, { once: true })
-      if (!send('ai:ui', { id, command } satisfies AiUiRequest)) cancel()
-    })
-  }
-  const { tabs, connect } = tabTools({
-    service: sshService,
-    prepare: (id) => sshService.prepareTaskShell(id),
-    reusable: (id) => sshService.commandsFor(id)?.state === 'ready',
-    ready: async (id, signal) => (await sshService.commandsFor(id)?.waitReady({ signal })) ?? false,
-    get: (id) => store.getConnectionSummary(id),
-    all: () => store.getConnections(),
-    login: (expected, sessionId, signal, onStage) => {
-      const win = owner()
-      if (!win || win.isDestroyed()) return Promise.resolve({ success: false, cancelled: true })
-      const { connectionTimeout, keepaliveInterval } = store.getSettings() ?? DEFAULT_SETTINGS
-      return connectStored({
-        store,
-        service: sshService,
-        sender: win.webContents,
-        expected,
-        signal,
-        onStage,
-        notify,
-        request: {
-          connectionId: expected.id,
-          sessionId,
-          timeout: connectionTimeout,
-          keepaliveInterval
-        }
-      })
-    }
-  })
-  const registry: ToolRegistry = new ToolRegistry({
-    ...applicationTools({
-      platform: process.platform,
-      version: app.getVersion(),
-      config: () => store.getAiConfig(),
-      settings: () => store.getSettings() ?? DEFAULT_SETTINGS,
-      test: (signal) => testPi(store.resolveAiConfig(), signal),
-      describe: (name, action) => registry.describe(name, action)
-    }),
-    ...catalogTools({ store, notify, connect }),
-    ...terminalTools(sshService),
-    docker: dockerTools(sshService),
-    tabs
-  })
+  const registry = desktopTools(store, desktop)
+  let prompted: string | undefined
   const runs = new AiRunService({
     releaseTerminal: (id) => sshService.commandsFor(id)?.takeOver(),
     config: () => store.resolveAiConfig(),
@@ -125,9 +51,17 @@ export function registerAiHandlers(
       kind === 'session' ? connectionBinding(store.getConnectionSummary(id)) : undefined,
     tools: registry,
     publish: (state) => {
+      const approval = state.run?.approval?.id
+      const win = owner()
+      if (approval && approval !== prompted && win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+      prompted = approval
       send('ai:state', state)
     },
-    ui,
+    ui: router.request.bind(router),
     audit: (item) => store.saveAiOperation(item)
   })
   const detach = sshService.onTaskTakeOver((id) => runs.manualInput(id))
@@ -154,7 +88,7 @@ export function registerAiHandlers(
     test?.abort()
     test = undefined
     runs.reset()
-    for (const cancel of pending.values()) cancel()
+    router.clear()
   }
   handle('getConfig', () => store.getAiConfig())
   handle('saveConfig', (input: AiConfigChange) => {
@@ -184,8 +118,7 @@ export function registerAiHandlers(
   handle('decide', (input: AiDecision) => runs.decide(input))
   handle('forget', (id: string) => runs.forget(id))
   handle('operations', () => store.listAiOperations(80))
-  ipcMain.on('ai:reply', (event, id: string, value: unknown) => {
-    if (owns(event, owner) && typeof id === 'string') pending.get(id)?.(value)
-  })
+  ipcMain.on('ai:reply', (event, id: string, value: unknown) => router.reply(event, id, value))
+  ipcMain.on('ai:uiReady', (event) => router.mounted(event))
   return reset
 }

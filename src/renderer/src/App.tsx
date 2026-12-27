@@ -3,9 +3,8 @@ import { ConfigProvider, theme, App as AntApp, type ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { AppHeader } from './components/Layout/AppHeader'
 import { AiPanel } from './components/Ai/AiPanel'
-import { attachSession, tabAction } from './components/Ai/tab-actions'
-import { executeTerminalUi, cancelTerminalUi } from './components/Terminal/terminal-observer'
-import { listenForAssistant, useAiStore } from './stores/aiStore'
+import { attachSession } from './components/Ai/tab-actions'
+import { connectAssistantView } from './components/Ai/assistant-bridge'
 import type { AiSection } from '../../shared/ai'
 import { LoginModal } from './components/Connection/LoginModal'
 import { FileWindow } from './components/Sftp/FileWindow'
@@ -19,7 +18,6 @@ import { HostKeyPromptModal } from './components/Connection/HostKeyPromptModal'
 import { SettingsModal } from './components/Settings/SettingsModal'
 import { useThemeStore, initTheme, THEME_CYCLE, type ThemeMode } from './stores/themeStore'
 import { THEME_PALETTES } from './styles/theme-palettes'
-import { useTerminalStore } from './stores/terminalStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { refreshConnections, useConnectionStore } from './stores/connectionStore'
 import { shouldPreventRendererReload } from './components/Terminal/terminal-shortcuts'
@@ -43,69 +41,11 @@ function AppContent(): JSX.Element {
   const openManager = useCallback(() => window.api?.window.openManager(), [])
   const openKeys = useCallback(() => setKeysOpen(true), [])
 
+  const viewReady = role !== 'editor' || !!editor
   useEffect(() => {
-    if (role !== 'main' || !window.api?.ai) return
-    const dispose = listenForAssistant()
-    const stopObserving = useAiStore.subscribe((state, previous) => {
-      const old = previous.state.run
-      if (old && (state.state.run?.id !== old.id || state.state.run.phase === 'stopping'))
-        cancelTerminalUi(old.id)
-    })
-    const off = window.api.ai.onUi(({ id, command }) => {
-      const { tabs, activeTabId } = useTerminalStore.getState()
-      if (command.type === 'state') {
-        const active = tabs.find((tab) => tab.id === activeTabId)
-        window.api.ai.reply(id, {
-          windows: { role: 'main', tabs: tabs.length },
-          activeTab: active ? { status: active.status } : null,
-          panels: {
-            ai: useAiStore.getState().open,
-            sftp: !!document.querySelector('.terminal-view-active .sftp-dock')
-          },
-          dialogs: document.querySelectorAll('.ant-modal').length
-        })
-      } else if (command.type === 'open') {
-        switch (command.page) {
-          case 'home':
-            if (tabs.length) openManager()
-            break
-          case 'manager':
-            openManager()
-            break
-          case 'editor':
-            openNew()
-            break
-          case 'keys':
-            openKeys()
-            break
-          case 'files':
-            window.api.window.openFiles()
-            break
-          case 'settings':
-            setSettingsSection(command.section ?? 'appearance')
-            break
-          case 'about':
-            setSettingsSection('about')
-            break
-          case 'ai':
-            useAiStore.getState().show(true)
-            break
-        }
-        window.api.ai.reply(id, true)
-      } else if (command.type === 'terminal') {
-        void executeTerminalUi(command)
-          .then((value) => window.api.ai.reply(id, value))
-          .catch(() => window.api.ai.reply(id, { ok: false }))
-      } else {
-        window.api.ai.reply(id, tabAction(command))
-      }
-    })
-    return () => {
-      dispose()
-      stopObserving()
-      off()
-    }
-  }, [role, openKeys, openManager, openNew])
+    if (!viewReady || !window.api?.window.aiView) return
+    return connectAssistantView({ openNew, openManager, openKeys, settings: setSettingsSection })
+  }, [viewReady, openKeys, openManager, openNew])
 
   useEffect(() => {
     if (files) document.title = '文件管理 · MeSSH'
@@ -114,7 +54,7 @@ function AppContent(): JSX.Element {
     if (!window.api) return
     const dispose = window.api.store.onChanged((change) => {
       if (change === 'connections') void refreshConnections()
-      if (role !== 'main' && change === 'keys') void useKeyStore.getState().loadKeys()
+      if (change === 'keys') void useKeyStore.getState().loadKeys()
       if (role !== 'main' && change === 'theme') void initTheme()
     })
     void refreshConnections()

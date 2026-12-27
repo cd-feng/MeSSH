@@ -61,7 +61,20 @@ export class ConversationRefs implements References {
       const item = this.byRef.get(value)
       if (
         !item ||
-        !['session', 'group', 'terminal', 'tab', 'file', 'key', 'snapshot'].includes(item.kind)
+        ![
+          'session',
+          'group',
+          'terminal',
+          'tab',
+          'file',
+          'key',
+          'snapshot',
+          'draft',
+          'window',
+          'link',
+          'selection',
+          'text'
+        ].includes(item.kind)
       )
         continue
       this.recent.set(item.kind, value)

@@ -1,4 +1,6 @@
 import type { AiTerminalUiCommand } from './ai-terminal'
+import type { AiSftpUiCommand } from './ai-sftp'
+import type { AiApplicationUiCommand } from './ai-application'
 
 /** 公开配置和密钥写入是两个单向契约。普通设置和窗口广播均不能包含密钥。 */
 export const AI_REASONING = [
@@ -187,12 +189,35 @@ export type AiUiCommand =
   | { type: 'open'; page: AiPage; section?: AiSection }
   | AiTabCommand
   | AiTerminalUiCommand
+  | AiSftpUiCommand
+  | AiApplicationUiCommand
+  | AiCatalogUiCommand
+
+export type AiCatalogUiCommand =
+  | { type: 'catalog'; action: 'select'; sessionId?: string; query?: string }
+  | { type: 'catalog'; action: 'expand'; groupIds: string[]; expanded: boolean }
+  | { type: 'catalog'; action: 'refresh' }
+  | {
+      type: 'catalog'
+      action: 'login_form'
+      sessionId: string
+      username?: string
+      mode: 'password_form' | 'key'
+      keyId?: string
+    }
 
 export interface AiUiRequest {
   id: string
   command: AiUiCommand
 }
 
+/** 其它窗口只能响应已分配给自己的界面动作，不能启动任务或作出批准决定。 */
+export interface AiViewApi {
+  onUi: (callback: (request: AiUiRequest) => void) => () => void
+  onCancel: (callback: (id: string) => void) => () => void
+  reply: (id: string, value: unknown) => void
+  ready: () => void
+}
 export interface AiApi extends AiSettingsAPI {
   getState: () => Promise<AiState>
   start: (input: AiPrompt) => Promise<string>
@@ -201,6 +226,4 @@ export interface AiApi extends AiSettingsAPI {
   forget: (id: string) => Promise<void>
   operations: () => Promise<AiAuditEntry[]>
   onState: (callback: (state: AiState) => void) => () => void
-  onUi: (callback: (request: AiUiRequest) => void) => () => void
-  reply: (id: string, value: unknown) => void
 }

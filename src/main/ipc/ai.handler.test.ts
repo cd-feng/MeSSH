@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
 import { DEFAULT_AI_CONFIG } from '../../shared/ai'
 import type { StoreService } from '../services/store.service'
+import type { AiDesktop } from '../ai/tools'
 
 type Listener = (event: unknown, ...args: unknown[]) => unknown
 const ipc = vi.hoisted(() => new Map<string, Listener>())
@@ -31,7 +32,9 @@ function setup(): {
     resolveAiConfig: vi.fn(() => ({ ...DEFAULT_AI_CONFIG, enabled: false })),
     listAiOperations: vi.fn(() => [])
   }
-  registerAiHandlers(store as unknown as StoreService, () => window)
+  registerAiHandlers(store as unknown as StoreService, () => window, {
+    window: () => window
+  } as unknown as AiDesktop)
   return { frame, sender, send, store, event: { sender, senderFrame: frame } }
 }
 describe('AI IPC 仅属于当前主窗口', () => {
@@ -44,7 +47,7 @@ describe('AI IPC 仅属于当前主窗口', () => {
         { sender, senderFrame: {} },
         { sender, senderFrame: null }
       ]) {
-        if (name === 'ai:reply') expect(handler(event)).toBeUndefined()
+        if (name === 'ai:reply' || name === 'ai:uiReady') expect(handler(event)).toBeUndefined()
         else expect(() => handler(event), name).toThrow('仅主窗口')
       }
     }

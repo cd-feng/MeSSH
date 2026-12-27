@@ -4,6 +4,7 @@ import type { TerminalCommandResult } from '../../services/terminal-commands'
 import { ConversationRefs } from '../references'
 import { redactSecrets, shareText } from '../privacy'
 import { terminalTools } from './terminal'
+import { resolveSelectedLink } from './terminal-extra'
 import { ToolRegistry, type ActionContext, type ActionResult, type Args } from './registry'
 import type { TerminalAccess, Shell } from './terminal-target'
 
@@ -42,7 +43,8 @@ describe('终端数据范围与控制权', () => {
       shellReady: true
     })),
     commandsFor: vi.fn(() => shell),
-    typeTaskText: vi.fn(() => true)
+    typeTaskText: vi.fn(() => true),
+    keyTask: vi.fn(() => true)
   }
   const view = {
     ok: true,
@@ -65,6 +67,7 @@ describe('终端数据范围与控制权', () => {
     vi.clearAllMocks()
     ask.mockResolvedValue([])
     run.mockResolvedValue(result)
+    ui.mockImplementation(async (command) => (command.type === 'tabs' ? [current] : view))
     view.active = true
     view.sensitive = false
     view.text = '经用户确认的片段'
@@ -89,8 +92,10 @@ describe('终端数据范围与控制权', () => {
     terminalRef = ctx.refs.bind('terminal', current.sessionId)
   })
   async function invoke(action: string, params: Args = {}): Promise<ActionResult> {
-    const group = ['run', 'type', 'interrupt'].includes(action) ? 'terminal_input' : 'terminal_view'
-    const args = { action, terminalRef, ...params }
+    const group = ['run', 'type', 'interrupt', 'key', 'paste'].includes(action)
+      ? 'terminal_input'
+      : 'terminal_view'
+    const args = { action, ...(action === 'retry' ? {} : { terminalRef }), ...params }
     const spec = tools.lookup(group, args)
     if (!spec) throw Error('无效的测试用例')
     return spec.run(ctx, args)
@@ -202,6 +207,116 @@ describe('终端数据范围与控制权', () => {
     expect(response.status).toBe('unknown')
     expect(response.data).not.toHaveProperty('output')
     expect(run).toHaveBeenCalledOnce()
+  })
+
+  it('完整工具描述合并动作参数，拒绝非法按键、重复回车及跨动作参数', async () => {
+    const descriptions = tools.tools('confirm', vi.fn())
+    expect(descriptions.map((t) => t.name)).toEqual(['terminal_view', 'terminal_input'])
+    expect(Object.keys(tools.groups.terminal_view.actions)).toHaveLength(9)
+    expect(Object.keys(tools.groups.terminal_input.actions)).toHaveLength(5)
+    for (const args of [
+      { action: 'key', key: '\r' },
+      { action: 'key', key: 'ArrowUp', count: 11 },
+      { action: 'key', key: 'Tab', text: 'hidden' },
+      { action: 'paste', source: 'local_clipboard', text: 'hidden' }
+    ])
+      expect(tools.lookup('terminal_input', { ...args, terminalRef })).toBeUndefined()
+    expect((await invoke('key', { key: 'Enter' })).status).toBe('denied')
+    expect((await invoke('key', { key: 'Tab', count: 2 })).status).toBe('failed')
+    expect(service.keyTask).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('仅一批有限方向键经过审批并复核，审批期间发生交互后停止', async () => {
+    expect((await invoke('key', { key: 'ArrowUp', count: 3 })).status).toBe('ok')
+    expect(ask.mock.calls[0][0].detail).toBe('ArrowUp × 3')
+    expect(service.keyTask).toHaveBeenCalledExactlyOnceWith(current.sessionId, 'ArrowUp', 3)
+    ask.mockImplementationOnce(async () => {
+      view.sensitive = true
+      return []
+    })
+    expect((await invoke('key', { key: 'Escape' })).status).toBe('failed')
+    expect(service.keyTask).toHaveBeenCalledOnce()
+  })
+
+  it('滚动不读取文字，清屏须本机确认并复核原连接，重试只允许当前活动标签', async () => {
+    expect((await invoke('scroll', { to: 'line', value: 0 })).errorCode).toBe('INVALID_ARGUMENT')
+    expect((await invoke('scroll', { to: 'bottom', value: 3 })).errorCode).toBe('INVALID_ARGUMENT')
+    const scrolled = await invoke('scroll', { to: 'relative', value: -3 })
+    expect(scrolled.status).toBe('ok')
+    expect(JSON.stringify(scrolled)).not.toContain(view.text)
+    const tabRef = ctx.refs.bind('tab', current.id)
+    expect((await invoke('retry', { component: 'renderer', tabRef })).status).toBe('ok')
+    expect((await invoke('retry', { component: 'gpu', tabRef: 'bad' })).status).toBe('denied')
+    expect(ask).not.toHaveBeenCalled()
+    ask.mockImplementationOnce(async () => {
+      ctx.refs.revoke('terminal', current.sessionId)
+      return []
+    })
+    expect((await invoke('clear')).status).toBe('denied')
+    expect(ui.mock.calls.some(([c]) => c.type === 'terminal' && c.action === 'clear')).toBe(false)
+  })
+
+  it('选区、复制、网址与粘贴只返回操作结果，禁止不同用途的引用互用', async () => {
+    const url = 'https://portal.example/test'
+    const response = {
+      ...view,
+      hasSelection: true,
+      selectionId: 'view-local-id',
+      url,
+      hasLink: true,
+      pasteId: 'local-paste'
+    }
+    ui.mockImplementation(async (c) => (c.type === 'tabs' ? [current] : response))
+    const selected = await invoke('select', { mode: 'range', range: { start: 1, end: 2 } })
+    const { selectionRef, textRef, linkRef } = selected.data as Args
+    expect(selectionRef).toBeTruthy()
+    expect(textRef).not.toEqual(selectionRef)
+    expect(linkRef).toBeTruthy()
+    expect((await invoke('copy', { selectionRef: linkRef })).status).toBe('failed')
+    const copied = await invoke('copy', { selectionRef })
+    expect(copied.status).toBe('ok')
+    expect(ui).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'copy', selectionId: 'view-local-id' }),
+      'main',
+      125_000
+    )
+    const link = await resolveSelectedLink(ctx, linkRef)
+    expect(link?.url).toBe(url)
+    expect(await link?.current()).toBe(true)
+    response.url = 'https://other.example'
+    expect(await link?.current()).toBe(false)
+    response.url = 'file:///private'
+    expect(await resolveSelectedLink(ctx, linkRef)).toBeUndefined()
+    const pasted = await invoke('paste', { source: 'approved_text', textRef })
+    expect(pasted.status).toBe('ok')
+    expect(shell.takeOver).toHaveBeenCalledOnce()
+    expect(ui).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'paste', pasteId: 'local-paste' })
+    )
+    for (const item of [selected, copied, pasted]) {
+      const encoded = JSON.stringify(item)
+      for (const raw of [url, 'view-local-id', 'local-paste', view.text])
+        expect(encoded).not.toContain(raw)
+    }
+    ctx.tabSessionId = 'reconnected'
+    expect(await resolveSelectedLink(ctx, linkRef)).toBeUndefined()
+  })
+
+  it('剪贴板预览先征得许可，确认期间切换标签不得粘贴', async () => {
+    expect((await invoke('paste', { source: 'approved_text' })).errorCode).toBe('INVALID_ARGUMENT')
+    ui.mockImplementation(async (c) => {
+      if (c.type === 'tabs') return [current]
+      if (c.type === 'terminal' && c.action === 'prepare_paste') {
+        expect(ask).toHaveBeenCalledOnce()
+        view.active = false
+        return { ok: true, pasteId: 'temp' }
+      }
+      return view
+    })
+    expect((await invoke('paste', { source: 'local_clipboard' })).status).toBe('failed')
+    expect(shell.takeOver).not.toHaveBeenCalled()
+    expect(ui.mock.calls.some(([c]) => c.type === 'terminal' && c.action === 'paste')).toBe(false)
   })
 })
 

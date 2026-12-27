@@ -1,13 +1,9 @@
-import {
-  AI_PAGES,
-  AI_SECTIONS,
-  type AiConfigView,
-  type AiPage,
-  type AiSection,
-  type AiTestResult
-} from '../../../shared/ai'
-import type { AppSettings } from '../../../shared/store'
+import type { BrowserWindow } from 'electron'
+import { AI_PAGES, AI_SECTIONS, type AiConfigView, type AiTestResult } from '../../../shared/ai'
+import type { AppSettings, SessionEditorTarget, WindowRole } from '../../../shared/store'
 import { choice, fail, list, ok, str, type Args, type ToolGroups } from './registry'
+import { appState, openPage, windowActions } from './application-windows'
+import { preferenceActions } from './application-settings'
 
 export interface ApplicationAccess {
   platform: string
@@ -16,47 +12,44 @@ export interface ApplicationAccess {
   config: () => AiConfigView
   test: (signal: AbortSignal) => Promise<AiTestResult>
   describe: (tool?: string, action?: string) => Args
+  window?: (role: WindowRole) => BrowserWindow | null | undefined
+  saveSettings?: (patch: Partial<AppSettings>) => void
+  editSession?: (target: SessionEditorTarget) => boolean
+  quit?: () => void
+  openExternal?: (url: string) => Promise<void>
 }
 
 export function applicationTools(app: ApplicationAccess): ToolGroups {
   return {
     app: {
-      description: 'MeSSH 版本、界面和功能导航。help 查询可用动作和参数。',
+      description:
+        '用 state 的 include=[windows,dialogs,fields] 查询窗口、弹窗、可编辑字段引用。help 查询可用动作和参数。',
       actions: {
+        ...windowActions(app),
         state: {
           title: '查看应用状态',
           access: 'query',
           fields: {
             include: list(
-              choice('version', 'platform', 'windows', 'activeTab', 'panels', 'dialogs')
+              choice('version', 'platform', 'windows', 'activeTab', 'panels', 'dialogs', 'fields')
             )
           },
           async run(ctx, args) {
             const fields = (args.include ?? ['version', 'platform']) as string[]
-            const values: Args = { version: app.version, platform: app.platform }
-            if (fields.some((key) => !(key in values))) {
-              const state = (await ctx.ui({ type: 'state' })) as Args
-              for (const key of ['windows', 'activeTab', 'panels', 'dialogs'])
-                values[key] = state?.[key]
-            }
-            return ok('已读取应用状态', Object.fromEntries(fields.map((k) => [k, values[k]])))
+            return ok('已读取应用状态', await appState(app, ctx, fields))
           }
         },
         open: {
           title: '打开功能窗口',
           access: 'ui',
-          fields: { page: choice(...AI_PAGES), section: choice(...AI_SECTIONS) },
+          fields: {
+            page: choice(...AI_PAGES),
+            section: choice(...AI_SECTIONS),
+            sessionRef: str(64),
+            groupRef: str(64)
+          },
           required: ['page'],
-          async run(ctx, args) {
-            if (args.section && args.page !== 'settings')
-              return fail('仅设置页支持指定分类', 'INVALID_ARGUMENT')
-            const shown = await ctx.ui({
-              type: 'open',
-              page: args.page as AiPage,
-              section: args.section as AiSection | undefined
-            })
-            return shown === true ? ok('已打开所选功能') : fail('未能打开对应界面')
-          }
+          run: (ctx, args) => openPage(app, ctx, args)
         },
         help: {
           title: '查看可用操作',
@@ -71,8 +64,10 @@ export function applicationTools(app: ApplicationAccess): ToolGroups {
       }
     },
     settings: {
-      description: '查询 MeSSH 公开偏好和测试当前模型。配置中没有凭据。',
+      description:
+        '查询或调整普通偏好，预览后用 draftRef 保存或还原。模型、权限与密钥配置只能请用户在本机设置中修改。',
       actions: {
+        ...preferenceActions(app),
         read: {
           title: '查看应用偏好',
           access: 'query',

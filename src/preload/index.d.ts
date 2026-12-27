@@ -1,6 +1,6 @@
 import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
-import type { AiApi } from '../shared/ai'
+import type { AiApi, AiViewApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
 import type {
   AppSettings,
@@ -19,6 +19,7 @@ import type {
 } from '../shared/store'
 
 interface WindowAPI {
+  aiView: AiViewApi
   role: WindowRole
   openEditor: (target: SessionEditorTarget) => void
   editorTarget: () => Promise<SessionEditorTarget>

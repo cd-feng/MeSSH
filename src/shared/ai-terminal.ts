@@ -1,3 +1,15 @@
+export const TERMINAL_KEYS = [
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Tab',
+  'Escape',
+  'Ctrl+R',
+  'Enter'
+] as const
+export type TerminalKey = (typeof TERMINAL_KEYS)[number]
+
 /** 主进程解析 terminalRef 后提供实际标签与连接，模型不能指定原始 ID。 */
 export type AiTerminalUiCommand = {
   type: 'terminal'
@@ -6,6 +18,18 @@ export type AiTerminalUiCommand = {
   runId?: string
 } & (
   | { action: 'status'; include?: string[] }
+  | { action: 'scroll'; to: 'top' | 'bottom' | 'relative' | 'line'; value?: number }
+  | {
+      action: 'select'
+      mode: 'current' | 'all' | 'clear' | 'range'
+      range?: { start: number; end: number }
+    }
+  | { action: 'clear' }
+  | { action: 'retry'; component: 'gpu' | 'renderer' }
+  | { action: 'link'; selectionId: string }
+  | { action: 'copy'; selectionId: string; label: string }
+  | { action: 'prepare_paste'; selectionId?: string; label: string }
+  | { action: 'paste'; pasteId: string }
   | {
       action: 'read'
       source: 'screen' | 'tail' | 'selection' | 'range' | 'since'
@@ -51,6 +75,11 @@ export interface AiTerminalUiResult {
   rows?: number
   cols?: number
   hasSelection?: boolean
+  selectionId?: string
+  hasLink?: boolean
+  pasteId?: string
+  url?: string
+  viewportLine?: number
   sensitive?: boolean
   gpu?: string
   network?: { scope: 'application'; rxSpeed: number; txSpeed: number }

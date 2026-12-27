@@ -32,6 +32,7 @@ import { useTerminalStore, type TabStatus } from '../../stores/terminalStore'
 import { useNetworkStore } from '../../stores/networkStore'
 import { utf8ByteLength } from '../../utils/utf8ByteLength'
 import { SftpPanel } from '../Sftp/SftpPanel'
+import { registerSftpDock } from '../Sftp/ai-sftp'
 import { useAiStore } from '../../stores/aiStore'
 import { SFTP_PANEL_DEFAULT_WIDTH, clampSftpPanelWidth } from '../Sftp/sftp-panel-geometry'
 import { getTerminalShortcutAction } from './terminal-shortcuts'
@@ -41,6 +42,7 @@ import { applyTerminalTypography } from './terminal-typography'
 import { createTerminalWriteQueue, type TerminalWriteQueue } from './terminal-write-queue'
 import { useGpuIndicator, useTerminalGpu } from './use-terminal-gpu'
 import { registerTerminalUi } from './terminal-observer'
+import type { ClipboardPreview } from './terminal-local'
 import { isTerminalReply } from '../../../../shared/terminal-replies'
 import '@xterm/xterm/css/xterm.css'
 import './TerminalView.css'
@@ -240,6 +242,63 @@ export function TerminalView({
     }
   }, [message])
 
+  const confirmClipboard = useCallback(
+    (preview: ClipboardPreview, signal: AbortSignal): Promise<boolean> =>
+      new Promise((resolve) => {
+        const { mode, text, label, lines } = preview
+        const paste = mode === 'paste'
+        const finish = (accepted: boolean): void => {
+          signal.removeEventListener('abort', cancel)
+          resolve(accepted)
+        }
+        const cancel = (): void => {
+          dialog.destroy()
+          finish(false)
+        }
+        const dialog = modal.confirm({
+          modalRender: MovableModal,
+          className: 'terminal-local-confirm',
+          centered: true,
+          width: 520,
+          title: paste ? '核对粘贴到终端的内容' : '复制终端选区到本机',
+          content: (
+            <>
+              <p className="terminal-local-target">{label}</p>
+              <pre className="terminal-local-text">{text}</pre>
+              <p className="terminal-local-description">
+                {lines} 行，原文仅在本机核对。
+                {paste &&
+                  (lines > 1
+                    ? '换行可能立即执行命令，请逐行检查。'
+                    : '确认后填入终端，不追加回车。')}
+              </p>
+            </>
+          ),
+          okText: paste ? (lines >= 3 ? '继续粘贴' : '确认粘贴') : '确认复制',
+          cancelText: '取消',
+          okButtonProps: { danger: paste && lines > 1 },
+          autoFocusButton: 'cancel',
+          maskClosable: false,
+          onOk: () => finish(true),
+          onCancel: () => finish(false),
+          afterClose: () => finish(false)
+        })
+        signal.addEventListener('abort', cancel, { once: true })
+        if (signal.aborted) cancel()
+      }),
+    [modal]
+  )
+
+  const pasteIntoTerminal = useCallback((terminal: Terminal, text: string): void => {
+    terminal.focus()
+    pastingRef.current = true
+    try {
+      terminal.paste(text)
+    } finally {
+      pastingRef.current = false
+    }
+  }, [])
+
   const pasteFromClipboard = useCallback(
     async (nativeText?: string): Promise<void> => {
       const terminal = xtermRef.current
@@ -262,15 +321,7 @@ export function TerminalView({
             )
           },
           confirm: confirmMultiLinePaste,
-          paste: (text) => {
-            terminal.focus()
-            pastingRef.current = true
-            try {
-              terminal.paste(text)
-            } finally {
-              pastingRef.current = false
-            }
-          }
+          paste: (text) => pasteIntoTerminal(terminal, text)
         })
         if (result === 'too-large') message.warning('单次粘贴限制为 1 MiB，请分段粘贴')
         if (result === 'empty') message.info('剪贴板为空')
@@ -280,7 +331,7 @@ export function TerminalView({
         message.error('粘贴失败，请检查剪贴板权限')
       }
     },
-    [confirmMultiLinePaste, message, tabId]
+    [confirmMultiLinePaste, message, pasteIntoTerminal, tabId]
   )
 
   const selectAll = useCallback((): void => {
@@ -465,6 +516,7 @@ export function TerminalView({
     terminal.onData((data) => {
       useNetworkStore.getState().addTx(utf8ByteLength(data))
       const reply = !pastingRef.current && keyboardInput !== data && isTerminalReply(data)
+      if (!reply) pasteGenerationRef.current++
       keyboardInput = undefined
       window.api?.ssh.sendData(currentSessionIdRef.current, data, reply ? 'reply' : 'input')
     })
@@ -635,11 +687,55 @@ export function TerminalView({
     let disconnected = false
     let disposed = false
 
+    const unregisterDock = registerSftpDock(sessionId, {
+      open: () => setSftpOpen(true),
+      hide: () => setSftpOpen(false),
+      resize: (width) => {
+        const containerWidth = terminalViewRef.current?.clientWidth
+        if (!containerWidth || !Number.isFinite(width)) return 0
+        const next = clampSftpPanelWidth(width, containerWidth)
+        setSftpWidth(next)
+        return next
+      },
+      current: () => {
+        const tab = useTerminalStore.getState().tabs.find((item) => item.id === tabId)
+        return (
+          !disposed &&
+          !disconnected &&
+          mountedRef.current &&
+          xtermRef.current === terminal &&
+          currentSessionIdRef.current === sessionId &&
+          tab?.sessionId === sessionId &&
+          tab.status === 'connected'
+        )
+      }
+    })
+
     const unregisterObserver = registerTerminalUi({
       tabId,
       sessionId,
       terminal,
       reconnect: isReconnectSession,
+      clipboard: {
+        read: () => window.api.clipboard.readText(),
+        write: (text) => window.api.clipboard.writeText(text),
+        confirm: confirmClipboard,
+        paste: (text) => pasteIntoTerminal(terminal, text),
+        focused: () => !document.hidden && document.hasFocus(),
+        generation: () => pasteGenerationRef.current
+      },
+      retryGpu: () => {
+        const { state, retry } = useGpuIndicator.getState()
+        if (
+          !activeRef.current ||
+          document.hidden ||
+          !retry ||
+          !['unknown', 'compatibility'].includes(state)
+        )
+          return false
+        retry()
+        return true
+      },
       current: () => {
         const state = useTerminalStore.getState()
         const tab = state.tabs.find((item) => item.id === currentTabId)
@@ -696,6 +792,7 @@ export function TerminalView({
       if (disposed || disconnected) return
       disconnected = true
       unregisterObserver()
+      unregisterDock()
       isReconnectingRef.current = false
       writeTerminalNotice(text, '31')
       setDisconnectReason(text)
@@ -754,6 +851,7 @@ export function TerminalView({
     return () => {
       disposed = true
       unregisterObserver()
+      unregisterDock()
       disposeData()
       disposeInputError()
       disposeClosed()
@@ -761,6 +859,8 @@ export function TerminalView({
     }
   }, [
     message,
+    confirmClipboard,
+    pasteIntoTerminal,
     scheduleFit,
     searchTerminal,
     sessionId,

@@ -16,7 +16,9 @@ import {
 } from '../../shared/ai'
 import { PiError, runPi } from './pi-adapter'
 import { ConversationRefs } from './references'
+import { ToolSelection } from './tool-selection'
 import { cleanText, redactSecrets } from './privacy'
+import type { WindowRole } from '../../shared/store'
 import {
   denied,
   fail,
@@ -39,6 +41,7 @@ const SYSTEM = `你是 MeSSH 桌面应用内的运维助手。按用户使用的
 仅使用已声明工具和工具返回的引用。一个 action 只做一件事，先定位再操作。缺少目标或权限时停止并说明。
 遇到拒绝、取消、绑定失效或执行结果未知时不要换方法尝试。不得自行重复写入、删除、重启等动作。
 Docker 容器盘点或重启必须先用 tabs.open 得到可见的任务终端，再用 docker.list 返回的 snapshotRef 和 containerRefs 调用 docker.restart。只选择运行中的明确目标，清单无需重建。restart 已逐项验证，verify 只读复核。不要用终端自由命令替代审批。
+按需使用 app.help 并传 tool 参数查询和加载功能。可选类别有 app、settings、sessions、groups、tabs、terminal_view、terminal_input、sftp、keys、docker。每次仅使用本轮提供的动作。
 不能索要或显示密码、验证码、私钥、令牌。登录及主机信任交给 MeSSH 窗口。无工具证据不得宣称已执行。
 输出普通文本，说明完成、未完成和需要核对的结果。不要输出思维链。`
 
@@ -46,7 +49,12 @@ export interface RunDependencies {
   config: () => AiConfig & { apiKey?: string }
   tools: ToolRegistry
   publish: (state: AiState) => void
-  ui: (command: AiUiCommand, signal: AbortSignal) => Promise<unknown>
+  ui: (
+    command: AiUiCommand,
+    signal: AbortSignal,
+    role?: WindowRole,
+    timeoutMs?: number
+  ) => Promise<unknown>
   audit: (entry: AiAuditEntry) => void
   invoke?: typeof runPi
   revision?: (kind: string, id: string) => string | undefined
@@ -70,6 +78,7 @@ interface Active {
   selectedSession?: string
   analysisOnly: boolean
   dockerRestart: boolean
+  selection: ToolSelection
   terminal?: string
   interrupt?: () => boolean
   pending: Set<Promise<void>>
@@ -203,6 +212,7 @@ export class AiRunService {
       stop: new AbortController(),
       seen: new Set(),
       refs,
+      selection: new ToolSelection(request.text, refs.hints()),
       selectedSession: request.connectionId
         ? refs.bind('session', request.connectionId)
         : undefined,
@@ -258,6 +268,7 @@ export class AiRunService {
         signal: stop.signal,
         maxTurns: MAX_TURNS,
         maxToolCalls: MAX_CALLS,
+        showTool: task.selection.has,
         tools: this.deps.tools.tools(
           view.mode,
           (name, args, id) => this.execute(task, name, args, id),
@@ -329,6 +340,8 @@ export class AiRunService {
     if (task.seen.size >= MAX_CALLS || task.seen.has(callId))
       throw new Error('重复请求或已达到操作上限')
     task.seen.add(callId)
+    if (!task.selection.has(tool))
+      return JSON.stringify(fail('先使用 app.help 查询此工具的用法。', 'NOT_LOADED'))
     if (task.blocked) return JSON.stringify(denied('本次任务已停止执行，请用户重新确认后再开始'))
     if (task.dockerRestart && tool === 'terminal_input')
       return JSON.stringify(denied('容器重启必须使用已经确认的 Docker 清单。'))
@@ -339,7 +352,7 @@ export class AiRunService {
       )
     if (task.view.mode === 'preview' && spec.access !== 'query')
       return JSON.stringify(denied('仅预览模式不能执行该操作'))
-    if (task.analysisOnly && !['query', 'read'].includes(spec.access))
+    if (task.analysisOnly && (tool === 'docker' || !['query', 'read'].includes(spec.access)))
       return JSON.stringify(denied('本轮仅允许查看分析'))
     if (task.selectedSession && !task.refs.resolve('session', task.selectedSession)) {
       task.blocked = true
@@ -390,9 +403,9 @@ export class AiRunService {
       onFinish: (dispose) => task.disposers.add(dispose),
       prompt: task.request.text,
       checkpoint: () => this.checkpoint(task),
-      ui: async (command) => {
+      ui: async (command, role, timeoutMs) => {
         await this.checkpoint(task)
-        return this.deps.ui(command, signal)
+        return this.deps.ui(command, signal, role, timeoutMs)
       },
       progress: (summary, target) => {
         if (this.active !== task || signal.aborted) return
@@ -430,6 +443,19 @@ export class AiRunService {
     const finish = (final: ActionResult): void => {
       step.summary = final.summary
       if (final.status === 'ok') task.refs.remember(final.data)
+      if (
+        final.status === 'ok' &&
+        tool === 'app' &&
+        args.action === 'help' &&
+        typeof args.tool === 'string'
+      )
+        task.selection.expand(args.tool)
+      if (
+        final.status === 'ok' &&
+        tool === 'tabs' &&
+        ['open', 'reconnect', 'list'].includes(String(args.action))
+      )
+        task.selection.expand('terminal_input')
       if (['denied', 'unknown', 'cancelled', 'partial'].includes(final.status)) task.blocked = true
       step.status = final.status
       step.exitCode = final.exitCode

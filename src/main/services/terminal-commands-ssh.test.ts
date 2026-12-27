@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Terminal } from '@xterm/xterm'
 import type { BrowserWindow } from 'electron'
-import { Server, utils } from 'ssh2'
+import { Server } from 'ssh2'
+import { generateVerifiedPair } from './public-key'
 import { expect, it, vi } from 'vitest'
 import { createTerminalWriteQueue } from '../../renderer/src/components/Terminal/terminal-write-queue'
 import { writeKnownHosts } from './known-hosts'
@@ -73,7 +74,7 @@ it.runIf(realPty || (process.platform !== 'darwin' && existsSync(binary)))(
   async () => {
     const dir = await mkdtemp(join(tmpdir(), 'messh-visible-bash-'))
     const host = '127.0.0.1'
-    const pair = utils.generateKeyPairSync('ed25519')
+    const pair = generateVerifiedPair('ED25519')
     const password = randomUUID()
     const cases = [
       [`printf '%s' '你好!$'`, 0, '你好!$'],

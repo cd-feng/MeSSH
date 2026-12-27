@@ -210,6 +210,20 @@ describe('SSHService 专用可见任务终端', () => {
     expect(takeOver).not.toHaveBeenCalled()
   })
 
+  it('按键在服务端再次限制键名和次数，方向键发出后不得拼接回车或自动命令', async () => {
+    const { shell, commands } = await ready()
+    expect(sshService.keyTask(id, 'Enter', 1)).toBe(false)
+    expect(sshService.keyTask(id, 'Tab', 2)).toBe(false)
+    expect(sshService.keyTask(id, 'ArrowUp', 11)).toBe(false)
+    expect(sshService.keyTask(id, 'ArrowLeft', 1.5)).toBe(false)
+    expect(sshService.keyTask(id, 'ArrowUp', 2)).toBe(true)
+    expect(commands.state).toBe('manual')
+    expect(sshService.keyTask(id, 'Enter', 1)).toBe(false)
+    expect(sshService.typeTaskText(id, 'text')).toBe(false)
+    await expect(commands.run('true')).resolves.toMatchObject({ errorCode: 'TERMINAL_NOT_READY' })
+    expect(shell.write).toHaveBeenCalledExactlyOnceWith('\x1b[A\x1b[A')
+  })
+
   it('已有背压时拒绝任务输入，drain 后不会迟发该任务', async () => {
     const { shell, commands } = await ready()
     shell.write.mockReturnValueOnce(false)

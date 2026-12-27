@@ -1,5 +1,6 @@
 import type { IBuffer, IMarker, Terminal } from '@xterm/xterm'
 import type { AiTerminalUiCommand, AiTerminalUiResult } from '../../../../shared/ai-terminal'
+import { TerminalLocal, type LocalClipboard } from './terminal-local'
 import {
   MAX_BYTES,
   clipText,
@@ -20,6 +21,8 @@ interface Binding {
   sessionId: string
   terminal: Terminal
   reconnect: boolean
+  clipboard?: LocalClipboard
+  retryGpu?: () => boolean
   /** 由当前 store 和 terminal 引用实时确认归属。 */
   current: () =>
     | { active: boolean; gpu: string; network: AiTerminalUiResult['network'] }
@@ -41,6 +44,20 @@ interface Cursor {
 }
 
 const bindings = new Map<string, TerminalObserver>()
+const retries = new Map<string, { sessionId: string; retry: () => boolean }>()
+
+/** 初始化失败时 TerminalView 已卸载，只能由仍挂载的错误边界发起重试。 */
+export function registerRendererRetry(
+  tabId: string,
+  sessionId: string,
+  retry: () => boolean
+): () => void {
+  const entry = { sessionId, retry }
+  retries.set(tabId, entry)
+  return () => {
+    if (retries.get(tabId) === entry) retries.delete(tabId)
+  }
+}
 const expired = (): AiTerminalUiResult => error('BINDING_EXPIRED', '目标终端已断开、关闭或重新连接')
 const invalid = (): AiTerminalUiResult => error('INVALID_ARGUMENT', '读取范围或检索参数无效')
 const stale = (): AiTerminalUiResult =>
@@ -53,6 +70,8 @@ const limited = (value: number, max: number): boolean =>
 
 /** 普通收发不复制数据，不参与 ACK。只在工具请求时读取已解析的 xterm 缓冲区。 */
 class TerminalObserver {
+  private readonly local: TerminalLocal
+  private cleared = false
   private boundary?: IMarker
   private readonly cursors = new Map<string, Cursor>()
   private readonly waiting = new Map<string, (result: AiTerminalUiResult) => void>()
@@ -60,6 +79,7 @@ class TerminalObserver {
   private disposed = false
 
   constructor(private readonly binding: Binding) {
+    this.local = new TerminalLocal(binding.terminal, binding.clipboard)
     if (!binding.reconnect) return
     const { terminal } = binding
     terminal.clearSelection()
@@ -74,6 +94,7 @@ class TerminalObserver {
 
   dispose(): void {
     this.disposed = true
+    this.local.dispose()
     for (const finish of this.waiting.values()) finish(expired())
     this.boundary?.dispose()
     for (const cursor of this.cursors.values()) cursor.marker.dispose()
@@ -81,11 +102,12 @@ class TerminalObserver {
   }
 
   cancel(id: string): void {
+    this.local.cancel(id)
     this.waiting.get(id)?.(cancelled())
   }
 
   private floor(): number | undefined {
-    if (!this.binding.reconnect) return 0
+    if (!this.binding.reconnect || this.cleared) return 0
     if (!this.boundary || this.boundary.isDisposed) return
     return this.boundary.line + 1
   }
@@ -321,7 +343,9 @@ class TerminalObserver {
     const terminal = this.binding.terminal
     const buffer = terminal.buffer.active
     const sensitive = sensitiveLine(buffer)
-    if (command.action === 'status')
+    const floor = this.floor()
+    if (command.action === 'status') {
+      const hasSelection = terminal.hasSelection()
       return {
         ok: true,
         ...state,
@@ -330,10 +354,17 @@ class TerminalObserver {
         buffer: buffer.type,
         cols: terminal.cols,
         rows: terminal.rows,
-        hasSelection: terminal.hasSelection()
+        hasSelection,
+        ...(hasSelection &&
+        state.active &&
+        !sensitive &&
+        buffer.type === 'normal' &&
+        floor !== undefined
+          ? this.local.metadata(floor)
+          : {})
       }
+    }
     if (sensitive || buffer.type !== 'normal') return busy()
-    const floor = this.floor()
     if (command.action === 'read') return this.read(command, buffer, floor)
     if (floor === undefined) return stale()
     if (command.action === 'search') return this.search(command, buffer, floor, state.active)
@@ -344,6 +375,47 @@ class TerminalObserver {
         (command.until === 'text' && command.text && command.text.length <= 256))
     ) {
       return this.wait(command, buffer, floor)
+    }
+    if (!state.active) return error('INACTIVE_TAB', '请先激活目标终端')
+    switch (command.action) {
+      case 'scroll':
+        return this.local.scroll(command, floor)
+      case 'select':
+        return this.local.select(command, floor)
+      case 'link':
+        return this.local.link(floor, command.selectionId)
+      case 'copy':
+      case 'prepare_paste':
+        return this.local.preview(command, floor, () => {
+          const live = terminal.buffer.active
+          return (
+            !!this.binding.current()?.active &&
+            live.type === 'normal' &&
+            !sensitiveLine(live) &&
+            this.floor() === floor
+          )
+        })
+      case 'paste':
+        return this.local.commit(command)
+      case 'clear':
+        if (buffer.baseY + buffer.cursorY < floor) return stale()
+        this.local.cancel()
+        for (const finish of this.waiting.values()) finish(stale())
+        for (const cursor of this.cursors.values()) cursor.marker.dispose()
+        this.cursors.clear()
+        this.searchState = undefined
+        this.binding.reveal('', 'close', undefined, -1, 0, false)
+        terminal.clearSelection()
+        terminal.clear()
+        this.boundary?.dispose()
+        this.cleared = true
+        return { ok: true }
+      case 'retry':
+        return command.component === 'gpu' &&
+          ['unknown', 'compatibility'].includes(state.gpu) &&
+          this.binding.retryGpu?.()
+          ? { ok: true }
+          : error('NOT_APPLICABLE', '当前无需重试')
     }
     return invalid()
   }
@@ -360,6 +432,12 @@ export function registerTerminalUi(binding: Binding): () => void {
 }
 
 export async function executeTerminalUi(command: AiTerminalUiCommand): Promise<AiTerminalUiResult> {
+  if (command.action === 'retry' && command.component === 'renderer') {
+    const entry = retries.get(command.tabId)
+    return entry?.sessionId === command.sessionId && entry.retry()
+      ? { ok: true }
+      : error('NOT_APPLICABLE', '当前无需重试')
+  }
   return bindings.get(command.tabId)?.execute(command) ?? expired()
 }
 

@@ -271,7 +271,13 @@ export function MainContent({
       {/* 终端内容区 - 所有终端同时存在，通过 display 切换可见性 */}
       <div className="terminal-area">
         {tabs.map((tab) => (
-          <TerminalErrorBoundary key={tab.id} active={activeTabId === tab.id} title={tab.title}>
+          <TerminalErrorBoundary
+            key={tab.id}
+            tabId={tab.id}
+            sessionId={tab.sessionId}
+            active={activeTabId === tab.id}
+            title={tab.title}
+          >
             <TerminalView
               tabId={tab.id}
               sessionId={tab.sessionId}

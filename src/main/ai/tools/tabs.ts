@@ -256,6 +256,17 @@ export function tabTools(access: TabsAccess): {
     description:
       '登录或管理真实 SSH 标签。连接完成后使用返回的 terminalRef。关闭标签不会删除保存的会话。',
     actions: {
+      new: {
+        title: '新建标签页',
+        access: 'ui',
+        async run(ctx) {
+          const saved = access.all().length > 0
+          const shown = await ctx.ui({ type: 'open', page: saved ? 'manager' : 'editor' })
+          return shown === true
+            ? ok(saved ? '已打开会话选择器' : '已打开新建会话窗口')
+            : fail('未能打开对应界面')
+        }
+      },
       list: {
         title: '查看终端标签',
         access: 'query',

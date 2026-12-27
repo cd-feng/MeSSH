@@ -1,7 +1,8 @@
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http'
-import { once } from 'node:events'
+import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { listenModel } from '../../../tools/ai-smoke/model.mjs'
 import {
   listPiModels,
   normalizePiBaseUrl,
@@ -59,6 +60,33 @@ function call(
   for (const part of parts) delta(res, { tool_calls: [{ index, function: { arguments: part } }] })
 }
 
+describe('本机模型端口选择', () => {
+  it('listen(0) 落在 Fetch 禁用端口时先关闭，直到取得可用回环端口', async () => {
+    const server = new EventEmitter()
+    const ports = [3659, 6665, 6666, 6667, 6668, 6669, 6679, 10080, 21080]
+    const close = vi.fn(() => queueMicrotask(() => server.emit('close')))
+    const listen = vi.fn(() => queueMicrotask(() => server.emit('listening')))
+    const address = vi.fn(() => ({ address: '127.0.0.1', port: ports.shift() }))
+    expect(await listenModel(Object.assign(server, { close, listen, address }))).toBe(
+      'http://127.0.0.1:21080'
+    )
+    expect(close).toHaveBeenCalledTimes(8)
+    expect(listen).toHaveBeenCalledTimes(9)
+    expect(listen).toHaveBeenLastCalledWith(0, '127.0.0.1')
+  })
+
+  it('真实监听失败立即报错，不重新请求', async () => {
+    const server = new EventEmitter()
+    const listen = vi.fn(() =>
+      queueMicrotask(() => server.emit('error', new Error('fixture bind failure')))
+    )
+    await expect(listenModel(Object.assign(server, { listen }))).rejects.toThrow(
+      'fixture bind failure'
+    )
+    expect(listen).toHaveBeenCalledOnce()
+  })
+})
+
 describe('Pi 协议适配器（本机 HTTP + SSE）', () => {
   let requests: Request[]
   let respond: (request: Request, res: ServerResponse) => void
@@ -92,11 +120,8 @@ describe('Pi 协议适配器（本机 HTTP + SSE）', () => {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
       respond(request, res)
     })
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('没有监听端口')
-    config = { baseUrl: 'http://127.0.0.1:' + address.port + '/gateway/v1/', model: 'local' }
+    const origin = await listenModel(server)
+    config = { baseUrl: origin + '/gateway/v1/', model: 'local' }
     options = { config, prompt: '你好', systemPrompt: '欢迎', maxTurns: 3 }
   })
 

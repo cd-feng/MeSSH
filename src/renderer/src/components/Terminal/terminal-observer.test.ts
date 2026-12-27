@@ -1,7 +1,13 @@
 import { Terminal } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AiTerminalUiCommand, AiTerminalUiResult } from '../../../../shared/ai-terminal'
-import { cancelTerminalUi, executeTerminalUi, registerTerminalUi } from './terminal-observer'
+import {
+  cancelTerminalUi,
+  executeTerminalUi,
+  registerRendererRetry,
+  registerTerminalUi
+} from './terminal-observer'
+import type { LocalClipboard } from './terminal-local'
 import { clipText } from './terminal-observer-buffer'
 
 type WithoutBinding<T> = T extends AiTerminalUiCommand
@@ -10,6 +16,16 @@ type WithoutBinding<T> = T extends AiTerminalUiCommand
 type Request = WithoutBinding<AiTerminalUiCommand>
 
 const reveal = vi.fn()
+const retryGpu = vi.fn(() => true)
+const clip = {
+  generation: vi.fn(() => 1),
+  focused: vi.fn(() => true),
+  read: vi.fn<LocalClipboard['read']>(),
+  write: vi.fn<LocalClipboard['write']>(),
+  confirm: vi.fn<LocalClipboard['confirm']>(),
+  paste: vi.fn<LocalClipboard['paste']>()
+} satisfies LocalClipboard
+let gpu = 'hardware'
 let term: Terminal
 let dispose: () => void
 let active: boolean
@@ -24,11 +40,13 @@ function bind(sessionId = 'one', reconnect = false, tabId = 'tab'): () => void {
     sessionId,
     reconnect,
     reveal,
+    retryGpu,
+    clipboard: clip,
     current: () =>
       connected
         ? {
             active,
-            gpu: active ? 'hardware' : 'inactive',
+            gpu: active ? gpu : 'inactive',
             network: { scope: 'application', rxSpeed: 134, txSpeed: 20 }
           }
         : undefined
@@ -48,10 +66,168 @@ function write(text: string): Promise<void> {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
+  gpu = 'hardware'
+  clip.generation.mockReturnValue(1)
+  clip.focused.mockReturnValue(true)
+  clip.confirm.mockResolvedValue(true)
+  clip.read.mockResolvedValue('local clipboard')
+  clip.write.mockResolvedValue(undefined)
   connected = true
   active = true
   term = new Terminal({ cols: 32, rows: 4, scrollback: 8, allowProposedApi: true })
   dispose = bind()
+})
+
+describe('终端本地操作和受控剪贴板', () => {
+  function selection(text: string): void {
+    vi.spyOn(term, 'hasSelection').mockReturnValue(true)
+    vi.spyOn(term, 'getSelectionPosition').mockReturnValue({
+      start: { x: 0, y: 0 },
+      end: { x: text.length, y: 0 }
+    })
+    vi.spyOn(term, 'getSelection').mockReturnValue(text)
+    vi.spyOn(term, 'selectLines').mockImplementation(() => {})
+  }
+  const prepare = { action: 'prepare_paste' as const, runId: 'task', label: 'local' }
+
+  it('滚动和清屏均不发 SSH 输入，切标签或范围越界时拒绝', async () => {
+    term.options.smoothScrollDuration = 120
+    await write('1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7')
+    const sent = vi.fn()
+    term.onData(sent)
+    expect((await read({ action: 'scroll', to: 'top' })).viewportLine).toBe(1)
+    expect((await read({ action: 'scroll', to: 'relative', value: 1 })).viewportLine).toBe(2)
+    expect((await read({ action: 'scroll', to: 'line', value: 3 })).viewportLine).toBe(3)
+    expect((await read({ action: 'scroll', to: 'bottom' })).viewportLine).toBe(4)
+    expect(term.options.smoothScrollDuration).toBe(120)
+    expect((await read({ action: 'scroll', to: 'line', value: 99 })).ok).toBe(false)
+    active = false
+    expect((await read({ action: 'clear' })).ok).toBe(false)
+    active = true
+    const before = await read({ action: 'read', source: 'tail' })
+    expect((await read({ action: 'clear' })).ok).toBe(true)
+    expect((await read({ action: 'read', source: 'since', cursor: before.cursor })).ok).toBe(false)
+    expect((await read({ action: 'read', source: 'tail' })).text).toBe('7')
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it('在本机确认时停止任务，迟到答案不发送原文，已核对的粘贴也有独立期限', async () => {
+    const gate = Promise.withResolvers<boolean>()
+    clip.confirm.mockReturnValueOnce(gate.promise)
+    const local = read(prepare)
+    await vi.waitFor(() => expect(clip.confirm).toHaveBeenCalledOnce())
+    cancelTerminalUi('task')
+    expect(clip.confirm.mock.calls[0][1].aborted).toBe(true)
+    gate.resolve(true)
+    expect((await local).ok).toBe(false)
+    vi.useFakeTimers()
+    try {
+      const { pasteId } = await read(prepare)
+      expect(pasteId).toBeTruthy()
+      vi.advanceTimersByTime(5001)
+      expect((await read({ action: 'paste', runId: 'task', pasteId: pasteId! })).ok).toBe(false)
+      expect(clip.paste).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('GPU 重试只在可用状态触发，错误边界恢复只调用对应连接的注册项', async () => {
+    expect((await read({ action: 'retry', component: 'gpu' })).ok).toBe(false)
+    gpu = 'compatibility'
+    expect((await read({ action: 'retry', component: 'gpu' })).ok).toBe(true)
+    expect(retryGpu).toHaveBeenCalledOnce()
+    const old = vi.fn(() => true)
+    const current = vi.fn(() => true)
+    const remove = registerRendererRetry('tab', 'old', old)
+    const release = registerRendererRetry('tab', 'one', current)
+    remove()
+    expect((await read({ action: 'retry', component: 'renderer' }, 'old')).ok).toBe(false)
+    expect((await read({ action: 'retry', component: 'renderer' })).ok).toBe(true)
+    release()
+    expect((await read({ action: 'retry', component: 'renderer' })).ok).toBe(false)
+    expect(old).not.toHaveBeenCalled()
+    expect(current).toHaveBeenCalledOnce()
+  })
+
+  it('只在本机确认完整选区和网址。选择变化后旧引用不可再次复制或打开', async () => {
+    const text = 'https://portal.example/test'
+    await write(text)
+    selection(text)
+    expect((await read({ action: 'select', mode: 'range', range: { start: 0, end: 1 } })).ok).toBe(
+      false
+    )
+    const selected = await read({ action: 'select', mode: 'range', range: { start: 1, end: 1 } })
+    const id = selected.selectionId!
+    expect(term.selectLines).toHaveBeenCalledWith(0, 0)
+    expect(selected.hasLink).toBe(true)
+    expect(JSON.stringify(selected)).not.toContain(text)
+    expect((await read({ action: 'link', selectionId: id })).url).toBe(text)
+    const request = { action: 'copy' as const, label: 'local', runId: 'task', selectionId: id }
+    clip.confirm.mockResolvedValueOnce(false)
+    expect((await read(request)).errorCode).toBe('CANCELLED')
+    expect(clip.write).not.toHaveBeenCalled()
+    expect(await read(request)).toEqual({ ok: true })
+    expect(clip.write).toHaveBeenCalledExactlyOnceWith(text)
+    vi.mocked(term.getSelection).mockReturnValue('file:///local')
+    expect((await read({ action: 'link', selectionId: id })).ok).toBe(false)
+    expect((await read(request)).ok).toBe(false)
+    expect(clip.write).toHaveBeenCalledOnce()
+    expect((await read({ action: 'select', mode: 'current' })).hasLink).toBe(false)
+  })
+
+  it('只粘贴本机确认过的快照，保持三行提示，禁止重复提交', async () => {
+    const original = 'one\r\ntwo\nthree'
+    clip.read.mockResolvedValueOnce(original)
+    const response = await read(prepare)
+    expect(response.pasteId).toBeTruthy()
+    expect(JSON.stringify(response)).not.toContain('one')
+    expect(clip.confirm).toHaveBeenCalledWith(
+      { mode: 'paste', label: 'local', text: original, lines: 3 },
+      expect.any(AbortSignal)
+    )
+    expect(clip.paste).not.toHaveBeenCalled()
+    const commit = { action: 'paste' as const, pasteId: response.pasteId!, runId: 'task' }
+    expect((await read({ ...commit, runId: 'other' })).ok).toBe(false)
+    expect((await read(commit)).ok).toBe(true)
+    expect((await read(commit)).ok).toBe(false)
+    expect(clip.paste).toHaveBeenCalledExactlyOnceWith(original)
+    expect(clip.read).toHaveBeenCalledOnce()
+  })
+
+  it('选区来源不读取剪贴板，人工输入、失焦、切换标签和任务停止都阻止迟到粘贴', async () => {
+    selection('selected')
+    const selectionId = (await read({ action: 'select', mode: 'current' })).selectionId!
+    for (const invalid of ['generation', 'focus', 'inactive', 'cancel']) {
+      const { pasteId } = await read({ ...prepare, selectionId })
+      expect(pasteId).toBeTruthy()
+      if (invalid === 'generation') clip.generation.mockReturnValueOnce(2)
+      if (invalid === 'focus') clip.focused.mockReturnValueOnce(false)
+      if (invalid === 'inactive') active = false
+      if (invalid === 'cancel') cancelTerminalUi('task')
+      expect((await read({ action: 'paste', runId: 'task', pasteId: pasteId! })).ok).toBe(false)
+      active = true
+      cancelTerminalUi('task')
+    }
+    expect(clip.read).not.toHaveBeenCalled()
+    expect(clip.paste).not.toHaveBeenCalled()
+  })
+
+  it('超大、含控制序列、敏感提示和空内容不进入确认或提交环节', async () => {
+    clip.read.mockResolvedValueOnce('中'.repeat(350000))
+    expect((await read(prepare)).errorCode).toBe('TOO_LARGE')
+    clip.read.mockResolvedValueOnce('hello\x1b[A')
+    expect((await read(prepare)).errorCode).toBe('INVALID_ARGUMENT')
+    clip.read.mockResolvedValueOnce('')
+    expect((await read(prepare)).errorCode).toBe('EMPTY')
+    await write('Password: ')
+    expect((await read(prepare)).errorCode).toBe('TERMINAL_BUSY')
+    expect(clip.read).toHaveBeenCalledTimes(3)
+    expect(clip.confirm).not.toHaveBeenCalled()
+    expect(clip.paste).not.toHaveBeenCalled()
+  })
 })
 afterEach(() => {
   dispose()

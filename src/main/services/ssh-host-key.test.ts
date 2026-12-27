@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Server, utils, type Connection } from 'ssh2'
+import { Server, type Connection } from 'ssh2'
+import { generateVerifiedPair } from './public-key'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fingerprintSha256, readKnownHosts } from './known-hosts'
 import { SSHService, type HostKeyPromptPayload } from './ssh.service'
@@ -28,7 +29,7 @@ describe('同一地址重装服务器后重新信任', () => {
   }))
 
   async function startServer(listenPort: number): Promise<string> {
-    const pair = utils.generateKeyPairSync('ed25519')
+    const pair = generateVerifiedPair('ED25519')
     server = new Server({ hostKeys: [pair.private] }, (client) => {
       peer = client
       client.on('error', () => undefined)

@@ -2,6 +2,7 @@ import { compile } from '@earendil-works/pi-schema'
 import type { AiApproval, AiMode, AiOutcome, AiUiCommand } from '../../../shared/ai'
 import type { PiTool } from '../pi-adapter'
 import type { References } from '../references'
+import type { WindowRole } from '../../../shared/store'
 
 export type Args = Record<string, unknown>
 export type Access = 'query' | 'ui' | 'connect' | 'read' | 'change' | 'confirm' | 'local'
@@ -23,7 +24,7 @@ export interface ActionContext {
   checkpoint: () => Promise<void>
   ask: (request: Omit<AiApproval, 'id' | 'expiresAt'>) => Promise<string[]>
   progress: (summary: string, target?: string) => void
-  ui: (command: AiUiCommand) => Promise<unknown>
+  ui: (command: AiUiCommand, role?: WindowRole, timeoutMs?: number) => Promise<unknown>
 }
 export interface ActionResult {
   status: AiOutcome
@@ -148,7 +149,8 @@ export class ToolRegistry {
     restrictToDocker = false
   ): PiTool[] {
     return Object.entries(this.groups).flatMap(([name, group]) => {
-      if (restrictToDocker && name === 'terminal_input') return []
+      if ((restrictToDocker && name === 'terminal_input') || (analysisOnly && name === 'docker'))
+        return []
       const actions = Object.entries(group.actions).filter(
         ([, action]) =>
           action.access === 'query' ||

@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
-import type { AiApi } from '../shared/ai'
+import type { AiApi, AiViewApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
 import type {
   AppSettings,
@@ -54,8 +54,12 @@ const ai: AiApi = {
   decide: (input) => ipcRenderer.invoke('ai:decide', input),
   forget: (id) => ipcRenderer.invoke('ai:forget', id),
   operations: () => ipcRenderer.invoke('ai:operations'),
-  onState: (cb) => subscribe('ai:state', cb),
+  onState: (cb) => subscribe('ai:state', cb)
+}
+const aiView: AiViewApi = {
   onUi: (cb) => subscribe('ai:ui', cb),
+  onCancel: (cb) => subscribe('ai:cancelUi', cb),
+  ready: () => ipcRenderer.send('ai:uiReady'),
   reply: (id, value) => ipcRenderer.send('ai:reply', id, value)
 }
 
@@ -63,6 +67,7 @@ const api = {
   ai,
   // 窗口控制
   window: {
+    aiView,
     role,
     openEditor: (target: SessionEditorTarget): void =>
       ipcRenderer.send('window:openEditor', target),

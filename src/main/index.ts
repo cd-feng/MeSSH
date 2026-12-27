@@ -355,11 +355,33 @@ if (!gotTheLock) {
     registerStoreHandlers(storeService, notifyChange)
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
-    resetAssistant = registerAiHandlers(
-      storeService,
-      () => mainWindow,
-      () => notifyChange('connections')
-    )
+    resetAssistant = registerAiHandlers(storeService, () => mainWindow, {
+      filesService,
+      window: (role) => {
+        if (role === 'main') return mainWindow
+        if (role === 'manager') return managerWindow
+        if (role === 'files') return filesWindow
+        return editors.size === 1 ? (editors.keys().next().value ?? null) : null
+      },
+      notify: notifyChange,
+      openManager: openSessionManager,
+      openFiles: openFilesWindow,
+      editSession: (target) => {
+        if (
+          !mainWindow ||
+          (target.editingId && !storeService.getConnectionSummary(target.editingId)) ||
+          (target.groupId && !storeService.getGroups().some((g) => g.id === target.groupId))
+        )
+          return false
+        openSessionEditor(mainWindow, target)
+        return true
+      },
+      openExternal: async (url) => {
+        if (!isAllowedExternalUrl(url)) throw new Error('仅支持 HTTP 或 HTTPS 链接')
+        await shell.openExternal(url)
+      },
+      quit: () => app.quit()
+    })
 
     registerWindowHandlers({
       main: () => mainWindow,

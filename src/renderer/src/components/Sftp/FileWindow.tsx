@@ -5,6 +5,7 @@ import { sessionAddress } from '../Layout/recent-sessions'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { SftpPanel } from './SftpPanel'
+import { registerFileWindow, sftpPaths } from './ai-sftp'
 
 export function FileWindow(): JSX.Element {
   const { message } = AntApp.useApp()
@@ -15,9 +16,24 @@ export function FileWindow(): JSX.Element {
   const release = useCallback((id: string): void => {
     if (current.current !== id) return
     current.current = null
+    sftpPaths.delete(id)
     window.api.ssh.disconnect(id)
     setSession(null)
   }, [])
+  useEffect(
+    () =>
+      registerFileWindow({
+        release,
+        current: () => current.current,
+        attach: (id, label) => {
+          if (current.current) return false
+          current.current = id
+          setSession({ id, label, connecting: false })
+          return true
+        }
+      }),
+    [release]
+  )
   useEffect(() => {
     const id = session?.id
     if (!id) return

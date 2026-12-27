@@ -24,6 +24,7 @@ export interface PiRunOptions {
   prompt: string
   history?: Array<{ role: 'user' | 'assistant'; text: string }>
   tools?: PiTool[]
+  showTool?: (name: string) => boolean
   onText?: (delta: string) => void
   beforeTurn?: (signal: AbortSignal) => Promise<void>
   signal?: AbortSignal
@@ -277,7 +278,21 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
         signal: AbortSignal.any([deadline, signal]),
         maxRetries: 0,
         cacheRetention: 'none',
-        onPayload: (payload) => removeSecret(payload, config.apiKey),
+        onPayload: (payload) => {
+          const body = removeSecret(payload, config.apiKey) ?? payload
+          if (
+            !options.showTool ||
+            !body ||
+            typeof body !== 'object' ||
+            !('tools' in body) ||
+            !Array.isArray(body.tools)
+          )
+            return body
+          return {
+            ...body,
+            tools: body.tools.filter((def) => options.showTool?.(def.function?.name))
+          }
+        },
         fetch: async (url, init) => {
           // 仅发送显式选择的请求头，避免兼容 SDK 引入全局组织、项目或密钥。
           if (String(url) !== model.baseUrl + '/chat/completions')

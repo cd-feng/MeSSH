@@ -2,8 +2,8 @@
  * 连接配置 IPC 处理器
  * 处理连接配置的 CRUD 操作
  */
-import { ipcMain, dialog, BrowserWindow } from 'electron'
-import { toKeyInfo, type KeyEntity, type StoreService } from '../services/store.service'
+import { ipcMain, BrowserWindow } from 'electron'
+import type { StoreService } from '../services/store.service'
 import type {
   AppSettings,
   ConnectionPosition,
@@ -13,11 +13,12 @@ import type {
   StoredConnection,
   StoredGroup
 } from '../../shared/store'
-import { randomUUID } from 'crypto'
-import { createKeyPair, publicKeyFile } from '../services/public-key'
-import { writeFile } from 'node:fs/promises'
-import { utils } from 'ssh2'
-import { readFileSync } from 'fs'
+import {
+  selectPrivateKey,
+  generateKey,
+  importKey,
+  exportPublicKey
+} from '../services/key-operations'
 
 export function registerStoreHandlers(
   storeService: StoreService,
@@ -92,16 +93,10 @@ export function registerStoreHandlers(
   // ===== 文件对话框 =====
 
   // 选择私钥文件
-  ipcMain.handle('dialog:selectPrivateKey', async (): Promise<string | null> => {
-    const result = await dialog.showOpenDialog({
-      title: '选择 SSH 私钥文件',
-      properties: ['openFile'],
-      filters: [
-        { name: '所有文件', extensions: ['*'] },
-        { name: 'PEM 文件', extensions: ['pem'] }
-      ]
-    })
-    return result.canceled ? null : result.filePaths[0]
+  ipcMain.handle('dialog:selectPrivateKey', async (event): Promise<string | null> => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner || event.sender.mainFrame !== event.senderFrame) return null
+    return selectPrivateKey(owner)
   })
   // ===== 密钥管理 =====
 
@@ -122,16 +117,9 @@ export function registerStoreHandlers(
   ipcMain.handle(
     'store:generateKeyPair',
     (_event, type: 'RSA' | 'ED25519', name: string): KeyInfo => {
-      const keyEntity: KeyEntity = {
-        id: randomUUID(),
-        name,
-        type,
-        ...createKeyPair(type),
-        createdAt: Date.now()
-      }
-      storeService.saveKey(keyEntity)
+      const key = generateKey(storeService, type, name)
       notify('keys')
-      return toKeyInfo(keyEntity)
+      return key
     }
   )
 
@@ -140,37 +128,12 @@ export function registerStoreHandlers(
     const owner = BrowserWindow.fromWebContents(event.sender)
     if (!key || !owner || event.senderFrame !== event.sender.mainFrame)
       throw new Error('无法导出公钥')
-    const file = publicKeyFile(key)
-    const result = await dialog.showSaveDialog(owner, {
-      title: '保存 SSH 公钥',
-      buttonLabel: '保存公钥',
-      defaultPath: file.name,
-      filters: [{ name: 'SSH 公钥', extensions: [file.name.endsWith('.pub') ? 'pub' : 'pem'] }]
-    })
-    if (result.canceled || !result.filePath) return null
-    await writeFile(result.filePath, file.content, 'utf8')
-    return result.filePath
+    return exportPublicKey(owner, key)
   })
 
   ipcMain.handle('store:importKey', (_event, filePath: string, name: string): KeyInfo => {
-    const rawKey = readFileSync(filePath, 'utf8')
-    const parsed = utils.parseKey(rawKey)
-    const type = !(parsed instanceof Error) && parsed.type === 'ssh-ed25519' ? 'ED25519' : 'RSA'
-
-    const keyEntity: KeyEntity = {
-      id: randomUUID(),
-      name,
-      type,
-      publicKey:
-        parsed instanceof Error || !['ssh-rsa', 'ssh-ed25519'].includes(parsed.type)
-          ? ''
-          : parsed.type + ' ' + parsed.getPublicSSH().toString('base64'),
-      privateKeyRaw: rawKey,
-      createdAt: Date.now()
-    }
-
-    storeService.saveKey(keyEntity)
+    const key = importKey(storeService, filePath, name)
     notify('keys')
-    return toKeyInfo(keyEntity)
+    return key
   })
 }
