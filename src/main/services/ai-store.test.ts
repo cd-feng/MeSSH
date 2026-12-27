@@ -79,6 +79,39 @@ afterEach(() => {
 })
 
 describe('AI 配置与密钥', () => {
+  it('升级协议列保留旧配置并默认 Chat Completions', () => {
+    store.saveAiConfig(profile)
+    store.close()
+    withDb((db) => db.exec('ALTER TABLE ai_config DROP COLUMN protocol'))
+    restart()
+    expect(store.resolveAiConfig()).toMatchObject({ protocol: 'openai-completions', apiKey: key })
+    expect(backups()).toEqual([])
+  })
+  it('相同地址可切换两种 OpenAI 协议，切换鉴权协议时必须重新绑定密钥', () => {
+    const config = store.saveAiConfig(profile)
+    const next = store.saveAiConfig({ ...config, protocol: 'openai-responses' })
+    restart()
+    expect(store.resolveAiConfig()).toMatchObject({ protocol: 'openai-responses', apiKey: key })
+    expect(() => store.resolveAiConfig({ ...next, protocol: 'google-vertex' })).toThrow()
+    expect(() => store.saveAiConfig({ ...next, protocol: 'anthropic-messages' })).toThrow()
+    const updated = store.saveAiConfig({
+      ...next,
+      protocol: 'anthropic-messages',
+      apiKey: 'another-synthetic'
+    })
+    expect(updated).not.toHaveProperty('apiKey')
+    expect(store.resolveAiConfig().apiKey).toBe('another-synthetic')
+    withDb((db) => db.exec("UPDATE ai_config SET protocol='pi-messages'"))
+    expect(() => store.resolveAiConfig()).toThrow(/密钥|Key/)
+  })
+  it('拒绝不认识的协议，兼容旧版未指定协议的请求', () => {
+    const legacy = { ...profile } as Partial<AiConfigChange>
+    delete legacy.protocol
+    expect(store.resolveAiConfig(legacy as AiConfigChange).protocol).toBe('openai-completions')
+    expect(() =>
+      store.saveAiConfig({ ...profile, protocol: 'custom' as AiConfigChange['protocol'] })
+    ).toThrow(/协议/)
+  })
   it('新库默认关闭，普通偏好、配置摘要和备份都不泄露凭据', () => {
     expect(store.getAiConfig()).toEqual(DEFAULT_AI_CONFIG)
     expect(store.resolveAiConfig()).not.toHaveProperty('apiKey')

@@ -9,6 +9,7 @@ import {
   type AiConfigView
 } from '../../shared/ai'
 import { normalizePiBaseUrl } from '../ai/pi-adapter'
+import { DEFAULT_PROTOCOL, isAiProtocol, sameApiKeyScope } from '../../shared/ai-protocol'
 import { transaction } from './store-database'
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000
@@ -28,6 +29,8 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
     throw new Error('AI 配置已变化，请重新打开设置。')
   }
   const { enabled, mode, auth, reasoning, allowInsecureHttp, apiKey } = input
+  const protocol = input.protocol === undefined ? DEFAULT_PROTOCOL : input.protocol
+  if (!isAiProtocol(protocol)) throw new Error('不支持此 AI 接口协议')
   if (
     typeof enabled !== 'boolean' ||
     typeof allowInsecureHttp !== 'boolean' ||
@@ -41,7 +44,7 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
     /\p{Cc}/u.test(input.model + input.baseUrl)
   )
     throw new Error('AI 配置参数无效')
-  const baseUrl = input.baseUrl.trim() ? normalizePiBaseUrl(input.baseUrl) : ''
+  const baseUrl = input.baseUrl.trim() ? normalizePiBaseUrl(input.baseUrl, protocol) : ''
   const model = input.model.trim()
   if ((testing || enabled || apiKey != null) && !baseUrl) throw new Error('请填写 AI 接口地址')
   if (!testing && enabled && !model) throw new Error('请填写模型 ID')
@@ -62,7 +65,11 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
   ) {
     throw new Error('请检查 API Key，或选择无密钥模式')
   }
-  if (apiKey === undefined && saved.hasKey && baseUrl !== saved.baseUrl) {
+  if (
+    apiKey === undefined &&
+    saved.hasKey &&
+    (baseUrl !== saved.baseUrl || !sameApiKeyScope(protocol, saved.protocol))
+  ) {
     throw new Error('接口地址已变化，请重新输入或明确清除原 API Key。')
   }
   if (
@@ -72,7 +79,7 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
   ) {
     throw new Error('请输入 API Key，或选择无密钥模式')
   }
-  return { enabled, baseUrl, model, reasoning, mode, auth, allowInsecureHttp }
+  return { enabled, protocol, baseUrl, model, reasoning, mode, auth, allowInsecureHttp }
 }
 
 export class AiStore {
@@ -91,13 +98,15 @@ export class AiStore {
     const row = this.db
       .prepare(
         `
-      SELECT enabled, base_url, model, reasoning, mode, auth, allow_insecure_http,
+      SELECT enabled, protocol,base_url, model, reasoning, mode, auth, allow_insecure_http,
         api_key IS NOT NULL AS has_key, revision FROM ai_config WHERE id=1
     `
       )
       .get()
     if (!row) return { ...DEFAULT_AI_CONFIG }
+    if (!isAiProtocol(row.protocol)) throw new Error('不支持此 AI 接口协议')
     return {
+      protocol: row.protocol,
       enabled: Boolean(row.enabled),
       baseUrl: row.base_url as string,
       model: row.model as string,
@@ -124,6 +133,7 @@ export class AiStore {
       const secret = JSON.parse(this.credentials.decrypt(blob))
       if (
         secret?.baseUrl === config.baseUrl &&
+        sameApiKeyScope(secret.protocol ?? DEFAULT_PROTOCOL, config.protocol) &&
         typeof secret.apiKey === 'string' &&
         VALID_KEY.test(secret.apiKey)
       ) {
@@ -143,7 +153,11 @@ export class AiStore {
       if (input.apiKey != null) {
         try {
           encrypted = this.credentials.encrypt(
-            JSON.stringify({ baseUrl: config.baseUrl, apiKey: input.apiKey })
+            JSON.stringify({
+              baseUrl: config.baseUrl,
+              protocol: config.protocol,
+              apiKey: input.apiKey
+            })
           )
         } catch {
           throw new Error('系统密钥库不可用，未保存 AI 配置。')
@@ -153,10 +167,10 @@ export class AiStore {
         .prepare(
           `
         INSERT INTO ai_config
-          (id,enabled,base_url,model,reasoning,mode,auth,allow_insecure_http,api_key,revision)
-        VALUES (1,?,?,?,?,?,?,?,?,?)
+          (id,enabled,protocol,base_url,model,reasoning,mode,auth,allow_insecure_http,api_key,revision)
+        VALUES (1,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
-          enabled=excluded.enabled,base_url=excluded.base_url,model=excluded.model,
+          enabled=excluded.enabled,protocol=excluded.protocol,base_url=excluded.base_url,model=excluded.model,
           reasoning=excluded.reasoning,mode=excluded.mode,auth=excluded.auth,
           allow_insecure_http=excluded.allow_insecure_http,
           api_key=CASE WHEN ? THEN ai_config.api_key ELSE excluded.api_key END,
@@ -165,6 +179,7 @@ export class AiStore {
         )
         .run(
           Number(config.enabled),
+          config.protocol,
           config.baseUrl,
           config.model,
           config.reasoning,

@@ -6,6 +6,7 @@ import {
   type IpcMainInvokeEvent
 } from 'electron'
 import type { AiConfigChange, AiControl, AiDecision, AiPrompt } from '../../shared/ai'
+import { isAiProtocol } from '../../shared/ai-protocol'
 import type { StoreService } from '../services/store.service'
 import { listPiModels, testPi } from '../ai/pi-adapter'
 import { AiRunService } from '../ai/run-service'
@@ -91,12 +92,19 @@ export function registerAiHandlers(
     router.clear()
   }
   handle('getConfig', () => store.getAiConfig())
+  handle('reasoningLevels', async (protocol: unknown, model: unknown) => {
+    if (!isAiProtocol(protocol) || typeof model !== 'string' || !model.trim() || model.length > 256)
+      return undefined
+    const { getModelCapabilities } = await import('../ai/pi-capabilities')
+    return getModelCapabilities(protocol, model)?.levels
+  })
   handle('saveConfig', (input: AiConfigChange) => {
     const before = store.getAiConfig()
     const saved = store.saveAiConfig(input)
     // 不将旧服务的对话静默发给新服务。撤销未完成的跨配置授权。
     if (
       !saved.enabled ||
+      saved.protocol !== before.protocol ||
       saved.baseUrl !== before.baseUrl ||
       saved.auth !== before.auth ||
       input.apiKey !== undefined

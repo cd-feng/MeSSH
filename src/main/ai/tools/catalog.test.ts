@@ -130,6 +130,43 @@ afterEach(() => {
 })
 
 describe('会话工具的范围与查询', () => {
+  it('唯一的历史会话在改名和删除声明中都使用确切引用，实际执行仍验证绑定', async () => {
+    const update = registry.tools('confirm', vi.fn(), false, false, () => ['update'], a)[0]
+    const remove = registry.tools('confirm', vi.fn(), false, false, () => ['delete'], a)[0]
+    expect(update.present?.()?.parameters.properties).toMatchObject({ sessionRef: { enum: [a] } })
+    expect(remove.present?.()?.parameters.properties).toMatchObject({
+      sessionRefs: { items: { enum: [a] }, maxItems: 1 }
+    })
+    ctx.refs.revoke('session', first.id)
+    expect(
+      (await call('sessions.update', { sessionRef: a, patch: { name: 'changed' } })).status
+    ).toBe('denied')
+    expect(ask).not.toHaveBeenCalled()
+  })
+  it('聚焦单动作时只呈现该动作的参数，展开后可继续使用同一工具的其它动作', () => {
+    const focus = vi.fn<() => string[] | undefined>(() => ['create'])
+    const [tool] = registry.tools('confirm', vi.fn(), false, false, focus)
+    expect(tool.present?.()?.parameters).toMatchObject({
+      properties: { action: { enum: ['create'] }, host: { type: 'string' } },
+      required: ['action', 'host']
+    })
+    expect(tool.present?.()?.parameters.properties).not.toHaveProperty('sessionRefs')
+    focus.mockReturnValue(undefined)
+    expect(tool.present?.()).toBeUndefined()
+    expect(tool.parameters.properties).toHaveProperty('sessionRefs')
+    const [readonly] = registry.tools('preview', vi.fn(), false, false, () => ['delete'])
+    expect(readonly.present?.()).toBeUndefined()
+    expect(readonly.parameters.properties).toMatchObject({ action: { enum: ['find', 'get'] } })
+  })
+  it('模型把只保存误解为保存并连接时，拒绝整个调用且不写入', async () => {
+    ctx.prompt = '新建会话只保存，不要连接'
+    const old = store.getConnections()
+    const result = await call('sessions.create', { host: 'new.test', afterSave: 'connect' })
+    expect(result.status).toBe('failed')
+    expect(ask).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
+    expect(store.getConnections()).toEqual(old)
+  })
   it('注册 11 项，预览模式只声明 3 个查询', () => {
     const tools = registry.tools('confirm', vi.fn())
     expect(tools.map((t) => t.name)).toEqual(['sessions', 'groups'])

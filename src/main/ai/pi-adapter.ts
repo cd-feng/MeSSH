@@ -1,10 +1,19 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentTool, ThinkingLevel } from '@earendil-works/pi-agent-core'
-import type { Message, Model } from '@earendil-works/pi-ai'
+import type { Context, Message, Model, Tool } from '@earendil-works/pi-ai'
+import { aiEndpoint, DEFAULT_PROTOCOL, type AiProtocol } from '../../shared/ai-protocol'
+import {
+  authHeaders,
+  buildApiRequest,
+  modelIds,
+  modelListPath,
+  protocolStreams
+} from './pi-protocols'
 
 /** 仅在主进程使用。apiKey 不进入界面状态、工具参数和模型上下文。 */
 export interface PiConfig {
   baseUrl: string
+  protocol?: AiProtocol
   model: string
   apiKey?: string
   reasoning?: 'default' | ThinkingLevel
@@ -15,14 +24,35 @@ export interface PiTool {
   name: string
   description: string
   parameters: Record<string, unknown>
+  present?: () => Pick<PiTool, 'parameters' | 'description'> | undefined
   execute: (args: Record<string, unknown>, signal: AbortSignal, callId: string) => Promise<string>
 }
+
+/** 只改变本轮模型看到的声明，执行器始终按完整动作表验证。保留 Pi 的原始对话和工具状态。 */
+function modelContext(context: Context, tools: PiTool[]): Context {
+  const views = new Map(tools.map((tool) => [tool.name, tool.present?.()]))
+  const present = (tool: Tool): Tool => {
+    const view = views.get(tool.name)
+    return view ? { ...tool, ...view } : tool
+  }
+  return {
+    ...context,
+    tools: context.tools?.map(present),
+    messages: context.messages.map((m) =>
+      m.role === 'system' && m.toolsAdded ? { ...m, toolsAdded: m.toolsAdded.map(present) } : m
+    )
+  }
+}
+
+export type PiHistoryEntry =
+  | { role: 'user' | 'assistant'; text: string }
+  | { role: 'step'; tool: string; action: string; status: string }
 
 export interface PiRunOptions {
   config: PiConfig
   systemPrompt: string
   prompt: string
-  history?: Array<{ role: 'user' | 'assistant'; text: string }>
+  history?: PiHistoryEntry[]
   tools?: PiTool[]
   showTool?: (name: string) => boolean
   onText?: (delta: string) => void
@@ -71,22 +101,14 @@ export class PiError extends Error {
   }
 }
 
-export function normalizePiBaseUrl(value: string): string {
-  const url = URL.parse(value.trim())
-  if (
-    !url ||
-    !['https:', 'http:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.href.includes('?') ||
-    url.href.includes('#')
-  )
-    throw new PiError('CONFIG')
-  return url.href.replace(/\/+$/, '').replace(/\/(?:chat\/completions|models)$/i, '')
+export function normalizePiBaseUrl(value: string, protocol: AiProtocol = DEFAULT_PROTOCOL): string {
+  const base = aiEndpoint(value, protocol)
+  if (!base) throw new PiError('CONFIG')
+  return base
 }
 
 function endpoint(config: PiConfig): string {
-  const base = normalizePiBaseUrl(config.baseUrl)
+  const base = normalizePiBaseUrl(config.baseUrl, config.protocol)
   const url = new URL(base)
   if (
     url.protocol === 'http:' &&
@@ -104,33 +126,78 @@ function responseError(status: number, detail = ''): PiError {
   if (status === 401 || status === 403) return new PiError('AUTH')
   if (status === 429) return new PiError('RATE_LIMIT')
   if (status === 400 || status === 422) {
-    if (/reasoning[_ -]?effort|thinking[_ -]?level/i.test(detail)) return new PiError('REASONING')
+    if (
+      /reasoning[._ -]?(effort|summary)|thinking[._ -]?(level|budget)|output_config\.effort|prompt_mode|options\.reasoning/i.test(
+        detail
+      )
+    )
+      return new PiError('REASONING')
     if (/tool[_ -]?(choice|calls?)|\btools\b/i.test(detail)) return new PiError('TOOLS')
   }
   return new PiError(status ? 'REQUEST' : 'NETWORK')
-}
-
-function requestHeaders(key?: string): Record<string, string> {
-  return key ? { Authorization: 'Bearer ' + key } : {}
 }
 
 function redact(text: string, secret?: string): string {
   return secret ? text.replaceAll(secret, '[已隐藏]') : text
 }
 
-/** 只处理消息字段，防止短密钥碰巧是模型 ID、工具名或 JSON Schema 的一部分。 */
-function removeSecret(payload: unknown, secret?: string): unknown {
-  if (!secret || !payload || typeof payload !== 'object' || !('messages' in payload)) return
-  return {
-    ...payload,
-    messages: JSON.parse(
-      JSON.stringify(payload.messages, (field, value) =>
-        typeof value === 'string' && field !== 'role' && field !== 'type' && field !== 'name'
-          ? redact(value, secret)
-          : value
-      )
+/** Pi 与各 SDK 的消息、工具层级不同。保留平台对象（含 AbortSignal）和 schema 不变。 */
+function preparePayload(
+  payload: unknown,
+  secret?: string,
+  show?: PiRunOptions['showTool']
+): unknown {
+  const visible = (value: unknown): boolean => {
+    if (!show || !value || typeof value !== 'object') return true
+    const item = value as { name?: string; function?: { name?: string } }
+    const name = item.function?.name ?? item.name
+    return !name || show(name)
+  }
+  const visit = (value: unknown, field: string, content: boolean): unknown => {
+    if (typeof value === 'string')
+      return content && !['role', 'type', 'name', 'id', 'toolCallId', 'call_id'].includes(field)
+        ? redact(value, secret)
+        : value
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) {
+      if (['tools', 'toolsAdded', 'functionDeclarations'].includes(field)) {
+        return value.filter(visible).map((item) =>
+          item && typeof item === 'object' && 'functionDeclarations' in item
+            ? {
+                ...item,
+                functionDeclarations: visit(
+                  item.functionDeclarations,
+                  'functionDeclarations',
+                  false
+                )
+              }
+            : item
+        )
+      }
+      return value.map((item) => visit(item, '', content))
+    }
+    if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
+      return value
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        visit(
+          item,
+          key,
+          content ||
+            [
+              'messages',
+              'input',
+              'instructions',
+              'system',
+              'contents',
+              'systemInstruction'
+            ].includes(key)
+        )
+      ])
     )
   }
+  return visit(payload, '', false)
 }
 
 /** 延迟发出与密钥前缀相同的尾部，防止跨多个 SSE 片段的密钥穿过过滤。 */
@@ -158,42 +225,57 @@ function textStream(
 
 const providerId = 'messh-gateway'
 
-function makeModel(config: PiConfig): Model<'openai-completions'> {
+async function makeModel(config: PiConfig): Promise<Model<AiProtocol>> {
   if (!config.model.trim()) throw new PiError('CONFIG')
   const level = config.reasoning ?? 'default'
+  const api = config.protocol ?? DEFAULT_PROTOCOL
+  const google = api === 'google-generative-ai' || api === 'google-vertex'
+  const id = google ? config.model.trim().replace(/^models\//, '') : config.model.trim()
+  if (google && !/^[a-zA-Z0-9_-][\w.-]{0,255}$/.test(id)) throw new PiError('CONFIG')
+  const baseUrl = endpoint(config)
+  const { getModelCapabilities } = await import('./pi-capabilities')
+  const known = getModelCapabilities(api, id)
+  if (known && !known.levels.includes(level)) throw new PiError('REASONING')
   return {
-    id: config.model.trim(),
-    name: config.model.trim(),
-    api: 'openai-completions',
+    id,
+    name: id,
+    api,
     provider: providerId,
-    baseUrl: endpoint(config),
+    baseUrl,
     input: ['text'],
     contextWindow: 128000,
     maxTokens: 8192,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     reasoning: level !== 'default',
-    thinkingLevelMap: { off: 'none', xhigh: 'xhigh', max: 'max' },
-    compat: {
-      supportsUsageInStreaming: false,
-      supportsFinishReason: true,
-      supportsStore: false,
-      supportsReasoningEffort: true
-    }
+    thinkingLevelMap: known
+      ? known.thinkingLevelMap
+      : api === 'mistral-conversations'
+        ? undefined
+        : google
+          ? { xhigh: 'high', max: 'high' }
+          : { off: 'none', xhigh: 'xhigh', max: 'max' },
+    compat:
+      api === 'openai-completions'
+        ? {
+            supportsUsageInStreaming: false,
+            supportsFinishReason: true,
+            supportsStore: false,
+            supportsReasoningEffort: true
+          }
+        : known?.compat
   }
 }
 
-function transcript(options: PiRunOptions, model: Model<'openai-completions'>): Message[] {
-  return (options.history ?? []).map(({ role, text }) => {
+function transcript(options: PiRunOptions, model: Model<AiProtocol>): Message[] {
+  return (options.history ?? []).flatMap<Message>((entry, index) => {
     const timestamp = Date.now()
-    if (role === 'user') return { role, content: text, timestamp }
-    return {
-      role,
+    if (entry.role === 'user') return { role: 'user', content: entry.text, timestamp }
+    const assistant = {
+      role: 'assistant' as const,
       api: model.api,
       provider: model.provider,
       model: model.id,
       timestamp,
-      content: [{ type: 'text', text }],
-      stopReason: 'stop',
       usage: {
         input: 0,
         output: 0,
@@ -203,6 +285,27 @@ function transcript(options: PiRunOptions, model: Model<'openai-completions'>): 
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
       }
     }
+    // 保留上一次确实调用过工具的事实，不重放命令、标识、参数或原始输出。
+    // 使用独立的线协议 ID，避免发送本机审计记录的 operationId。
+    if (entry.role === 'step') {
+      const id = 'mh' + String(index).padStart(7, '0')
+      return [
+        {
+          ...assistant,
+          stopReason: 'toolUse',
+          content: [{ type: 'toolCall', name: entry.tool, id, arguments: { action: entry.action } }]
+        },
+        {
+          role: 'toolResult',
+          toolCallId: id,
+          toolName: entry.tool,
+          timestamp,
+          isError: entry.status !== 'ok',
+          content: [{ type: 'text', text: JSON.stringify({ status: entry.status }) }]
+        }
+      ]
+    }
+    return { ...assistant, content: [{ type: 'text', text: entry.text }], stopReason: 'stop' }
   })
 }
 
@@ -211,14 +314,12 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   // 本轮的地址、模型和鉴权一起快照。等待本机交互期间修改配置不应影响正在运行的请求。
   const config = { ...options.config }
   const { tools = [], maxTurns = 12, maxToolCalls = 30, timeoutMs = 60_000 } = options
-  const model = makeModel(config)
-  const [{ Agent }, { createModels, createProvider }, { openAICompletionsApi }] = await Promise.all(
-    [
-      import('@earendil-works/pi-agent-core'),
-      import('@earendil-works/pi-ai/models'),
-      import('@earendil-works/pi-ai/api/openai-completions.lazy')
-    ]
-  )
+  const model = await makeModel(config)
+  const [{ Agent }, { createModels, createProvider }, api] = await Promise.all([
+    import('@earendil-works/pi-agent-core'),
+    import('@earendil-works/pi-ai/models'),
+    protocolStreams(model.api)
+  ])
   if (options.signal?.aborted) throw new PiError('ABORTED')
   const models = createModels()
   // SDK 需要非空占位符。真实鉴权只在下方 fetch 注入，不读取 provider 环境变量。
@@ -226,7 +327,7 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     createProvider({
       id: providerId,
       baseUrl: model.baseUrl,
-      api: openAICompletionsApi(),
+      api,
       models: [model],
       auth: {
         apiKey: { name: 'MeSSH', resolve: async () => ({ auth: { apiKey: 'messh-placeholder' } }) }
@@ -273,38 +374,37 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
       signal.throwIfAborted()
       deadline = AbortSignal.timeout(timeoutMs)
       status = 0
-      return models.streamSimple(current, context, {
+      return models.streamSimple(current, modelContext(context, tools), {
         ...opts,
         signal: AbortSignal.any([deadline, signal]),
         maxRetries: 0,
-        cacheRetention: 'none',
-        onPayload: (payload) => {
-          const body = removeSecret(payload, config.apiKey) ?? payload
-          if (
-            !options.showTool ||
-            !body ||
-            typeof body !== 'object' ||
-            !('tools' in body) ||
-            !Array.isArray(body.tools)
-          )
-            return body
-          return {
-            ...body,
-            tools: body.tools.filter((def) => options.showTool?.(def.function?.name))
-          }
+        env: {
+          AZURE_OPENAI_BASE_URL: model.baseUrl,
+          AZURE_OPENAI_API_VERSION: 'v1',
+          AZURE_OPENAI_DEPLOYMENT_NAME_MAP: ' '
         },
+        cacheRetention: 'none',
+        // 旧版 Claude 默认的 medium 与 high 都可能被 8192 上限截为 7168。
+        thinkingBudgets: model.api === 'anthropic-messages' ? { medium: 4096 } : undefined,
+        onPayload: (payload) => preparePayload(payload, config.apiKey, options.showTool),
         fetch: async (url, init) => {
           // 仅发送显式选择的请求头，避免兼容 SDK 引入全局组织、项目或密钥。
-          if (String(url) !== model.baseUrl + '/chat/completions')
-            throw (failure = new PiError('CONFIG'))
-          const response = await fetch(url, {
-            ...init,
-            redirect: 'manual',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'text/event-stream',
-              ...requestHeaders(config.apiKey)
-            }
+          const request = new Request(url, init)
+          const destination = buildApiRequest(
+            new URL(request.url),
+            model.api,
+            model.baseUrl,
+            model.id,
+            config.apiKey,
+            request.headers
+          )
+          if (!destination || request.method !== 'POST') throw (failure = new PiError('CONFIG'))
+          const response = await fetch(destination.url, {
+            method: 'POST',
+            body: await request.arrayBuffer(),
+            signal: request.signal,
+            headers: destination.headers,
+            redirect: 'manual'
           })
           status = response.status
           return response
@@ -392,6 +492,8 @@ export async function testPi(config: PiConfig, signal?: AbortSignal): Promise<Pi
   try {
     const run = await runPi({
       ...options,
+      systemPrompt:
+        'Use the provided tool for the connectivity test. When asked for a tool call, do not respond with text until the tool returns.',
       prompt: 'Call check_connection exactly once with action ping, then reply with OK.',
       maxTurns: 2,
       maxToolCalls: 1,
@@ -422,29 +524,21 @@ export async function testPi(config: PiConfig, signal?: AbortSignal): Promise<Pi
 }
 
 export async function listPiModels(config: PiConfig, signal?: AbortSignal): Promise<string[]> {
-  const url = endpoint(config) + '/models'
+  const protocol = config.protocol ?? DEFAULT_PROTOCOL
+  const suffix = modelListPath(protocol)
+  if (!suffix) return []
+  const url = endpoint(config) + suffix
   const deadline = AbortSignal.timeout(15_000)
   try {
     const response = await fetch(url, {
       redirect: 'manual',
-      headers: requestHeaders(config.apiKey),
+      headers: authHeaders(protocol, config.apiKey),
       signal: signal ? AbortSignal.any([deadline, signal]) : deadline
     })
     if (!response.ok) throw responseError(response.status)
-    const body = (await response.json()) as { data?: Array<{ id: string }> }
-    if (!Array.isArray(body?.data)) throw new PiError('RESPONSE')
-    return [
-      ...new Set(
-        body.data
-          .map((row) => row?.id)
-          .filter(
-            (id) =>
-              typeof id === 'string' &&
-              !!id.trim() &&
-              !(config.apiKey && id.includes(config.apiKey))
-          )
-      )
-    ]
+    const ids = modelIds(protocol, await response.json())
+    if (!ids) throw new PiError('RESPONSE')
+    return [...new Set(ids.filter((id) => !config.apiKey || !id.includes(config.apiKey)))]
   } catch (err) {
     if (signal?.aborted) throw new PiError('ABORTED')
     if (deadline.aborted) throw new PiError('TIMEOUT')

@@ -8,13 +8,19 @@ import { withDesktop } from './desktop.mjs'
 import { startDockerSandbox } from './docker-sandbox.mjs'
 import { loadProtocol } from './protocol.mjs'
 import { preparePty } from './bash-fixture.mjs'
-import { call, withAssistant } from './scenario.mjs'
+import { call, waitForState, withAssistant } from './scenario.mjs'
+import { withLiveModel } from './live-model.mjs'
 import { startSsh, createSession, login, assertTerminalContains } from './ssh.mjs'
 
 const { values } = parseArgs({
-  options: { executable: { type: 'string' }, screenshots: { type: 'string' } }
+  options: {
+    executable: { type: 'string' },
+    screenshots: { type: 'string' },
+    live: { type: 'boolean' }
+  }
 })
 const protocol = await loadProtocol('docker')
+const useAssistant = values.live ? withLiveModel : withAssistant
 
 async function testSandbox(box) {
   const target = {
@@ -89,7 +95,7 @@ async function testSandbox(box) {
   )
   try {
     await withDesktop(values.executable, async (desktop) =>
-      withAssistant(desktop, async (ai) => {
+      useAssistant(desktop, async (ai) => {
         const { page } = desktop
         const name = '容器测试机'
         await createSession(desktop, ssh, name, false)
@@ -117,9 +123,24 @@ async function testSandbox(box) {
           )
           return '两个容器已重新运行。demo-api 健康检查通过，demo-worker 未配置健康检查。demo-stopped 保持停止。'
         })
+        if (values.live) {
+          const state = await waitForState(
+            page,
+            (s) =>
+              !s.run ||
+              s.run.approval ||
+              s.conversations[0].entries.some(
+                (entry) => entry.kind === 'step' && entry.tool === 'tabs' && entry.action === 'open'
+              ),
+            ai.timeout
+          )
+          assert.ok(state.run && !state.run.approval, '模型没有定位唯一测试会话并提出登录')
+        }
         await login(desktop, ssh)
-        await ai.decide(/读取 Docker 容器/)
-        await ai.card.filter({ hasText: '重启 Docker 容器' }).waitFor({ timeout: 30000 })
+        await ai.decide(/读取 Docker 容器/, { title: '读取 Docker 容器', step: 'docker.list' })
+        await ai.card
+          .filter({ hasText: '重启 Docker 容器' })
+          .waitFor({ timeout: ai.timeout ?? 30000 })
         assert.equal(await ai.card.getByRole('checkbox').count(), 2)
         assert.equal(applied.length, 0)
         for (const item of running) assert.ok((await ai.card.innerText()).includes(item.id))
@@ -128,11 +149,9 @@ async function testSandbox(box) {
           await page.screenshot({ path: join(values.screenshots, 'docker-review.png') })
         }
         approved = true
-        await ai.decide(/demo-stopped/)
-        await page.waitForFunction(async () => !(await window.api.ai.getState()).run, undefined, {
-          timeout: 95000
-        })
-        await ai.finish()
+        await ai.decide(/demo-stopped/, { title: '重启 Docker 容器', step: 'docker.restart' })
+        await waitForState(page, (s) => !s.run || s.run.approval, ai.timeout ?? 95000)
+        await ai.finish(['sessions.find', 'tabs.open', 'docker.list', 'docker.restart'])
         assert.deepEqual([...applied].sort(), ['demo-api', 'demo-worker'])
         const sent = JSON.stringify(ai.requests)
         for (const secret of [

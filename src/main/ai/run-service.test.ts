@@ -60,6 +60,35 @@ function call(
 }
 
 describe('应用助手与任务生命周期', () => {
+  it.each([
+    ['新建一个会话', '本轮没有更改会话'],
+    ['帮我重启 Docker 容器', '本轮没有执行容器重启']
+  ])('没有对应的实际工具调用时，在模型回复后给出本机提示 %s', async (text, note) => {
+    const { service, idle } = setup(async (opts) => {
+      opts.onText?.('已经完成')
+    })
+    service.start({ text })
+    await idle()
+    expect(service.state().conversations[0].entries.at(-1)).toMatchObject({
+      role: 'notice',
+      text: expect.stringContaining(note)
+    })
+  })
+  it('字段混用时只返回对应动作的合法定义，既不执行也不复述模型填写的内容', async () => {
+    const { tools } = setup(async () => {})
+    const rejected = tools.invalidArguments('app', {
+      action: 'state',
+      page: 'sensitive-input'
+    })
+    expect(rejected).toMatchObject({
+      status: 'failed',
+      errorCode: 'INVALID_ARGUMENT',
+      data: { action: 'state', fields: { include: { type: 'array' } } }
+    })
+    expect(JSON.stringify(rejected)).not.toContain('sensitive-input')
+    expect(tools.invalidArguments('app', { action: 'constructor' })).not.toHaveProperty('data')
+    expect(tools.invalidArguments('constructor', { action: 'state' })).not.toHaveProperty('data')
+  })
   it('按任务裁剪模型工具，查询帮助后才能在该轮发现其它类别', async () => {
     const shown: boolean[] = []
     const { service, idle } = setup(async (opts) => {
@@ -71,7 +100,7 @@ describe('应用助手与任务生命周期', () => {
     await idle()
     service.start({ text: '登录演示机重启 Docker 容器' })
     await idle()
-    expect(shown).toEqual([false, false, true, false, true, true])
+    expect(shown).toEqual([false, false, true, false, false, true])
   })
   it('未启用、已关闭对话、过长消息及已保存的密钥均不会触发网络请求', () => {
     const invoke = vi.fn()
@@ -131,6 +160,7 @@ describe('应用助手与任务生命周期', () => {
       [],
       [
         { role: 'user', text: '打开会话管理' },
+        { role: 'step', tool: 'app', action: 'open', status: 'ok' },
         { role: 'assistant', text: '已打开' }
       ],
       []

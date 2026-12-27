@@ -29,11 +29,32 @@
   font-size: 11px;
   margin-right: auto;
 }
+.ai-protocol-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: normal;
+  flex-wrap: wrap;
+}
+.ai-protocol-option code {
+  font:
+    11px/1.5 'MeSSH JetBrains Mono',
+    var(--font-mono);
+  color: var(--text-secondary);
+}
 .ai-settings-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 11px;
+  gap: 9px;
   padding: 14px 16px;
+}
+.ai-settings-route {
+  color: var(--text-secondary);
+  font-size: 11px;
+  margin: -4px 0 0 78px;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .ai-settings-line > label:first-child {
   flex: 0 0 68px;

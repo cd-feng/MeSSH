@@ -89,7 +89,13 @@ export function applicationTools(app: ApplicationAccess): ToolGroups {
                 connectionTimeout: settings.connectionTimeout,
                 keepaliveInterval: settings.keepaliveInterval
               },
-              ai: { enabled: ai.enabled, model: ai.model, reasoning: ai.reasoning, mode: ai.mode },
+              ai: {
+                enabled: ai.enabled,
+                protocol: ai.protocol,
+                model: ai.model,
+                reasoning: ai.reasoning,
+                mode: ai.mode
+              },
               about: { version: app.version }
             }
             const values = args.section

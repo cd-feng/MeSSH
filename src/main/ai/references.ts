@@ -81,6 +81,11 @@ export class ConversationRefs implements References {
     }
   }
 
+  current(kind: string): string | undefined {
+    const ref = this.recent.get(kind)
+    return ref && this.resolve(kind, ref) ? ref : undefined
+  }
+
   hints(): string {
     const refs: string[] = []
     for (const [kind, ref] of this.recent) {

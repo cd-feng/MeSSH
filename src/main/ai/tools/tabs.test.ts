@@ -118,6 +118,16 @@ describe('会话引用、登录和标签操作', () => {
     expect(result.status).toBe('failed')
     expect(login).not.toHaveBeenCalled()
   })
+  it.each(['只保存 db-1，不连接。', '不要登录 db-1。', 'Save db-1 without connecting.'])(
+    '明确拒绝登录时不发起连接 %s',
+    async (prompt) => {
+      ctx.prompt = prompt
+      const sessionRef = ctx.refs.bind('session', 's')
+      await tools.tabs.actions.open.run(ctx, { sessionRef })
+      expect(login).not.toHaveBeenCalled()
+      expect(ctx.ask).not.toHaveBeenCalled()
+    }
+  )
   it('只有明确指定名称的唯一目标才自动登录', async () => {
     const call = tools.tabs.actions.open.run
     login.mockResolvedValue({ success: false, cancelled: true })

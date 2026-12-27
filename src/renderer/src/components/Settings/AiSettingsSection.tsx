@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type JSX } from 'react'
 import { AutoComplete, Button, Checkbox, Input, Select, Switch } from 'antd'
 import {
   ApiOutlined,
@@ -25,6 +25,12 @@ import {
   type AiDraft
 } from './ai-settings'
 import './AiSettingsSection.css'
+import {
+  AI_PROTOCOLS,
+  PROTOCOL_IDS,
+  aiEndpoint,
+  type AiProtocol
+} from '../../../../shared/ai-protocol'
 
 const LEVELS: Record<AiReasoning, string> = {
   default: '跟随模型',
@@ -55,7 +61,7 @@ interface Notice {
 }
 interface Props {
   draft?: AiDraft
-  onChange: (value: AiDraft) => void
+  onChange: Dispatch<SetStateAction<AiDraft | undefined>>
   onBusy: (value: boolean) => void
 }
 
@@ -66,6 +72,31 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
   const [notice, setNotice] = useState<Notice>()
   const request = useRef<symbol | undefined>(undefined)
   const loaded = !!draft
+  const selected = draft?.value.protocol
+  const model = draft?.value.model
+
+  // 只查询随应用提供的 Pi 目录，不为输入框自动联网。回复不能覆盖正在编辑的其他字段。
+  useEffect(() => {
+    if (!selected || !model?.trim()) return
+    let current = true
+    const timer = setTimeout(() => {
+      void window.api.ai
+        .reasoningLevels(selected, model)
+        .then((levels) => {
+          if (current && levels)
+            onChange((latest) =>
+              latest?.value.protocol === selected && latest.value.model === model
+                ? { ...latest, levels }
+                : latest
+            )
+        })
+        .catch(() => {})
+    }, 120)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [selected, model, onChange])
 
   // 仅首次进入该分类时读取公开配置，切换分类期间保留父级草稿。
   useEffect(() => {
@@ -108,12 +139,20 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
     )
   }
   const { saved, value } = draft
+  const levels = draft.levels ?? AI_REASONING
+  const unsupported = !levels.includes(value.reasoning)
+  const protocol = AI_PROTOCOLS[value.protocol]
+  const endpoint = aiEndpoint(value.baseUrl, value.protocol)
+  const path =
+    (endpoint ?? protocol.example) +
+    protocol.route.replace('{model}', value.model.trim().replace(/^models\//, '') || '{model}')
   const keyless = value.auth === 'none'
   const sameKey = canKeepKey(draft)
   const removed = value.apiKey === null
   const changedEndpoint = saved.hasKey && !sameKey
   const update = (patch: Partial<AiConfigChange>): void => {
-    if ('baseUrl' in patch || 'auth' in patch || 'apiKey' in patch) setModels([])
+    if ('baseUrl' in patch || 'protocol' in patch || 'auth' in patch || 'apiKey' in patch)
+      setModels([])
     if (!('enabled' in patch || 'mode' in patch)) setNotice(undefined)
     onChange(editAiDraft(draft, patch))
   }
@@ -183,7 +222,7 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
     <section className="settings-section ai-settings" aria-label="AI 助手设置">
       <header className="ai-settings-header">
         <h3 className="settings-section-title">AI 助手</h3>
-        <span className="ai-settings-protocol">OpenAI 兼容 · Chat Completions</span>
+        <span className="ai-settings-protocol">Pi AI</span>
         <label htmlFor="settings-ai-enabled">启用 AI 助手</label>
         <Switch
           id="settings-ai-enabled"
@@ -196,17 +235,47 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
 
       <div className="settings-group ai-settings-fields">
         <div className="ai-settings-line">
+          <label htmlFor="settings-ai-protocol">接口协议</label>
+          <Select<AiProtocol>
+            id="settings-ai-protocol"
+            value={value.protocol}
+            disabled={!!pending}
+            showSearch
+            virtual={false}
+            filterOption={(text, item) =>
+              ((item?.label ?? '') + ' ' + (item?.value ?? ''))
+                .toLowerCase()
+                .includes(text.toLowerCase())
+            }
+            listHeight={288}
+            options={PROTOCOL_IDS.map((id) => ({
+              value: id,
+              label: AI_PROTOCOLS[id].label
+            }))}
+            optionRender={(item) => (
+              <span className="ai-protocol-option">
+                {item.label}
+                <code>{item.value}</code>
+              </span>
+            )}
+            onChange={(protocol) => update({ protocol })}
+          />
+        </div>
+        <div className="ai-settings-line">
           <label htmlFor="settings-ai-endpoint">接口地址</label>
           <Input
             id="settings-ai-endpoint"
             aria-label="接口地址"
             autoComplete="off"
             spellCheck={false}
-            placeholder="https://ai.example.com/v1"
+            placeholder={protocol.example}
             value={value.baseUrl}
             disabled={!!pending}
             onChange={(e) => update({ baseUrl: e.target.value })}
           />
+        </div>
+        <div className="ai-settings-route" title={path}>
+          {endpoint ? '请求路径' : '地址示例'} {path}
         </div>
         {needsHttpConsent(value.baseUrl) && (
           <div className="ai-settings-warning">
@@ -268,7 +337,7 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
               ? '保存后将清除密钥并停用 AI。'
               : keyless
                 ? '保存后将清除已设置的密钥。'
-                : '接口地址已更改，原密钥不会转发到新地址。请重新输入或清除原密钥。'}
+                : '接口地址或协议已更改，请重新输入或清除原密钥。'}
           </div>
         )}
         <div className="ai-settings-line">
@@ -276,29 +345,45 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
           <AutoComplete
             id="settings-ai-model"
             value={value.model}
-            placeholder={models.length ? '选择模型或手动输入' : '手动输入或获取模型列表'}
+            placeholder={
+              value.protocol === 'azure-openai-responses'
+                ? '填写 Azure 部署名称'
+                : !protocol.models
+                  ? '请手动输入模型 ID'
+                  : models.length
+                    ? '选择模型或手动输入'
+                    : '手动输入或获取模型列表'
+            }
             disabled={!!pending}
             options={models.map((model) => ({ value: model }))}
+            filterOption={(input, option) =>
+              (option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())
+            }
             onChange={(model) => update({ model })}
           />
-          <Button
-            aria-label="获取模型列表"
-            icon={<ReloadOutlined />}
-            disabled={!!pending}
-            loading={pending === 'list'}
-            onClick={() => void check('list')}
-          >
-            获取模型列表
-          </Button>
+          {protocol.models && (
+            <Button
+              aria-label="获取模型列表"
+              icon={<ReloadOutlined />}
+              disabled={!!pending}
+              loading={pending === 'list'}
+              onClick={() => void check('list')}
+            >
+              获取模型列表
+            </Button>
+          )}
         </div>
         <div className="ai-settings-options">
           <div className="ai-settings-line">
             <label htmlFor="settings-ai-reasoning">推理等级</label>
             <Select<AiReasoning>
               id="settings-ai-reasoning"
+              virtual={false}
               disabled={!!pending}
               value={value.reasoning}
-              options={AI_REASONING.map((level) => ({ value: level, label: LEVELS[level] }))}
+              status={unsupported ? 'warning' : undefined}
+              labelRender={() => LEVELS[value.reasoning]}
+              options={levels.map((level) => ({ value: level, label: LEVELS[level] }))}
               onChange={(reasoning) => update({ reasoning })}
             />
           </div>
@@ -312,7 +397,20 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
             />
           </div>
         </div>
-        <p className="ai-settings-hint">{DESCRIPTIONS[value.mode]}</p>
+        {unsupported ? (
+          <div className="ai-settings-warning" role="alert">
+            所选模型不支持此推理等级。
+            <Button
+              type="link"
+              disabled={!!pending}
+              onClick={() => update({ reasoning: 'default' })}
+            >
+              改用跟随模型
+            </Button>
+          </div>
+        ) : (
+          <p className="ai-settings-hint">{DESCRIPTIONS[value.mode]}</p>
+        )}
       </div>
       <div className="ai-settings-test">
         {pending ? (

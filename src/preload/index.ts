@@ -45,6 +45,7 @@ const ai: AiApi = {
   getConfig: () => ipcRenderer.invoke('ai:getConfig'),
   saveConfig: (input) => ipcRenderer.invoke('ai:saveConfig', input),
   listModels: (input) => ipcRenderer.invoke('ai:listModels', input),
+  reasoningLevels: (protocol, model) => ipcRenderer.invoke('ai:reasoningLevels', protocol, model),
   testConfig: (input) => ipcRenderer.invoke('ai:testConfig', input),
   cancelTest: () => ipcRenderer.invoke('ai:cancelTest'),
   onConfigChanged: (cb) => subscribe('ai:configChanged', cb),

@@ -119,6 +119,25 @@ export class ToolRegistry {
     return this.groups[tool].actions[verb]
   }
 
+  /** 只返回当前动作的定义，帮助模型纠正字段。绝不反射不可信参数或发起任何操作。 */
+  invalidArguments(tool: string, args: Args): ActionResult {
+    const verb = args.action
+    if (
+      typeof verb !== 'string' ||
+      !Object.hasOwn(this.groups, tool) ||
+      !Object.hasOwn(this.groups[tool].actions, verb)
+    )
+      return fail('操作名称无效，未执行。请用 app.help 核对可用操作。', 'INVALID_ARGUMENT')
+    const action = this.groups[tool].actions[verb]
+    return {
+      ...fail(
+        '参数不符合该动作的要求，未执行。请按返回的字段定义纠正，省略其它动作的字段。',
+        'INVALID_ARGUMENT'
+      ),
+      data: { action: verb, required: action.required ?? [], fields: action.fields ?? {} }
+    }
+  }
+
   describe(name?: string, action?: string): Args {
     const output: Args = {}
     for (const [tool, group] of Object.entries(this.groups)) {
@@ -146,7 +165,9 @@ export class ToolRegistry {
     mode: AiMode,
     execute: (name: string, args: Args, id: string) => Promise<string>,
     analysisOnly = false,
-    restrictToDocker = false
+    restrictToDocker = false,
+    focus?: (tool: string) => string[] | undefined,
+    sessionRef?: string
   ): PiTool[] {
     return Object.entries(this.groups).flatMap(([name, group]) => {
       if ((restrictToDocker && name === 'terminal_input') || (analysisOnly && name === 'docker'))
@@ -157,27 +178,51 @@ export class ToolRegistry {
           (mode !== 'preview' && (!analysisOnly || action.access === 'read'))
       )
       if (!actions.length) return []
-      const fields: Record<string, Args> = { action: choice(...actions.map(([verb]) => verb)) }
-      const descriptions: string[] = []
-      for (const [verb, action] of actions) {
-        const names = Object.keys(action.fields ?? {})
-        for (const [key, schema] of Object.entries(action.fields ?? {})) {
-          const existing = fields[key]
-          if (!existing || JSON.stringify(existing) === JSON.stringify(schema)) fields[key] = schema
-          else if (Array.isArray(existing.enum) && Array.isArray(schema.enum))
-            fields[key] = choice(...new Set([...existing.enum, ...schema.enum]))
-          else throw new Error(`工具参数定义不一致 ${name}.${key}`)
+      const declaration = (
+        items: [string, Action][],
+        bound?: string
+      ): Pick<PiTool, 'parameters' | 'description'> => {
+        const fields: Record<string, Args> = { action: choice(...items.map(([verb]) => verb)) }
+        const descriptions: string[] = []
+        for (const [verb, action] of items) {
+          const names = Object.keys(action.fields ?? {})
+          for (const [key, schema] of Object.entries(action.fields ?? {})) {
+            const existing = fields[key]
+            if (!existing || JSON.stringify(existing) === JSON.stringify(schema))
+              fields[key] = schema
+            else if (Array.isArray(existing.enum) && Array.isArray(schema.enum))
+              fields[key] = choice(...new Set([...existing.enum, ...schema.enum]))
+            else throw new Error(`工具参数定义不一致 ${name}.${key}`)
+          }
+          const usage = names
+            .map((key) => key + (action.required?.includes(key) ? '' : '?'))
+            .join(',')
+          descriptions.push(`${verb}(${usage}) ${action.title}`)
         }
-        const usage = names
-          .map((key) => key + (action.required?.includes(key) ? '' : '?'))
-          .join(',')
-        descriptions.push(`${verb}(${usage}) ${action.title}`)
+        const required = items.length === 1 ? (items[0][1].required ?? []) : []
+        // 指定会话或“刚才的会话”已唯一绑定时，给模型精确的枚举，避免手抄长 ID。
+        // 这里只缩小模型收到的参数范围，实际调用仍必须解析引用并再次确认。
+        if (name === 'sessions' && bound && items.length === 1) {
+          if (items[0][0] === 'update') fields.sessionRef = choice(bound)
+          if (items[0][0] === 'delete') fields.sessionRefs = list(choice(bound), 1)
+        }
+        return {
+          description: [group.description, ...descriptions].join('\n'),
+          parameters: object(fields, ['action', ...required])
+        }
       }
       return [
         {
           name,
-          description: [group.description, ...descriptions].join('\n'),
-          parameters: object(fields, ['action']),
+          ...declaration(actions),
+          present: () => {
+            const verbs = focus?.(name)
+            if (!verbs) return
+            const selected = actions.filter(([verb]) => verbs.includes(verb))
+            if (selected.length && selected.length < actions.length)
+              return declaration(selected, sessionRef)
+            return undefined
+          },
           execute: (args: Args, _signal: AbortSignal, id: string) => execute(name, args, id)
         }
       ]

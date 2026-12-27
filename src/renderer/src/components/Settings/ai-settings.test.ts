@@ -25,6 +25,30 @@ const saved: AiConfigView = {
 }
 
 describe('AI 设置草稿', () => {
+  it('仅对已知型号限制档位，切换型号或协议后不沿用旧目录，能力信息不写入配置', () => {
+    const draft = { ...startAiDraft(saved), levels: ['default', 'high'] as ('default' | 'high')[] }
+    const rejected = editAiDraft(draft, { reasoning: 'max' })
+    expect(aiIssue(rejected, 'save')).toMatch(/推理等级/)
+    expect(aiIssue(rejected, 'test')).toMatch(/推理等级/)
+    expect(aiIssue(rejected, 'list')).toBeUndefined()
+    expect(aiIssue(editAiDraft(rejected, { enabled: false }), 'save')).toBeUndefined()
+    expect(aiChange(rejected)).not.toHaveProperty('levels')
+    expect(aiIssue(editAiDraft(rejected, { reasoning: 'high' }), 'test')).toBeUndefined()
+    expect(editAiDraft(rejected, { model: 'local-alias' }).levels).toBeUndefined()
+    expect(editAiDraft(rejected, { protocol: 'openai-responses' }).levels).toBeUndefined()
+  })
+  it('协议是单独的可保存字段，切换到其它服务协议会清空草稿密钥', () => {
+    const draft = startAiDraft(saved)
+    const responses = editAiDraft(draft, { protocol: 'openai-responses' })
+    expect(aiChanged(responses)).toBe(true)
+    expect(canKeepKey(responses)).toBe(true)
+    expect(aiChange(responses).protocol).toBe('openai-responses')
+    const temporary = editAiDraft(draft, { apiKey: 'temporary' })
+    const gemini = editAiDraft(temporary, { protocol: 'google-generative-ai' })
+    expect(canKeepKey(gemini)).toBe(false)
+    expect(gemini.value.apiKey).toBeUndefined()
+    expect(aiIssue(gemini, 'save')).toMatch(/协议/)
+  })
   it('初始不启用，未配置时不能测试，可以先拉取模型再测试临时草稿', () => {
     const initial = startAiDraft(DEFAULT_AI_CONFIG)
     expect(aiChanged(initial)).toBe(false)

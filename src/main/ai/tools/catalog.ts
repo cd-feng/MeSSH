@@ -19,7 +19,7 @@ import {
   type CatalogAccess
 } from './catalog-common'
 import { groupTools } from './catalog-groups'
-import { listTabs } from './tabs'
+import { excludesLogin, listTabs } from './tabs'
 import {
   choice,
   fail,
@@ -35,11 +35,17 @@ import {
   type ToolGroups
 } from './registry'
 
-const host = str(253)
-const port = integer(1, 65535)
+const host = { ...str(253), description: '主机 IP 或域名，不含用户名和端口。' }
+const port = { ...integer(1, 65535), description: 'SSH 端口号。' }
 const color = { type: 'string', pattern: '^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$' }
 const afterSave = choice('stay', 'connect')
-const metadata = { name: label, host, port, groupRef: ref, color }
+const metadata = {
+  name: { ...label, description: '会话显示名称。用户指定名称时必须逐字填写，不能用地址替代。' },
+  host,
+  port,
+  groupRef: ref,
+  color
+}
 const detailFields = [
   'name',
   'host',
@@ -257,6 +263,8 @@ async function save(access: CatalogAccess, ctx: ActionContext, args: Args): Prom
     changes.push(label + '　' + (original ? show(original) + ' → ' : '') + show(next))
   }
   const connect = args.afterSave === 'connect'
+  if (connect && excludesLogin(ctx.prompt))
+    return invalid('用户要求只保存，未写入或连接。请省略 afterSave。')
   if (original && !changes.length && !connect) return ok('会话信息未变化', summary(ctx, original))
   const duplicate =
     !original && data.sessions.some((s) => s.name === name && s.groupId === next.groupId)
@@ -406,7 +414,7 @@ export function catalogTools(access: CatalogAccess): ToolGroups {
   return {
     sessions: {
       description:
-        '管理保存的 SSH 会话。先 find 取得 sessionRef，choose=true 时请用户选择。需要登录时用 tabs.open，或保存时传 afterSave=connect。更换地址或端口时清除旧登录信息。',
+        '管理保存的 SSH 会话。每次只传一个动作的参数。新建格式 {"action":"create","name":"名称","host":"主机地址","port":22}，将示例值换为用户给出的值，默认分组无需 groupRef。保存并登录才加 afterSave="connect"。已有会话用 find 取得 sessionRef，choose=true 时请用户选择。改名用 {"action":"update","sessionRef":"引用","patch":{"name":"新名称"}}。删除用 {"action":"delete","sessionRefs":["引用"]}。更换地址或端口会清除旧登录信息。',
       actions: {
         find: {
           title: '查找会话',

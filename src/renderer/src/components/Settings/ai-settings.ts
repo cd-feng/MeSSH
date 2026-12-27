@@ -1,34 +1,47 @@
-import type { AiConfig, AiConfigChange, AiConfigView, AiTestResult } from '../../../../shared/ai'
+import type {
+  AiConfig,
+  AiConfigChange,
+  AiConfigView,
+  AiTestResult,
+  AiReasoning
+} from '../../../../shared/ai'
+import { aiEndpoint, sameApiKeyScope } from '../../../../shared/ai-protocol'
 
 /** 保持草稿和已保存视图分离。密钥原文只能来自用户本次输入。 */
 export interface AiDraft {
   saved: AiConfigView
   value: AiConfigChange
+  levels?: AiReasoning[]
 }
 
 export function startAiDraft(saved: AiConfigView): AiDraft {
-  const { baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision } = saved
+  const { protocol, baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision } =
+    saved
   return {
     saved,
-    value: { baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision }
+    value: { protocol, baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision }
   }
 }
 
-function address(text: string): string {
-  const url = URL.parse(text.trim())
-  if (!url) return text.trim()
-  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/(?:chat\/completions|models)$/i, '')
-  return url.href
+function address(input: AiConfig): string {
+  return aiEndpoint(input.baseUrl, input.protocol) ?? input.baseUrl.trim()
 }
 
 export function canKeepKey({ saved, value }: AiDraft): boolean {
-  return saved.hasKey && address(saved.baseUrl) === address(value.baseUrl)
+  return (
+    saved.hasKey &&
+    sameApiKeyScope(saved.protocol, value.protocol) &&
+    address(saved) === address(value)
+  )
 }
 
 /** 地址变化时连尚未保存的密钥与明文连接授权也一并撤销。 */
 export function editAiDraft(draft: AiDraft, patch: Partial<AiConfigChange>): AiDraft {
   const value = { ...draft.value, ...patch }
-  if (address(value.baseUrl) !== address(draft.value.baseUrl)) {
+  if (
+    address(value) !== address(draft.value) ||
+    !sameApiKeyScope(value.protocol, draft.value.protocol)
+  ) {
     delete value.apiKey
     value.allowInsecureHttp = false
   }
@@ -36,12 +49,15 @@ export function editAiDraft(draft: AiDraft, patch: Partial<AiConfigChange>): AiD
     delete value.apiKey
   }
   if (value.apiKey === null) value.enabled = false
-  return { saved: draft.saved, value }
+  if (value.protocol !== draft.value.protocol || value.model !== draft.value.model)
+    return { saved: draft.saved, value }
+  return { ...draft, value }
 }
 
 export function aiChanged({ saved, value }: AiDraft): boolean {
   const fields: (keyof AiConfig)[] = [
     'enabled',
+    'protocol',
     'baseUrl',
     'model',
     'reasoning',
@@ -92,7 +108,7 @@ export function aiIssue(draft: AiDraft, purpose: 'save' | 'test' | 'list'): stri
   if (change.apiKey && !/^[\x21-\x7e]{1,4096}$/.test(change.apiKey))
     return '请检查 API Key 是否包含空格或无效字符'
   if (draft.saved.hasKey && !canKeepKey(draft) && change.apiKey === undefined)
-    return '接口地址已变化，请重新输入或清除原 API Key'
+    return '接口地址或协议已变化，请重新输入或清除原 API Key'
   if (
     required &&
     change.auth === 'key' &&
@@ -101,6 +117,8 @@ export function aiIssue(draft: AiDraft, purpose: 'save' | 'test' | 'list'): stri
   )
     return '请填写 API Key，或为无需认证的服务勾选「无密钥」'
   if (required && purpose !== 'list' && !change.model) return '请填写模型 ID 或获取模型列表'
+  if (required && purpose !== 'list' && draft.levels && !draft.levels.includes(change.reasoning))
+    return '所选模型不支持此推理等级，请改用「跟随模型」或选择可用等级'
   return undefined
 }
 

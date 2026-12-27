@@ -1,4 +1,5 @@
 import type { AiTerminalUiCommand } from './ai-terminal'
+import { DEFAULT_PROTOCOL, type AiProtocol } from './ai-protocol'
 import type { AiSftpUiCommand } from './ai-sftp'
 import type { AiApplicationUiCommand } from './ai-application'
 
@@ -19,6 +20,7 @@ export type AiMode = (typeof AI_MODES)[number]
 
 export interface AiConfig {
   enabled: boolean
+  protocol: AiProtocol
   baseUrl: string
   model: string
   reasoning: AiReasoning
@@ -40,6 +42,7 @@ export interface AiConfigChange extends AiConfig {
 
 export const DEFAULT_AI_CONFIG: AiConfigView = {
   enabled: false,
+  protocol: DEFAULT_PROTOCOL,
   baseUrl: '',
   model: '',
   auth: 'key',
@@ -74,6 +77,7 @@ export interface AiAuditEntry {
 export interface AiSettingsAPI {
   getConfig: () => Promise<AiConfigView>
   saveConfig: (input: AiConfigChange) => Promise<AiConfigView>
+  reasoningLevels: (protocol: AiProtocol, model: string) => Promise<AiReasoning[] | undefined>
   listModels: (input: AiConfigChange) => Promise<string[]>
   testConfig: (input: AiConfigChange) => Promise<AiTestResult>
   cancelTest: () => Promise<void>

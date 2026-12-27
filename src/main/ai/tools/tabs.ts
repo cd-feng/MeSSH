@@ -62,12 +62,20 @@ export async function listTabs(ctx: ActionContext): Promise<AiTab[]> {
   return tabs
 }
 
+/** 对于明确的只保存请求，不能将“不连接”中的“连接”当成授权。 */
+export function excludesLogin(prompt: string): boolean {
+  return /(?:只|仅)(?:需|要)?保存(?!并)|(?:不|别|不要|无需|禁止)(?:自动|立即|直接|尝试)?(?:连接|登录|登陆)|\b(?:do not|don['’]t|without)\s+(?:connect(?:ing)?|log(?:ging)? in)\b/i.test(
+    prompt
+  )
+}
+
 /** 用户选择、已确认的「保存并连接」，或本轮明确点名的唯一目标。 */
 export async function confirmTarget(
   ctx: ActionContext,
   target: ConnectionSummary,
   access: Pick<TabsAccess, 'get' | 'all'>
 ): Promise<boolean> {
+  if (excludesLogin(ctx.prompt)) return false
   if (ctx.connectionId && ctx.connectionId !== target.id) return false
   const expected = connectionBinding(target)
   const named = (name: string): boolean =>

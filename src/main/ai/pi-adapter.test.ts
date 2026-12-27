@@ -391,6 +391,21 @@ describe('Pi 协议适配器（本机 HTTP + SSE）', () => {
   })
 
   it.each([
+    'reasoning.effort',
+    'reasoning.summary',
+    'output_config.effort',
+    'thinking.budget_tokens',
+    'thinkingBudget',
+    'prompt_mode',
+    'options.reasoning'
+  ])('服务拒绝 %s 时说明推理参数问题', async (parameter) => {
+    respond = (_req, res) => {
+      res.writeHead(422, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: parameter + ' fixture-private' } }))
+    }
+    await expect(runPi(options)).rejects.toMatchObject({ code: 'REASONING' })
+  })
+  it.each([
     [307, 'REDIRECT'],
     [401, 'AUTH'],
     [403, 'AUTH'],

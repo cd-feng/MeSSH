@@ -7,8 +7,8 @@ export function call(tool, action, args = {}, expected = 'ok') {
   return { tool, args: { action, ...args }, expected }
 }
 
-export async function waitForState(page, condition) {
-  const until = Date.now() + 15000
+export async function waitForState(page, condition, timeout = 15000) {
+  const until = Date.now() + timeout
   do {
     const state = await page.evaluate(() => window.api.ai.getState())
     if (condition(state)) return state

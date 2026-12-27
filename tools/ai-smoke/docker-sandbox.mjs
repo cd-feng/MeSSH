@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { loadProtocol } from './protocol.mjs'
 
@@ -11,6 +12,15 @@ const SIZE = 78853339
 const exec = promisify(execFile)
 
 async function enginePackage() {
+  // 反复验收可复用同一份官方归档。始终核对固定版本的字节数和 SHA-256。
+  const local = process.env.MESSH_TEST_DOCKER_ARCHIVE
+  const bytes = local ? await readFile(local) : await downloadEngine()
+  assert.equal(bytes.length, SIZE)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), SHA256)
+  return bytes
+}
+
+async function downloadEngine() {
   const script = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
@@ -26,8 +36,6 @@ $bytes = $http.GetByteArrayAsync('https://download.docker.com/linux/static/stabl
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
     { encoding: 'buffer', maxBuffer: SIZE + 1024, timeout: 190_000, windowsHide: true }
   )
-  assert.equal(stdout.length, SIZE)
-  assert.equal(createHash('sha256').update(stdout).digest('hex'), SHA256)
   return stdout
 }
 

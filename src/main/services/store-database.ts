@@ -74,6 +74,7 @@ const aiSchema = `
   CREATE TABLE ai_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    protocol TEXT NOT NULL DEFAULT 'openai-completions',
     base_url TEXT NOT NULL,
     model TEXT NOT NULL,
     reasoning TEXT NOT NULL,
@@ -154,7 +155,16 @@ export function openStoreDatabase(userData: string): DatabaseSync {
         if (version === 1) db.exec(migrateWindows)
         db.exec(aiSchema)
       })
-    } else if (version !== 3) {
+    } else if (version === 3) {
+      // 早期助手预览库仅有 Chat Completions。新增列有默认值，不修改密文或现有偏好。
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_config') WHERE name='protocol'").get()) {
+        transaction(db, () =>
+          db.exec(
+            "ALTER TABLE ai_config ADD COLUMN protocol TEXT NOT NULL DEFAULT 'openai-completions'"
+          )
+        )
+      }
+    } else {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')
     }
     return db
