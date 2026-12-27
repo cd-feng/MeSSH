@@ -11,6 +11,7 @@
  *
  * 多个连接同时发起时按队列逐个确认；连接中止或超时由主进程发 closed 事件关闭对应弹窗。
  */
+import { MovableModal } from '../Layout/movable-modal'
 import { useEffect, useState, type JSX } from 'react'
 import { Modal } from 'antd'
 import { SafetyOutlined, WarningOutlined } from '@ant-design/icons'
@@ -59,6 +60,7 @@ export function HostKeyPromptModal(): JSX.Element | null {
 
   return (
     <Modal
+      modalRender={MovableModal}
       open
       title={
         <span className="hostkey-title">

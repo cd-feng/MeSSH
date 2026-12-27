@@ -1,6 +1,6 @@
 # 开发、构建、基准与发布手册
 
-> **生效基准**：2026-12-26 · MeSSH `4.2.2` · Electron `44.13.3` · Node.js `>= 22.12.0`
+> **生效基准**：2026-12-26 · MeSSH `5.0.0` 起 · Electron `44.13.3` · Node.js `>= 22.12.0`
 
 ---
 
@@ -46,7 +46,7 @@ ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/Electron.app/Contents/MacOS/
 # 本地开发（主进程 + preload + Vite 渲染进程热更新）
 npm run dev
 
-# 预览已构建的生产产物（out/）
+# 重新构建生产产物并启动 Electron 预览
 npm start
 
 # 全套质量门禁（改代码或文档后按需执行）
@@ -123,7 +123,10 @@ npm run build:linux
 3. **受限环境缓存复用**：
    - 若构建环境限制写入 `~/Library/Caches/electron`，可附加 `-c.electronDist="$PWD/node_modules/electron/dist"` 复用本地已安装的 Electron（须先核对版本与架构一致）。
 4. **版本号管理**：
-   - 调整正式发布版本号时使用 `npm version <x.y.z> --no-git-tag-version` 同步更新 `package.json` 与 `package-lock.json`，避免自动提交和创建 Git 标签。
+   - 提交业务改动后，在 `main` 执行 `npm run push`。脚本先获取 `origin/main`，核对远端与本地两份版本清单。多个待推送提交合计只升一个补丁号，例如 `5.0.0 → 5.0.1`。版本提交只包含 `package.json` 和 `package-lock.json`，不创建标签。没有新提交时不升号。
+   - 指定主版本或次版本时，先运行 `npm version <x.y.z> --no-git-tag-version`，将两份清单一起提交。只要当前版本已高于远端，脚本就直接推送，包括重试上次失败的推送。
+   - 直接通过 Git 或图形工具推送到 `main` 时，GitHub Actions 在推送后检查版本差异。未递增时由机器人补交版本，需要启用 Actions 并允许其写入该分支。随后使用 `git pull --ff-only` 同步机器人提交，再从本地构建。其他分支与标签不触发版本更新。
+   - 版本号与用户数据目录无关。保留 `productName: MeSSH`、`appId: com.funenc.messh` 和 `app.getPath('userData')` 的约定，使用同一操作系统账户覆盖安装。Windows 安装包明确设置 `deleteAppDataOnUninstall: false`。勿在升级中传递 `--delete-app-data`。数据库结构变更需提供兼容迁移，参见 [SQLite 存储方案](sqlite-storage.md)。
 
 ### 4.3 发布前验收清单（macOS 示例）
 
@@ -146,6 +149,12 @@ node -e 'const asar=require("@electron/asar"); const l=asar.listPackage(process.
 ---
 
 ## 5. 常见排障速查
+
+Windows 上执行 `npm run dist` 时，如果下载 Electron 写入 `.zip.part*` 被拒绝，或解压 `winCodeSign` 时提示无法创建 macOS 符号链接，请先用 `npm ls electron-builder` 核对打包器。项目已锁定 `26.18.0`，用 `npm ci` 恢复锁文件对应的依赖即可。新版直接编辑 Windows 可执行文件的图标和版本资源。无需开启开发者模式或关闭签名、资源编辑。
+
+若项目目录带有 Windows 低完整性标记，`dist/win-unpacked` 下的程序也会继承该标记。验收时可将整个 `win-unpacked` 文件夹复制到普通用户目录，再用独立的 `--user-data-dir` 启动验证。安装包默认生成在 `dist/`，无需提交到 Git。
+
+Windows 上若在 `[vite:esbuild-transpile]` 阶段遇到 `remove ...\Temp\esbuild-...: Access is denied`，请检查项目的 `node_modules/.vite/esbuild` 目录是否可写。渲染进程构建期间，Vite 使用该目录暂存大块代码，避免 esbuild 无法删除 Node 在系统临时目录创建的文件。构建结束后恢复原有的 `TEMP`，无需更改系统权限。
 
 | 现象                                                                     | 根因与处理                                                                                                                                               |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

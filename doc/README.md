@@ -1,6 +1,6 @@
 # MeSSH 文档导航
 
-本目录按「当前生效参考 → 架构决策 → 验收与历史归档」分层维护，所有现行说明均以当前源码与 `package.json`（MeSSH `4.2.2` / Electron `44.13.3`）为准。
+本目录按「当前生效参考 → 架构决策 → 验收与历史归档」分层维护，所有现行说明均以当前源码为准，版本见 `package.json` 的 `version` 字段。
 
 ## 当前生效文档（优先阅读）
 
@@ -9,7 +9,7 @@
 | [README.md](../README.md)                                            | 所有人              | 项目概览、快速开始、常用命令、快捷键与安全边界摘要                          |
 | [design.md](design.md)                                               | 开发者 / 维护者     | 进程边界、目录结构、SSH/SFTP/退出确认/GPU/主题设计与安全模型（权威基准）    |
 | [sqlite-storage.md](sqlite-storage.md)                               | 开发者 / 运维人员   | SQLite 配置表、凭据保护、备份边界与验证步骤                                 |
-| [theme-system.md](theme-system.md)                                   | 开发者 / 设计师     | 八套透明液态玻璃主题、系统原生材质、三套内置字体、令牌分层与对比度守门      |
+| [theme-system.md](theme-system.md)                                   | 开发者 / 设计师     | 四套主题、跨窗口同步与系统原生材质、三套内置字体、令牌分层与对比度守门      |
 | [development-and-release.md](development-and-release.md)             | 开发者 / 发布负责人 | 环境要求、Electron 44 升级注意事项、性能基准运行、三平台打包与排障手册      |
 | [decisions/README.md](decisions/README.md)                           | 开发者 / AI 助手    | 关键架构与工程决策记录（ADR），说明“为什么这么做”及被否决的替代方案         |
 | [tools/terminal-bench/README.md](../tools/terminal-bench/README.md)  | 性能验证者          | 隔离回环 SSH 基准工具参数、指标口径与运行纪律                               |

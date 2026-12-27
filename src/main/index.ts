@@ -12,24 +12,34 @@ import { release } from 'node:os'
 import { join } from 'path'
 import { electronApp, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { sshService } from './services/ssh.service'
+import { sshService, SSHService } from './services/ssh.service'
 import { StoreService } from './services/store.service'
+import type { StoreChange, SessionEditorTarget, WindowRole } from '../shared/store'
+import { focusWindow, registerWindowHandlers } from './ipc/window.handler'
 import { registerSSHHandlers } from './ipc/ssh.handler'
 import { registerStoreHandlers } from './ipc/store.handler'
 import { registerSftpHandlers } from './ipc/sftp.handler'
 import { registerClipboardHandlers } from './ipc/clipboard.handler'
 import { installApplicationMenu } from './menu'
 import { createExitConfirmation } from './exit-confirmation'
+import { centeredBounds, managerMinimum, mainMinimum, restoreMainBounds } from './window-bounds'
 import { registerGpuStatus } from './gpu-status'
 
 let mainWindow: BrowserWindow | null = null
-let windowResizeTimer: NodeJS.Timeout | null = null
+const editors = new Map<BrowserWindow, SessionEditorTarget>()
+let filesWindow: BrowserWindow | null = null
+const filesService = new SSHService()
+let managerWindow: BrowserWindow | null = null
+let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
 
 const exitConfirmation = createExitConfirmation({
-  getConnectionCount: () => sshService.getConnectionCount(),
-  saveWindowSize: flushWindowSizeSave,
-  disconnectAll: () => sshService.disconnectAll()
+  getConnectionCount: () => sshService.getConnectionCount() + filesService.getConnectionCount(),
+  saveWindowSize: flushWindowBounds,
+  disconnectAll: () => {
+    sshService.disconnectAll()
+    filesService.disconnectAll()
+  }
 })
 
 /** 使用系统合成的窗口背景，避免透明窗导致的边缘缩放、最大化和阴影问题。 */
@@ -63,40 +73,33 @@ function configureWindowMaterial(win: BrowserWindow): void {
   win.once('closed', () => nativeTheme.removeListener('updated', update))
 }
 
-function flushWindowSizeSave(): void {
-  if (windowResizeTimer) {
-    clearTimeout(windowResizeTimer)
-    windowResizeTimer = null
+function flushWindowBounds(): void {
+  if (windowBoundsTimer) {
+    clearTimeout(windowBoundsTimer)
+    windowBoundsTimer = null
   }
   if (!mainWindow || mainWindow.isDestroyed()) return
-  if (mainWindow.isMaximized() || mainWindow.isFullScreen()) return
-
   const settings = storeService.getSettings()
-  if (!settings?.rememberWindowSize) return
-
-  const [width, height] = mainWindow.getSize()
-  storeService.updateSettings({ windowWidth: width, windowHeight: height })
+  if (settings?.rememberWindowSize === false) return
+  // 全屏和最小化只是临时状态，普通尺寸使用最大化之前的边界。
+  const bounds = mainWindow.getNormalBounds()
+  if (bounds.width <= 0 || bounds.height <= 0) return
+  const maximized =
+    mainWindow.isMinimized() || mainWindow.isFullScreen()
+      ? settings?.windowMaximized
+      : mainWindow.isMaximized()
+  storeService.updateSettings({
+    windowX: bounds.x,
+    windowY: bounds.y,
+    windowWidth: bounds.width,
+    windowHeight: bounds.height,
+    windowMaximized: maximized
+  })
 }
 
-function getInitialWindowSize(): { width: number; height: number } {
-  const DEFAULT_WIDTH = 1200
-  const DEFAULT_HEIGHT = 800
-  const MIN_WIDTH = 900
-  const MIN_HEIGHT = 600
-
-  const settings = storeService.getSettings()
-  if (!settings?.rememberWindowSize || !settings.windowWidth || !settings.windowHeight) {
-    return { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }
-  }
-
-  // 避免上次记录的分辨率在当前屏幕上超界
-  const primaryDisplay = screen.getPrimaryDisplay()
-  const { width: maxScreenWidth, height: maxScreenHeight } = primaryDisplay.workAreaSize
-
-  const clampedWidth = Math.max(MIN_WIDTH, Math.min(settings.windowWidth, maxScreenWidth))
-  const clampedHeight = Math.max(MIN_HEIGHT, Math.min(settings.windowHeight, maxScreenHeight))
-
-  return { width: clampedWidth, height: clampedHeight }
+function managerBounds(owner: BrowserWindow, size?: Electron.Size): Electron.Rectangle {
+  const bounds = owner.getBounds()
+  return centeredBounds(bounds, screen.getDisplayMatching(bounds).workArea, size)
 }
 
 function isAllowedExternalUrl(rawUrl: string): boolean {
@@ -108,95 +111,180 @@ function isAllowedExternalUrl(rawUrl: string): boolean {
   }
 }
 
-function createWindow(): void {
+function createAppWindow(
+  role: WindowRole = 'main',
+  owner?: BrowserWindow,
+  editing = false
+): BrowserWindow {
   const isMac = process.platform === 'darwin'
-  const initialSize = getInitialWindowSize()
-
-  mainWindow = new BrowserWindow({
-    width: initialSize.width,
-    height: initialSize.height,
-    minWidth: 900,
-    minHeight: 600,
+  const settings = owner ? null : storeService.getSettings()
+  const sizes = {
+    manager: { width: 720, height: 540 },
+    files: { width: 820, height: 580 },
+    editor: { width: 494, height: editing ? 490 : 354 },
+    main: undefined
+  }
+  const titles = {
+    main: 'MeSSH',
+    manager: '会话管理 · MeSSH',
+    files: '文件管理 · MeSSH',
+    editor: editing ? '编辑会话 · MeSSH' : '新建会话 · MeSSH'
+  }
+  const bounds = owner
+    ? managerBounds(owner, sizes[role])
+    : restoreMainBounds(
+        settings,
+        screen.getPrimaryDisplay().workArea,
+        (rect) => screen.getDisplayMatching(rect).workArea
+      )
+  const minimum =
+    role === 'editor' ? { width: 410, height: 306 } : owner ? managerMinimum : mainMinimum
+  const win = new BrowserWindow({
+    ...bounds,
+    minWidth: Math.min(minimum.width, bounds.width),
+    minHeight: Math.min(minimum.height, bounds.height),
     show: false,
     autoHideMenuBar: true,
     ...(isMac
-      ? {
-          titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { x: 12, y: 10 }
-        }
-      : {
-          // Windows/Linux 使用无边框窗口，避免系统按钮与自定义按钮重复
-          frame: false
-        }),
-    title: 'MeSSH',
-    ...(process.platform === 'linux' ? { icon } : {}),
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 12, y: 8 } }
+      : { frame: false }),
+    title: titles[role],
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: ['--messh-window=' + role],
       sandbox: false,
       contextIsolation: true,
       nodeIntegration: false
     }
   })
-
-  exitConfirmation.guardWindow(mainWindow)
-  configureWindowMaterial(mainWindow)
-
-  if (!is.dev) {
-    if (isMac) {
-      mainWindow.webContents.on('before-input-event', (event, input) => {
-        if (input.type === 'keyDown' && input.meta && input.key.toLowerCase() === 'r') {
-          event.preventDefault()
-        }
-      })
-    } else {
-      mainWindow.removeMenu()
-    }
+  configureWindowMaterial(win)
+  if (!is.dev && !isMac) win.removeMenu()
+  if (!is.dev && isMac) {
+    win.webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.meta && input.key.toLowerCase() === 'r') {
+        event.preventDefault()
+      }
+    })
   }
-
-  mainWindow.on('ready-to-show', () => {
-    mainWindow?.show()
-  })
-
-  mainWindow.webContents.setWindowOpenHandler((details) => {
+  win.webContents.setWindowOpenHandler((details) => {
     if (isAllowedExternalUrl(details.url)) {
       void shell.openExternal(details.url)
     }
     return { action: 'deny' }
   })
 
-  mainWindow.webContents.on('will-navigate', (event, url) => {
+  win.webContents.on('will-navigate', (event, url) => {
     event.preventDefault()
     if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url)
     }
   })
 
-  mainWindow.on('closed', () => {
+  win.on('maximize', () => win.webContents.send('window:maximized', true))
+  win.on('unmaximize', () => win.webContents.send('window:maximized', false))
+  win.on('enter-full-screen', () => win.webContents.send('window:fullScreen', true))
+  win.on('leave-full-screen', () => win.webContents.send('window:fullScreen', false))
+  win.once('ready-to-show', () => {
+    if (settings?.rememberWindowSize && settings.windowMaximized) win.maximize()
+    win.show()
+  })
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+  return win
+}
+
+function openSessionManager(): void {
+  if (!mainWindow) return
+  if (managerWindow) {
+    if (managerWindow.isMinimized()) managerWindow.restore()
+    if (!managerWindow.isMaximized() && !managerWindow.isFullScreen()) {
+      const { width, height } = managerWindow.getBounds()
+      managerWindow.setBounds(managerBounds(mainWindow, { width, height }))
+    }
+    focusWindow(managerWindow)
+    return
+  }
+  // 独立非模态窗口，切回终端时不遮挡主窗口。
+  managerWindow = createAppWindow('manager', mainWindow)
+  managerWindow.once('closed', () => {
+    managerWindow = null
+  })
+}
+
+function openSessionEditor(owner: BrowserWindow, target: SessionEditorTarget): void {
+  for (const [win, current] of editors) {
+    if (current.editingId === target.editingId && current.groupId === target.groupId) {
+      focusWindow(win)
+      return
+    }
+  }
+  const editor = createAppWindow('editor', owner, !!target.editingId)
+  editors.set(editor, target)
+  editor.once('closed', () => editors.delete(editor))
+}
+
+function openFilesWindow(): void {
+  if (!mainWindow) return
+  if (filesWindow) {
+    focusWindow(filesWindow)
+    return
+  }
+  filesWindow = createAppWindow('files', mainWindow)
+  filesService.setMainWindow(filesWindow)
+  filesWindow.webContents.on('render-process-gone', () => filesService.disconnectAll())
+  filesWindow.once('closed', () => {
+    filesService.disconnectAll()
+    filesWindow = null
+  })
+}
+
+function sessionService(sender: Electron.WebContents): SSHService {
+  if (filesWindow?.webContents === sender) return filesService
+  if (mainWindow?.webContents === sender) return sshService
+  throw new Error('该窗口不能直接操作 SSH 会话')
+}
+
+function notifyChange(change: StoreChange): void {
+  for (const win of [mainWindow, managerWindow, filesWindow, ...editors.keys()]) {
+    if (win && !win.isDestroyed()) win.webContents.send('store:changed', change)
+  }
+}
+
+function createWindow(): void {
+  mainWindow = createAppWindow()
+  exitConfirmation.guardWindow(mainWindow)
+  mainWindow.once('closed', () => {
+    if (windowBoundsTimer) clearTimeout(windowBoundsTimer)
+    windowBoundsTimer = null
     mainWindow = null
+    for (const editor of editors.keys()) editor.destroy()
+    managerWindow?.destroy()
+    filesWindow?.destroy()
   })
 
-  // 监听窗口调整并防抖持久化
-  mainWindow.on('resize', () => {
-    if (windowResizeTimer) {
-      clearTimeout(windowResizeTimer)
+  const scheduleBoundsSave = (): void => {
+    if (windowBoundsTimer) {
+      clearTimeout(windowBoundsTimer)
     }
-    windowResizeTimer = setTimeout(() => {
+    windowBoundsTimer = setTimeout(() => {
       try {
-        flushWindowSizeSave()
+        flushWindowBounds()
       } catch (error) {
-        console.error('保存窗口尺寸失败', error)
+        console.error('保存窗口位置和大小失败', error)
       }
-    }, 400)
-  })
+    }, 300)
+  }
+  mainWindow.on('move', scheduleBoundsSave)
+  mainWindow.on('resize', scheduleBoundsSave)
+  mainWindow.on('maximize', scheduleBoundsSave)
+  mainWindow.on('unmaximize', scheduleBoundsSave)
 
   // 将主窗口引用传给 SSH 服务，用于数据转发
   sshService.setMainWindow(mainWindow)
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-  }
 }
 
 const gotTheLock = app.requestSingleInstanceLock()
@@ -254,30 +342,19 @@ if (!gotTheLock) {
     })
 
     // 注册 IPC 处理器
-    registerSSHHandlers(storeService)
-    registerStoreHandlers(storeService)
-    registerSftpHandlers()
+    registerSSHHandlers(storeService, () => notifyChange('connections'), sessionService)
+    registerStoreHandlers(storeService, notifyChange)
+    registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
 
-    // IPC: 窗口控制
-    ipcMain.on('window:minimize', () => {
-      mainWindow?.minimize()
-    })
-
-    ipcMain.on('window:maximize', () => {
-      if (mainWindow?.isMaximized()) {
-        mainWindow.unmaximize()
-      } else {
-        mainWindow?.maximize()
-      }
-    })
-
-    ipcMain.on('window:close', () => {
-      mainWindow?.close()
-    })
-
-    ipcMain.handle('window:isMaximized', () => {
-      return mainWindow?.isMaximized() ?? false
+    registerWindowHandlers({
+      main: () => mainWindow,
+      manager: () => managerWindow,
+      files: () => filesWindow,
+      editors,
+      openEditor: openSessionEditor,
+      openManager: openSessionManager,
+      openFiles: openFilesWindow
     })
 
     // IPC: 主题相关
@@ -296,14 +373,6 @@ if (!gotTheLock) {
     })
 
     createWindow()
-
-    mainWindow?.on('maximize', () => {
-      mainWindow?.webContents.send('window:maximized', true)
-    })
-
-    mainWindow?.on('unmaximize', () => {
-      mainWindow?.webContents.send('window:maximized', false)
-    })
 
     app.on('activate', function () {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

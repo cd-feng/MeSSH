@@ -1,7 +1,15 @@
+import { MovableModal } from '../Layout/movable-modal'
 import { useState, useEffect, type JSX } from 'react'
-import { Modal, Table, Button, Space, Popconfirm, Select, Input, Form, message } from 'antd'
-import { PlusOutlined, DeleteOutlined, ImportOutlined, CopyOutlined } from '@ant-design/icons'
-import { useKeyStore, KeyInfo } from '../../stores/keyStore'
+import { Modal, Table, Button, Space, Popconfirm, Select, Input, Form, App as AntApp } from 'antd'
+import {
+  PlusOutlined,
+  DeleteOutlined,
+  ImportOutlined,
+  CopyOutlined,
+  EditOutlined,
+  DownloadOutlined
+} from '@ant-design/icons'
+import { useKeyStore, type KeyInfo } from '../../stores/keyStore'
 
 interface KeyManagerModalProps {
   open: boolean
@@ -9,6 +17,7 @@ interface KeyManagerModalProps {
 }
 
 export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.Element {
+  const { message } = AntApp.useApp()
   const keys = useKeyStore((state) => state.keys)
   const loadKeys = useKeyStore((state) => state.loadKeys)
   const addKey = useKeyStore((state) => state.addKey)
@@ -24,12 +33,31 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
     if (key) addKey(key)
   }
 
-  const generateKeyPair = async (type: 'RSA' | 'ED25519', name: string): Promise<void> => {
-    const key = await window.api?.store?.generateKeyPair(type, name)
-    if (key) addKey(key)
+  const exportPublicKey = async (id: string): Promise<void> => {
+    try {
+      const saved = await window.api.store.exportPublicKey(id)
+      if (saved) message.success({ content: '公钥已保存至 ' + saved, key: 'save-pub' })
+      else message.info({ content: '已取消保存公钥，仍可在密钥管理器中下载', key: 'save-pub' })
+    } catch {
+      message.error('保存公钥失败，密钥仍在管理器中，请重新下载')
+    }
   }
 
-  const [isGenerating, setIsGenerating] = useState(false)
+  const [renaming, setRenaming] = useState<KeyInfo | null>(null)
+  const [name, setName] = useState('')
+  const rename = async (): Promise<void> => {
+    if (!renaming || !name.trim()) return
+    try {
+      await window.api.store.renameKey(renaming.id, name.trim())
+      await loadKeys()
+      setRenaming(null)
+      message.success('密钥已重命名')
+    } catch {
+      message.error('重命名失败，请检查密钥是否仍存在')
+    }
+  }
+  const [generating, setGenerating] = useState(false)
+  const [generatorOpen, setGeneratorOpen] = useState(false)
   const [form] = Form.useForm()
 
   useEffect(() => {
@@ -69,15 +97,20 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
 
   const handleGenerate = async (): Promise<void> => {
     const values = await form.validateFields().catch(() => null)
-    if (!values) return
+    if (!values || generating) return
+    setGenerating(true)
     try {
-      await generateKeyPair(values.type, values.name)
-      setIsGenerating(false)
+      const key = await window.api.store.generateKeyPair(values.type, values.name.trim())
+      addKey(key)
+      setGeneratorOpen(false)
       form.resetFields()
-      message.success('密钥生成成功')
+      message.success({ content: '私钥已保存到密钥管理器，请选择公钥的保存位置', key: 'save-pub' })
+      await exportPublicKey(key.id)
     } catch (error) {
       console.error('生成密钥失败:', error)
       message.error('生成密钥失败，请检查系统密钥库和数据库写入权限')
+    } finally {
+      setGenerating(false)
     }
   }
 
@@ -108,7 +141,28 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
       key: 'action',
       width: 150,
       render: (_: unknown, record: KeyInfo): JSX.Element => (
-        <Space size="small">
+        <Space size={4}>
+          <Button
+            type="text"
+            size="small"
+            title="重命名密钥"
+            aria-label={'重命名 ' + record.name}
+            icon={<EditOutlined />}
+            onClick={() => {
+              setName(record.name)
+              setRenaming(record)
+            }}
+          />
+          {record.publicKey && (
+            <Button
+              icon={<DownloadOutlined />}
+              type="text"
+              size="small"
+              title="下载公钥"
+              aria-label="下载公钥"
+              onClick={() => void exportPublicKey(record.id)}
+            />
+          )}
           {record.publicKey && (
             <Button
               type="text"
@@ -143,7 +197,10 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
   return (
     <>
       <Modal
-        title="密钥管理"
+        modalRender={MovableModal}
+        centered
+        title="密钥管理器"
+        zIndex={1100}
         open={open}
         onCancel={onClose}
         width={650}
@@ -152,7 +209,7 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
       >
         <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between' }}>
           <Space>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setIsGenerating(true)}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setGeneratorOpen(true)}>
               生成新密钥
             </Button>
             <Button icon={<ImportOutlined />} onClick={handleImport}>
@@ -167,16 +224,45 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
           rowKey="id"
           pagination={false}
           size="small"
-          scroll={{ y: 300 }}
+          scroll={keys.length > 7 ? { y: 300 } : undefined}
         />
       </Modal>
 
       <Modal
+        modalRender={MovableModal}
+        centered
+        width={360}
+        zIndex={1110}
+        open={!!renaming}
+        title="重命名密钥"
+        okText="保存"
+        cancelText="取消"
+        onOk={rename}
+        okButtonProps={{ disabled: !name.trim() || name.trim() === renaming?.name }}
+        onCancel={() => setRenaming(null)}
+        destroyOnHidden
+      >
+        <Input
+          autoFocus
+          aria-label="密钥名称"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onPressEnter={() => {
+            if (name.trim() !== renaming?.name) void rename()
+          }}
+        />
+      </Modal>
+
+      <Modal
+        modalRender={MovableModal}
+        centered
         title="生成新密钥"
-        open={isGenerating}
-        onCancel={() => setIsGenerating(false)}
+        zIndex={1110}
+        open={generatorOpen}
+        onCancel={() => setGeneratorOpen(false)}
         onOk={handleGenerate}
-        okText="生成"
+        confirmLoading={generating}
+        okText="生成并保存公钥"
         cancelText="取消"
         destroyOnHidden
       >
@@ -184,7 +270,7 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
           <Form.Item
             name="name"
             label="密钥名称"
-            rules={[{ required: true, message: '请输入密钥名称' }]}
+            rules={[{ required: true, whitespace: true, message: '请输入密钥名称' }]}
           >
             <Input placeholder="例如：my_prod_server_key" />
           </Form.Item>

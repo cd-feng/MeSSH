@@ -1,9 +1,34 @@
 /* ==========================================================================
-   新建 / 编辑连接表单
+   新建 / 编辑会话表单
    ========================================================================== */
 
+.session-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+}
+.editor-body {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 14px 20px 4px;
+}
+.editor-error {
+  color: var(--danger-color);
+  padding: 20px;
+}
 .connection-form {
   padding: 4px 0 0;
+}
+
+.connection-form .ant-form-item {
+  margin-bottom: 13px;
+}
+.connection-form .form-row:last-child .ant-form-item {
+  margin-bottom: 6px;
 }
 
 .form-row {
@@ -32,5 +57,65 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 4px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border-color);
+  background: var(--glass-header);
+}
+
+.login-note,
+.login-options,
+.login-hint {
+  margin: 8px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.login-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.login-options .ant-checkbox-wrapper {
+  margin: 0;
+}
+.login-destination {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-block: 14px 16px;
+  padding: 10px 12px;
+  background: var(--glass-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+.login-destination span {
+  color: var(--text-secondary);
+  font: 12px var(--font-mono);
+}
+.login-dialog .ant-form-item {
+  margin-bottom: 14px;
+}
+.login-dialog .ant-segmented {
+  margin-bottom: 12px;
+}
+.login-hint {
+  color: var(--warning-color);
+}
+.login-dialog .ant-modal-footer {
+  margin-top: 20px;
+}
+
+.login-dialog .ant-btn-link {
+  color: var(--accent-color);
+}
+.login-dialog .ant-btn-link:not(:disabled):hover {
+  color: var(--accent-color-strong);
+}
+
+.connection-form .ant-form-item .ant-form-item-label {
+  padding-bottom: 5px;
+}
+.connection-form .ant-form-item-label > label {
+  height: auto;
 }

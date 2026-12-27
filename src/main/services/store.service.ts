@@ -4,6 +4,7 @@ import {
   isThemeMode,
   type AppSettings,
   type ConnectionPosition,
+  type ConnectionSummary,
   type KeyInfo,
   type StoredConnection,
   type StoredGroup
@@ -86,8 +87,8 @@ export class StoreService {
       authType: row.auth_type as StoredConnection['authType'],
       groupId: row.group_id as string,
       createdAt: row.created_at as number,
-      ...(row.password === null ? {} : { password: this.decrypt(row.password) }),
-      ...(row.passphrase === null ? {} : { passphrase: this.decrypt(row.passphrase) }),
+      ...(row.password == null ? {} : { password: this.decrypt(row.password) }),
+      ...(row.passphrase == null ? {} : { passphrase: this.decrypt(row.passphrase) }),
       ...(row.key_id === null ? {} : { keyId: row.key_id as string }),
       ...(row.color === null ? {} : { color: row.color as string }),
       ...(row.last_connected_at === null
@@ -96,9 +97,12 @@ export class StoreService {
     }
   }
 
-  getConnections(): StoredConnection[] {
+  getConnections(): ConnectionSummary[] {
     return this.db
-      .prepare('SELECT * FROM connections ORDER BY sort_order, rowid')
+      .prepare(
+        `SELECT id, name, host, port, username, auth_type, key_id, group_id, color,
+        last_connected_at, created_at FROM connections ORDER BY sort_order, rowid`
+      )
       .all()
       .map((row) => this.readConnection(row))
   }
@@ -149,17 +153,28 @@ export class StoreService {
     this.db.prepare('DELETE FROM connections WHERE id = ?').run(id)
   }
 
-  updateLastConnected(host: string, port: number, username: string): void {
-    this.db
-      .prepare(
-        `
-      UPDATE connections SET last_connected_at = ? WHERE id = (
-        SELECT id FROM connections WHERE host = ? AND port = ? AND username = ?
-        ORDER BY sort_order, rowid LIMIT 1
-      )
-    `
-      )
-      .run(Date.now(), host, port, username)
+  // 登录期间另一窗口可以改名、移动或删除会话；避免旧请求覆盖新配置。
+  saveLogin(
+    original: StoredConnection,
+    login: Pick<StoredConnection, 'username' | 'authType' | 'keyId' | 'password' | 'passphrase'>
+  ): void {
+    const current = this.getConnection(original.id)
+    if (
+      !current ||
+      current.host !== original.host ||
+      current.port !== original.port ||
+      current.username !== original.username ||
+      current.keyId !== original.keyId ||
+      current.password !== original.password ||
+      current.passphrase !== original.passphrase
+    ) {
+      throw new Error('会话已修改，未保存登录信息')
+    }
+    this.saveConnection({ ...current, ...login })
+  }
+
+  updateLastConnected(id: string): void {
+    this.db.prepare('UPDATE connections SET last_connected_at = ? WHERE id = ?').run(Date.now(), id)
   }
 
   // 拖拽只更新位置和分组，不接收或重写任何凭据。旧快照、重复 ID 均回滚。
@@ -221,6 +236,13 @@ export class StoreService {
   getSettings(): AppSettings | null {
     const row = this.db.prepare('SELECT * FROM settings WHERE id = 1').get()
     if (!row) return null
+    // 旧配色按明暗回退。下次保存设置会写入现行主题 ID。
+    const theme =
+      row.theme === 'solarized-light'
+        ? 'light'
+        : ['dracula', 'gruvbox', 'nord'].includes(String(row.theme))
+          ? 'dark'
+          : row.theme
     return {
       fontSize: row.font_size as number,
       scrollback: row.scrollback as number,
@@ -228,9 +250,12 @@ export class StoreService {
       connectionTimeout: row.connection_timeout as number,
       keepaliveInterval: row.keepalive_interval as number,
       rememberWindowSize: Boolean(row.remember_window_size),
+      ...(row.window_x === null ? {} : { windowX: row.window_x as number }),
+      ...(row.window_y === null ? {} : { windowY: row.window_y as number }),
+      ...(row.window_maximized ? { windowMaximized: true } : {}),
       ...(row.window_width === null ? {} : { windowWidth: row.window_width as number }),
       ...(row.window_height === null ? {} : { windowHeight: row.window_height as number }),
-      ...(isThemeMode(row.theme) ? { theme: row.theme } : {})
+      ...(isThemeMode(theme) ? { theme } : {})
     }
   }
 
@@ -242,8 +267,8 @@ export class StoreService {
         `
       INSERT OR REPLACE INTO settings (
         id, font_size, scrollback, cursor_blink, connection_timeout, keepalive_interval,
-        remember_window_size, window_width, window_height, theme
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        remember_window_size, window_width, window_height, window_x, window_y, window_maximized, theme
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
       )
       .run(
@@ -252,9 +277,12 @@ export class StoreService {
         Number(settings.cursorBlink),
         settings.connectionTimeout,
         settings.keepaliveInterval,
-        Number(settings.rememberWindowSize ?? false),
+        Number(settings.rememberWindowSize ?? true),
         settings.windowWidth ?? null,
         settings.windowHeight ?? null,
+        settings.windowX ?? null,
+        settings.windowY ?? null,
+        Number(settings.windowMaximized ?? false),
         settings.theme ?? null
       )
   }
@@ -290,6 +318,12 @@ export class StoreService {
         key.remark ?? null,
         key.createdAt
       )
+  }
+
+  renameKey(id: string, name: string): void {
+    if (!name.trim()) throw new Error('密钥名称不能为空')
+    if (!this.db.prepare('UPDATE ssh_keys SET name = ? WHERE id = ?').run(name.trim(), id).changes)
+      throw new Error('密钥不存在')
   }
 
   deleteKey(id: string): void {

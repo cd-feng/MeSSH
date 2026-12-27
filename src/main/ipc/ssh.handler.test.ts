@@ -14,6 +14,8 @@ const { handlers, sshServiceMock, storeServiceMock } = vi.hoisted(() => ({
     isConnected: vi.fn()
   },
   storeServiceMock: {
+    getConnection: vi.fn(),
+    saveLogin: vi.fn(),
     getKeyWithPrivate: vi.fn(),
     updateLastConnected: vi.fn()
   }
@@ -31,10 +33,21 @@ vi.mock('../services/ssh.service', () => ({ sshService: sshServiceMock }))
 import { registerSSHHandlers } from './ssh.handler'
 
 describe('ssh:connect handler', () => {
+  const notify = vi.fn()
+  const request = { sessionId: 'session-1', connectionId: 'saved' }
+  const saved = {
+    id: 'saved',
+    host: 'example.com',
+    port: 22,
+    username: 'deploy',
+    authType: 'password',
+    password: 'secret'
+  }
   beforeEach(() => {
     handlers.clear()
-    vi.clearAllMocks()
-    registerSSHHandlers(storeServiceMock)
+    vi.resetAllMocks()
+    storeServiceMock.getConnection.mockReturnValue(saved)
+    registerSSHHandlers(storeServiceMock, notify)
   })
 
   it('确认帧只接受正整数代次与序号，不再接收旧的字节 ACK', () => {
@@ -47,15 +60,55 @@ describe('ssh:connect handler', () => {
     expect(sshServiceMock.ackOutput).toHaveBeenCalledExactlyOnceWith('a', 2, 3)
   })
 
+  it('按会话 ID 读取凭据，成功后通知两个窗口刷新最近会话', async () => {
+    sshServiceMock.connect.mockResolvedValue({ success: true })
+    await handlers.get('ssh:connect')?.({}, request)
+    expect(storeServiceMock.getConnection).toHaveBeenCalledWith('saved')
+    expect(sshServiceMock.connect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: saved.host,
+        login: expect.any(Function),
+        sessionId: request.sessionId
+      })
+    )
+    expect(storeServiceMock.updateLastConnected).toHaveBeenCalledWith('saved')
+    expect(notify).toHaveBeenCalledOnce()
+  })
+  it('密钥会话按当前保存的引用读取，交给 SSH 服务并保留超时设置', async () => {
+    storeServiceMock.getConnection.mockReturnValue({
+      ...saved,
+      authType: 'key',
+      password: undefined,
+      keyId: 'key',
+      passphrase: 'sample'
+    })
+    storeServiceMock.getKeyWithPrivate.mockReturnValue({ privateKeyRaw: 'test-key' })
+    sshServiceMock.connect.mockImplementation(async ({ login }) => {
+      const method = await login(['publickey'], false)
+      expect(method).toMatchObject({ type: 'publickey', key: 'test-key', passphrase: 'sample' })
+      return { success: true }
+    })
+    await handlers.get('ssh:connect')?.({}, { ...request, timeout: 12, keepaliveInterval: 20 })
+    expect(storeServiceMock.getKeyWithPrivate).toHaveBeenCalledWith('key')
+    expect(sshServiceMock.connect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        login: expect.any(Function),
+        timeout: 12,
+        keepaliveInterval: 20
+      })
+    )
+  })
+
+  it('缺失的会话不发起连接，连接失败也不能写入最近会话', async () => {
+    storeServiceMock.getConnection.mockReturnValueOnce(undefined)
+    expect(await handlers.get('ssh:connect')?.({}, request)).toMatchObject({ success: false })
+    expect(sshServiceMock.connect).not.toHaveBeenCalled()
+    sshServiceMock.connect.mockResolvedValue({ success: false })
+    await handlers.get('ssh:connect')?.({}, request)
+    expect(storeServiceMock.updateLastConnected).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+  })
   it('最后连接时间写盘失败时仍返回已建立的 SSH 连接', async () => {
-    const params = {
-      sessionId: 'session-1',
-      host: 'example.com',
-      port: 22,
-      username: 'deploy',
-      authType: 'password' as const,
-      password: 'secret'
-    }
     sshServiceMock.connect.mockResolvedValue({ success: true })
     storeServiceMock.updateLastConnected.mockImplementation(() => {
       throw new Error('disk full')
@@ -63,8 +116,8 @@ describe('ssh:connect handler', () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const connectHandler = handlers.get('ssh:connect')
-    await expect(connectHandler?.({}, params)).resolves.toEqual({ success: true })
-    expect(storeServiceMock.updateLastConnected).toHaveBeenCalledWith('example.com', 22, 'deploy')
+    await expect(connectHandler?.({}, request)).resolves.toEqual({ success: true })
+    expect(storeServiceMock.updateLastConnected).toHaveBeenCalledWith('saved')
     expect(consoleErrorSpy).toHaveBeenCalledWith(
       '更新最后连接时间失败:',
       expect.objectContaining({ message: 'disk full' })

@@ -2,7 +2,12 @@ import { useEffect, useState, useCallback, type JSX } from 'react'
 import { ConfigProvider, theme, App as AntApp, type ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { AppHeader } from './components/Layout/AppHeader'
-import { Sidebar } from './components/Layout/Sidebar'
+import { LoginModal } from './components/Connection/LoginModal'
+import { FileWindow } from './components/Sftp/FileWindow'
+import { SessionManager } from './components/Layout/SessionManager'
+import { KeyManagerModal } from './components/Settings/KeyManagerModal'
+import { useKeyStore } from './stores/keyStore'
+import type { ConnectionSummary, StoredConnection } from '../../shared/store'
 import { MainContent } from './components/Layout/MainContent'
 import { ConnectionForm } from './components/Connection/ConnectionForm'
 import { HostKeyPromptModal } from './components/Connection/HostKeyPromptModal'
@@ -11,28 +16,63 @@ import { useThemeStore, initTheme, THEME_CYCLE, type ThemeMode } from './stores/
 import { THEME_PALETTES } from './styles/theme-palettes'
 import { useTerminalStore } from './stores/terminalStore'
 import { useSettingsStore } from './stores/settingsStore'
-import { useConnectionStore, type ConnectionConfig } from './stores/connectionStore'
-import { parseQuickConnect, type QuickConnectTarget } from './utils/quickConnect'
+import { refreshConnections, useConnectionStore } from './stores/connectionStore'
 import { shouldPreventRendererReload } from './components/Terminal/terminal-shortcuts'
 import './styles/index.css'
 
 function AppContent(): JSX.Element {
   const themeMode = useThemeStore((state) => state.mode)
-  const { settings } = useSettingsStore()
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [connectionFormOpen, setConnectionFormOpen] = useState(false)
-  const [defaultGroupId, setDefaultGroupId] = useState<string | undefined>(undefined)
-  const [quickConnectTarget, setQuickConnectTarget] = useState<QuickConnectTarget | null>(null)
+  const role = window.api?.window.role ?? 'main'
+  const manager = role === 'manager'
+  const files = role === 'files'
+  const [editor, setEditor] = useState<{
+    editing?: StoredConnection
+    groupId?: string
+    error?: string
+  } | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-
-  const [editingConnectionId, setEditingConnectionId] = useState<string | null>(null)
-  const addTab = useTerminalStore((state) => state.addTab)
-  const connections = useConnectionStore((state) => state.connections)
+  const [keysOpen, setKeysOpen] = useState(false)
   const { message } = AntApp.useApp()
+  const openNew = useCallback((groupId?: string) => window.api.window.openEditor({ groupId }), [])
+  const openManager = useCallback(() => window.api?.window.openManager(), [])
+  const openKeys = useCallback(() => setKeysOpen(true), [])
 
   useEffect(() => {
-    initTheme()
-  }, [])
+    if (files) document.title = '文件管理 · MeSSH'
+    if (manager) document.title = '会话管理 · MeSSH'
+    void initTheme()
+    if (!window.api) return
+    const dispose = window.api.store.onChanged((change) => {
+      if (change === 'connections') void refreshConnections()
+      if (role !== 'main' && change === 'keys') void useKeyStore.getState().loadKeys()
+      if (role !== 'main' && change === 'theme') void initTheme()
+    })
+    void refreshConnections()
+    return dispose
+  }, [manager, files, role])
+
+  useEffect(() => {
+    if (role !== 'editor') return
+    let current = true
+    void window.api.window
+      .editorTarget()
+      .then(async ({ editingId, groupId }) => {
+        const editing = editingId ? await window.api.store.getConnection(editingId) : undefined
+        if (!current) return
+        if (editingId && !editing) {
+          setEditor({ error: '该会话已删除' })
+          return
+        }
+        document.title = (editing ? '编辑会话' : '新建会话') + ' · MeSSH'
+        setEditor({ editing, groupId })
+      })
+      .catch(() => {
+        if (current) setEditor({ error: '无法读取会话，请检查系统密钥库' })
+      })
+    return () => {
+      current = false
+    }
+  }, [role])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', themeMode)
@@ -62,134 +102,126 @@ function AppContent(): JSX.Element {
   }, [])
 
   const handleConnect = useCallback(
-    async (connection: ConnectionConfig) => {
-      if (!window.api?.ssh) {
-        message.error('SSH 功能不可用（非 Electron 环境）')
+    async (connectionId: string) => {
+      if (manager || role === 'editor') {
+        window.api.window.connectSession(connectionId)
         return
       }
-      const tabId = crypto.randomUUID()
+      const { connectionTimeout, keepaliveInterval } = useSettingsStore.getState().settings
       const sessionId = crypto.randomUUID()
+      const getConnection = (): ConnectionSummary | undefined =>
+        useConnectionStore.getState().connections.find((item) => item.id === connectionId)
+      const original = getConnection()
+      const key = 'ssh-connect-' + sessionId
       message.loading({
-        content: `正在连接 ${connection.host}...`,
-        key: 'ssh-connect',
+        content: original ? '正在连接 ' + original.name : '正在连接…',
+        key,
         duration: 0
       })
-
       try {
         const result = await window.api.ssh.connect({
+          connectionId,
           sessionId,
-          host: connection.host,
-          port: connection.port,
-          username: connection.username,
-          authType: connection.authType,
-          password: connection.password,
-          keyId: connection.keyId,
-          passphrase: connection.passphrase,
-          timeout: settings.connectionTimeout,
-          keepaliveInterval: settings.keepaliveInterval
+          timeout: connectionTimeout,
+          keepaliveInterval
         })
-
-        if (result.success) {
-          message.success({ content: '连接成功', key: 'ssh-connect' })
-          addTab({
-            id: tabId,
-            sessionId,
-            title: connection.name || `${connection.username}@${connection.host}`,
-            connectionId: connection.id,
-            type: 'terminal'
-          })
-        } else {
-          message.error({
-            content: `连接失败: ${result.error}`,
-            key: 'ssh-connect',
-            duration: 5
-          })
+        if (result.cancelled) {
+          message.destroy(key)
+          return
         }
-      } catch (err: unknown) {
-        const errorMessage = err instanceof Error ? err.message : String(err)
-        message.error({
-          content: `连接异常: ${errorMessage}`,
-          key: 'ssh-connect',
-          duration: 5
+        if (!result.success) {
+          message.error({ content: '连接失败：' + result.error, key, duration: 5 })
+          return
+        }
+        message.destroy(key)
+        if (result.warning) message.warning(result.warning)
+        const connection = original ?? getConnection()
+        useTerminalStore.getState().addTab({
+          id: crypto.randomUUID(),
+          sessionId,
+          connectionId,
+          title: connection?.name || connection?.host || 'SSH',
+          type: 'terminal'
         })
-      }
-    },
-    [addTab, message, settings]
-  )
-
-  const handleNewConnection = useCallback((groupId?: string) => {
-    setEditingConnectionId(null)
-    setDefaultGroupId(groupId)
-    setQuickConnectTarget(null)
-    setConnectionFormOpen(true)
-  }, [])
-
-  const handleEditConnection = useCallback((id: string) => {
-    setEditingConnectionId(id)
-    setQuickConnectTarget(null)
-    setConnectionFormOpen(true)
-  }, [])
-
-  const handleQuickConnect = useCallback(
-    (value: string): boolean => {
-      try {
-        const target = parseQuickConnect(value)
-        const existingConnection = connections.find(
-          (connection) =>
-            connection.username === target.username &&
-            connection.host.toLowerCase() === target.host.toLowerCase() &&
-            connection.port === target.port
-        )
-
-        if (existingConnection) {
-          void handleConnect(existingConnection)
-        } else {
-          setEditingConnectionId(null)
-          setDefaultGroupId(undefined)
-          setQuickConnectTarget(target)
-          setConnectionFormOpen(true)
-        }
-        return true
       } catch (error) {
-        message.warning(error instanceof Error ? error.message : '快速连接格式无效')
-        return false
+        message.error({ content: '连接异常：' + String(error), key, duration: 5 })
       }
     },
-    [connections, handleConnect, message]
+    [manager, message, role]
   )
 
-  const handleConnectionFormClose = useCallback((): void => {
-    setConnectionFormOpen(false)
-    setQuickConnectTarget(null)
-  }, [])
+  useEffect(() => {
+    if (role !== 'main' || !window.api) return
+    const disposeConnect = window.api.window.onConnectSession(handleConnect)
+    const disposeKeys = window.api.window.onOpenKeys(openKeys)
+    return () => {
+      disposeConnect()
+      disposeKeys()
+    }
+  }, [handleConnect, role, openKeys])
+
+  const handleEdit = (editingId: string): void => window.api.window.openEditor({ editingId })
+  const title =
+    role === 'main'
+      ? 'MeSSH'
+      : manager
+        ? '会话管理'
+        : files
+          ? '文件管理'
+          : editor?.editing
+            ? '编辑会话'
+            : '新建会话'
 
   return (
     <div className="app-layout">
-      <AppHeader onOpenSettings={() => setSettingsOpen(true)} onQuickConnect={handleQuickConnect} />
-      <div className="app-body">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
-          onNewConnection={handleNewConnection}
-          onEditConnection={handleEditConnection}
+      <AppHeader
+        title={title}
+        main={role === 'main'}
+        onNew={openNew}
+        onOpen={openManager}
+        onOpenKeys={openKeys}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+      {role === 'editor' ? (
+        editor?.error ? (
+          <div className="editor-error">{editor.error}</div>
+        ) : (
+          editor && (
+            <ConnectionForm
+              editing={editor.editing}
+              defaultGroupId={editor.groupId}
+              onClose={() => window.api.window.close()}
+              onConnect={handleConnect}
+            />
+          )
+        )
+      ) : files ? (
+        <FileWindow />
+      ) : manager ? (
+        <SessionManager
+          onNewConnection={openNew}
+          onEditConnection={handleEdit}
           onConnect={handleConnect}
         />
-        <MainContent onNewConnection={handleNewConnection} onConnect={handleConnect} />
-      </div>
-
-      <ConnectionForm
-        open={connectionFormOpen}
-        editingId={editingConnectionId}
-        defaultGroupId={defaultGroupId}
-        initialTarget={quickConnectTarget}
-        onClose={handleConnectionFormClose}
-        onConnect={handleConnect}
-      />
-
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-
-      {/* 主机密钥确认：挂在应用级，任何入口发起的连接都能弹出 */}
-      <HostKeyPromptModal />
+      ) : (
+        <>
+          <div className="app-body">
+            <MainContent
+              onNewConnection={openNew}
+              onOpenManager={openManager}
+              onConnect={handleConnect}
+            />
+          </div>
+          <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+          <KeyManagerModal open={keysOpen} onClose={() => setKeysOpen(false)} />
+        </>
+      )}
+      {(role === 'main' || files) && (
+        <>
+          <LoginModal onKeys={files ? () => window.api.window.openKeys() : openKeys} />
+          <HostKeyPromptModal />
+        </>
+      )}
     </div>
   )
 }
@@ -214,12 +246,15 @@ function createAntTheme(mode: keyof typeof THEME_PALETTES): ThemeConfig {
       colorError: antd.colorError,
       colorWarning: antd.colorWarning,
       borderRadius: 6,
-      fontSize: 13,
+      fontSize: 12,
+      controlHeight: 28,
+      fontSizeLG: 14,
       colorBgContainer: antd.colorBgContainer,
       colorBgElevated: antd.colorBgElevated,
       colorBgLayout: antd.colorBgLayout,
       colorBorder: antd.colorBorder,
       colorText: antd.colorText,
+      colorTextPlaceholder: antd.colorTextSecondary,
       colorTextSecondary: antd.colorTextSecondary
     },
     // 亮色主按钮用深字，但 Tooltip 等深底浮层仍需 AntD 默认的浅字。

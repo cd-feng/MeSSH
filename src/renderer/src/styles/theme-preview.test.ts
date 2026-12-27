@@ -12,7 +12,6 @@ vi.mock('antd', () => ({
   Modal: ({ open, children }: { open: boolean; children: ReactNode }) => (open ? children : null),
   Switch: () => null
 }))
-vi.mock('../components/Settings/KeyManagerModal', () => ({ KeyManagerModal: () => null }))
 
 describe('设置页玻璃主题卡', () => {
   const markup = renderToStaticMarkup(

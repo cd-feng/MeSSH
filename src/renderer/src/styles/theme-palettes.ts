@@ -37,22 +37,22 @@ export interface ThemePalette {
 }
 
 export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
-  /** 珍珠白与冰蓝 */
+  /** 浅色：中性白与浅灰，松绿色强调。 */
   light: {
     label: '浅色模式',
     antd: {
       algorithm: 'default',
-      colorPrimary: '#10499e',
+      colorPrimary: '#00664b',
       primaryColor: '#ffffff',
-      colorSuccess: '#10503d',
-      colorError: '#a01b3c',
-      colorWarning: '#704300',
+      colorSuccess: '#14643c',
+      colorError: '#af253a',
+      colorWarning: '#805000',
       colorBgContainer: '#ffffff',
       colorBgElevated: '#ffffff',
-      colorBgLayout: '#e2ebf8',
-      colorBorder: '#c2cfe3',
-      colorText: '#172337',
-      colorTextSecondary: '#35465c'
+      colorBgLayout: '#f4f4f4',
+      colorBorder: '#dedede',
+      colorText: '#202020',
+      colorTextSecondary: '#585858'
     },
     terminalTypography: {
       fontFamily: "'MeSSH JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace",
@@ -62,46 +62,46 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
       letterSpacing: 0
     },
     xterm: {
-      background: '#f8faff',
-      foreground: '#172337',
-      cursor: '#10499e',
-      cursorAccent: '#f8faff',
-      selectionBackground: '#3779ef52',
-      black: '#0e1626',
-      red: '#a01b3c',
-      green: '#10503d',
-      yellow: '#704300',
-      blue: '#10499e',
-      magenta: '#6c2e77',
-      cyan: '#0f525f',
-      white: '#44526b',
-      brightBlack: '#35465c',
-      brightRed: '#aa192e',
-      brightGreen: '#125b44',
-      brightYellow: '#844507',
-      brightBlue: '#094cb1',
-      brightMagenta: '#67349e',
-      brightCyan: '#005673',
-      brightWhite: '#50596b'
+      background: '#ffffff',
+      foreground: '#202020',
+      cursor: '#00664b',
+      cursorAccent: '#ffffff',
+      selectionBackground: '#16845f38',
+      black: '#171717',
+      red: '#ae293b',
+      green: '#136441',
+      yellow: '#805000',
+      blue: '#215497',
+      magenta: '#863b7c',
+      cyan: '#006069',
+      white: '#454545',
+      brightBlack: '#606060',
+      brightRed: '#bc1b30',
+      brightGreen: '#126c3c',
+      brightYellow: '#8a4f09',
+      brightBlue: '#1d59ac',
+      brightMagenta: '#78369a',
+      brightCyan: '#056475',
+      brightWhite: '#585858'
     }
   },
 
-  /** 墨蓝与星辉 */
+  /** 深色：中性炭黑与石墨灰，薄荷绿色强调。 */
   dark: {
     label: '深色模式',
     antd: {
       algorithm: 'dark',
-      colorPrimary: '#91c4ff',
-      primaryColor: '#070d1c',
-      colorSuccess: '#81e1b3',
-      colorError: '#ffa9ae',
-      colorWarning: '#ffd38a',
-      colorBgContainer: '#203458',
-      colorBgElevated: '#203458',
-      colorBgLayout: '#070d1c',
-      colorBorder: '#344c72',
-      colorText: '#eef5ff',
-      colorTextSecondary: '#c0d3eb'
+      colorPrimary: '#75deb3',
+      primaryColor: '#101010',
+      colorSuccess: '#86d9a5',
+      colorError: '#ff9b9b',
+      colorWarning: '#f4c778',
+      colorBgContainer: '#2c2c2c',
+      colorBgElevated: '#2c2c2c',
+      colorBgLayout: '#141414',
+      colorBorder: '#393939',
+      colorText: '#eeeeee',
+      colorTextSecondary: '#b5b5b5'
     },
     terminalTypography: {
       fontFamily: "'MeSSH JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace",
@@ -111,26 +111,26 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
       letterSpacing: 0
     },
     xterm: {
-      background: '#0c1528',
-      foreground: '#eef5ff',
-      cursor: '#91c4ff',
-      cursorAccent: '#0c1528',
-      selectionBackground: '#75acff59',
-      black: '#070d1c',
-      red: '#ffa9ae',
-      green: '#95ddb2',
-      yellow: '#ffd38a',
-      blue: '#91c4ff',
-      magenta: '#d4afff',
-      cyan: '#86dedf',
-      white: '#cad9ef',
-      brightBlack: '#a3b5d3',
-      brightRed: '#ffbbc6',
-      brightGreen: '#bcf7b9',
-      brightYellow: '#ffdfab',
-      brightBlue: '#bbdeff',
-      brightMagenta: '#dfc7ff',
-      brightCyan: '#a2edfc',
+      background: '#1c1c1c',
+      foreground: '#eeeeee',
+      cursor: '#75deb3',
+      cursorAccent: '#1c1c1c',
+      selectionBackground: '#68d5a74d',
+      black: '#101010',
+      red: '#ff9191',
+      green: '#89d49e',
+      yellow: '#efca81',
+      blue: '#89baff',
+      magenta: '#d5a6eb',
+      cyan: '#78d5d5',
+      white: '#cdcdcd',
+      brightBlack: '#a3a3a3',
+      brightRed: '#ffb0ac',
+      brightGreen: '#a8e8b5',
+      brightYellow: '#ffe19b',
+      brightBlue: '#adcfff',
+      brightMagenta: '#e6c4ff',
+      brightCyan: '#a8ecec',
       brightWhite: '#ffffff'
     }
   },
@@ -181,202 +181,6 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
       brightMagenta: '#ffaeec',
       brightCyan: '#7dffe8',
       brightWhite: '#ffffff'
-    }
-  },
-
-  /** 霜蓝与极光 */
-  nord: {
-    label: '北欧极地',
-    antd: {
-      algorithm: 'dark',
-      colorPrimary: '#9feaf2',
-      primaryColor: '#0d1f32',
-      colorSuccess: '#b4e5bd',
-      colorError: '#ffbbbf',
-      colorWarning: '#ffda98',
-      colorBgContainer: '#2e485f',
-      colorBgElevated: '#2e485f',
-      colorBgLayout: '#0d1f32',
-      colorBorder: '#45637e',
-      colorText: '#f2faff',
-      colorTextSecondary: '#c7ddea'
-    },
-    terminalTypography: {
-      fontFamily: "'MeSSH JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace",
-      fontWeight: 400,
-      fontWeightBold: 700,
-      lineHeight: 1.2,
-      letterSpacing: 0
-    },
-    xterm: {
-      background: '#182f44',
-      foreground: '#f2faff',
-      cursor: '#9feaf2',
-      cursorAccent: '#182f44',
-      selectionBackground: '#92dcf052',
-      black: '#0d1f32',
-      red: '#ffbbbf',
-      green: '#b4e5bd',
-      yellow: '#ffda98',
-      blue: '#9bccff',
-      magenta: '#d8bce8',
-      cyan: '#9feaf2',
-      white: '#dce8fa',
-      brightBlack: '#a6c2d6',
-      brightRed: '#ffc8cd',
-      brightGreen: '#ceffda',
-      brightYellow: '#ffebbd',
-      brightBlue: '#bedcff',
-      brightMagenta: '#edd3fc',
-      brightCyan: '#c1f7ff',
-      brightWhite: '#ffffff'
-    }
-  },
-
-  /** 夜紫与兰花 */
-  dracula: {
-    label: '德古拉',
-    antd: {
-      algorithm: 'dark',
-      colorPrimary: '#d7b1ff',
-      primaryColor: '#150b20',
-      colorSuccess: '#86f3b0',
-      colorError: '#ffacb5',
-      colorWarning: '#f8f797',
-      colorBgContainer: '#402d56',
-      colorBgElevated: '#402d56',
-      colorBgLayout: '#150b20',
-      colorBorder: '#584171',
-      colorText: '#fff6ff',
-      colorTextSecondary: '#decbf2'
-    },
-    terminalTypography: {
-      fontFamily: "'MeSSH Fira Code', Menlo, Consolas, 'Liberation Mono', monospace",
-      fontWeight: 400,
-      fontWeightBold: 700,
-      lineHeight: 1.15,
-      letterSpacing: 0
-    },
-    xterm: {
-      background: '#21132f',
-      foreground: '#fff6ff',
-      cursor: '#d7b1ff',
-      cursorAccent: '#21132f',
-      selectionBackground: '#cc94ff5e',
-      black: '#150b20',
-      red: '#ffacb5',
-      green: '#6efbaf',
-      yellow: '#f8f797',
-      blue: '#d7b1ff',
-      magenta: '#ff95d5',
-      cyan: '#8be9fd',
-      white: '#f8f8f2',
-      brightBlack: '#baaeda',
-      brightRed: '#ffb6b6',
-      brightGreen: '#92ffbb',
-      brightYellow: '#ffffa5',
-      brightBlue: '#e8ceff',
-      brightMagenta: '#ffbaeb',
-      brightCyan: '#a4ffff',
-      brightWhite: '#ffffff'
-    }
-  },
-
-  /** 烟茶与琥珀 */
-  gruvbox: {
-    label: '复古暖棕',
-    antd: {
-      algorithm: 'dark',
-      colorPrimary: '#ffce72',
-      primaryColor: '#1b100b',
-      colorSuccess: '#cae391',
-      colorError: '#ffab95',
-      colorWarning: '#ffcf79',
-      colorBgContainer: '#50382b',
-      colorBgElevated: '#50382b',
-      colorBgLayout: '#1b100b',
-      colorBorder: '#745341',
-      colorText: '#fff0d7',
-      colorTextSecondary: '#e7d0b2'
-    },
-    terminalTypography: {
-      fontFamily: "'MeSSH IBM Plex Mono', Menlo, Consolas, 'Liberation Mono', monospace",
-      fontWeight: 500,
-      fontWeightBold: 700,
-      lineHeight: 1.1,
-      letterSpacing: 0
-    },
-    xterm: {
-      background: '#301d12',
-      foreground: '#fff0d7',
-      cursor: '#ffce72',
-      cursorAccent: '#301d12',
-      selectionBackground: '#ffbe5852',
-      black: '#1b100b',
-      red: '#ffab95',
-      green: '#cfd979',
-      yellow: '#ffce72',
-      blue: '#a7d5d4',
-      magenta: '#eca3ba',
-      cyan: '#a3da98',
-      white: '#ebdbb2',
-      brightBlack: '#d2b88e',
-      brightRed: '#ffc1a0',
-      brightGreen: '#e4ef92',
-      brightYellow: '#ffe09e',
-      brightBlue: '#c1eeef',
-      brightMagenta: '#ffc5d9',
-      brightCyan: '#c0f5a9',
-      brightWhite: '#fff9e1'
-    }
-  },
-
-  /** 麦色与海盐青 */
-  'solarized-light': {
-    label: '日光',
-    antd: {
-      algorithm: 'default',
-      colorPrimary: '#004b60',
-      primaryColor: '#ffffff',
-      colorSuccess: '#384c00',
-      colorError: '#96232e',
-      colorWarning: '#704000',
-      colorBgContainer: '#fff9e6',
-      colorBgElevated: '#fff9e6',
-      colorBgLayout: '#f0e2bc',
-      colorBorder: '#d3c492',
-      colorText: '#1a3038',
-      colorTextSecondary: '#3f4a42'
-    },
-    terminalTypography: {
-      fontFamily: "'MeSSH IBM Plex Mono', Menlo, Consolas, 'Liberation Mono', monospace",
-      fontWeight: 400,
-      fontWeightBold: 700,
-      lineHeight: 1.15,
-      letterSpacing: 0
-    },
-    xterm: {
-      background: '#fff3d1',
-      foreground: '#1a3038',
-      cursor: '#004b60',
-      cursorAccent: '#fff3d1',
-      selectionBackground: '#00889947',
-      black: '#073642',
-      red: '#96232e',
-      green: '#384c00',
-      yellow: '#704000',
-      blue: '#004b60',
-      magenta: '#843063',
-      cyan: '#00565b',
-      white: '#415058',
-      brightBlack: '#3f4a42',
-      brightRed: '#a1232c',
-      brightGreen: '#455600',
-      brightYellow: '#794700',
-      brightBlue: '#145482',
-      brightMagenta: '#8f305e',
-      brightCyan: '#005b5e',
-      brightWhite: '#485460'
     }
   },
 

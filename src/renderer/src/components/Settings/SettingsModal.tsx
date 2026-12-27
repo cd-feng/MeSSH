@@ -8,19 +8,15 @@
  *   避免“点了取消却已生效”；面板打开期间头部被遮罩挡住，基准不会失真。
  * - 取消会清空 `edits`；保存后 store 即最新值，清空 `edits` 结果不变。
  */
+import { MovableModal } from '../Layout/movable-modal'
 import { useEffect, useState, type JSX } from 'react'
 import { App as AntApp, Button, InputNumber, Modal, Switch } from 'antd'
 import {
   BgColorsOutlined,
   CheckOutlined,
   CodeOutlined,
-  CloudOutlined,
-  ExperimentOutlined,
-  CoffeeOutlined,
-  BulbOutlined,
   HeartOutlined,
   InfoCircleOutlined,
-  KeyOutlined,
   MoonOutlined,
   SaveOutlined,
   SafetyCertificateOutlined,
@@ -30,8 +26,8 @@ import {
 import { THEME_CYCLE, THEME_LABELS, useThemeStore, type ThemeMode } from '../../stores/themeStore'
 import { THEME_PALETTES } from '../../styles/theme-palettes'
 import { useSettingsStore, type AppSettings } from '../../stores/settingsStore'
-import { KeyManagerModal } from './KeyManagerModal'
 import { hasSettingsChanged } from './settings-diff'
+import logo from '../../assets/messh.svg'
 import './SettingsModal.css'
 
 interface SettingsModalProps {
@@ -54,7 +50,7 @@ const SECTIONS: SectionMeta[] = [
   {
     id: 'connection',
     label: '连接与认证',
-    description: '密钥与保活',
+    description: '超时与保活',
     icon: <SafetyCertificateOutlined />
   },
   { id: 'about', label: '关于', description: '版本与生效说明', icon: <InfoCircleOutlined /> }
@@ -65,10 +61,6 @@ const THEME_ICONS: Record<ThemeMode, JSX.Element> = {
   light: <SunOutlined />,
   dark: <MoonOutlined />,
   cyberpunk: <ThunderboltOutlined />,
-  nord: <CloudOutlined />,
-  dracula: <ExperimentOutlined />,
-  gruvbox: <CoffeeOutlined />,
-  'solarized-light': <BulbOutlined />,
   'rose-pine-dawn': <HeartOutlined />
 }
 
@@ -104,7 +96,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
   const [activeSection, setActiveSection] = useState<SectionId>('appearance')
   const [edits, setEdits] = useState<Partial<AppSettings>>({})
   const [version, setVersion] = useState('')
-  const [keyManagerOpen, setKeyManagerOpen] = useState(false)
   /** 首次预览主题时记录的基准主题；null 表示本次未改动主题 */
   const [modeAtOpen, setModeAtOpen] = useState<ThemeMode | null>(null)
   const { message } = AntApp.useApp()
@@ -169,6 +160,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
   return (
     <>
       <Modal
+        modalRender={MovableModal}
         open={open}
         onCancel={handleCancel}
         centered
@@ -275,16 +267,16 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
                   <div className="setting-row">
                     <div className="setting-row-main">
                       <label className="setting-row-label" htmlFor="settings-remember-window-size">
-                        记住窗口大小
+                        记住窗口位置和大小
                       </label>
                       <p className="setting-row-desc">
-                        开启后自动记住调整的窗口大小，并在下次启动时恢复。
+                        下次启动时恢复主窗口的位置、大小和最大化状态。
                       </p>
                     </div>
                     <div className="setting-row-control">
                       <Switch
                         id="settings-remember-window-size"
-                        checked={effective.rememberWindowSize ?? false}
+                        checked={effective.rememberWindowSize ?? true}
                         onChange={(value) => handleFieldChange('rememberWindowSize', value)}
                       />
                     </div>
@@ -373,20 +365,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
                 <div className="settings-group">
                   <div className="setting-row">
                     <div className="setting-row-main">
-                      <span className="setting-row-label">密钥管理</span>
-                      <p className="setting-row-desc">
-                        生成 RSA / ED25519 密钥，或导入已有私钥文件。
-                      </p>
-                    </div>
-                    <div className="setting-row-control">
-                      <Button icon={<KeyOutlined />} onClick={() => setKeyManagerOpen(true)}>
-                        管理密钥
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="setting-row">
-                    <div className="setting-row-main">
                       <label className="setting-row-label" htmlFor="settings-connect-timeout">
                         连接超时
                       </label>
@@ -435,7 +413,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
 
                 <div className="about-card">
                   <div className="about-brand">
-                    <CodeOutlined className="about-brand-icon" aria-hidden="true" />
+                    <img src={logo} width="20" height="20" className="about-brand-icon" alt="" />
                     <span className="about-brand-name">MeSSH</span>
                     <span className="about-brand-version">{version ? `v${version}` : '—'}</span>
                   </div>
@@ -453,8 +431,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps): JSX.Elemen
           </div>
         </div>
       </Modal>
-
-      <KeyManagerModal open={keyManagerOpen} onClose={() => setKeyManagerOpen(false)} />
     </>
   )
 }

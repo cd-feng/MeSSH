@@ -1,18 +1,19 @@
 # MeSSH - AI 协作入口与项目约束
 
-> 最后核对：2026-12-26 · MeSSH `4.2.2` · Electron `44.13.3`（Chromium `152` / Node `24`，ABI `149`）  
+> 最后核对：2026-12-26 · MeSSH `5.0.0` 起 · Electron `44.13.3`（Chromium `152` / Node `24`，ABI `149`）
+>
 > 本文件只保留日常开发必看的项目事实、强约束与高频避坑；完整架构、视觉规范、打包步骤与历史决策下沉至 `doc/`，按需读取即可。
 
 ## 1. 基本事实与文档索引
 
 - **Git 仓库**：[cd-feng/MeSSH](https://github.com/cd-feng/MeSSH)，默认分支为 `main`。
 - **技术栈**：Electron `44.13.3`、React `19`、TypeScript `5.9`、`electron-vite` `5`（显式目标 `node24` / `chrome152`）、Vite `7`、Ant Design `5`（保留 `@ant-design/v5-patch-for-react-19` 与 `destroyOnHidden`）、Zustand `5`、`@xterm/xterm` `6`、`ssh2` `1.17`（保持 external）、Vitest `4`、`electron-builder` `26`。本地持久化用 `node:sqlite` 与 `safeStorage`，禁用 `electron-store`。
-- **常用命令**：`npm run dev` / `npm test` / `npm run typecheck` / `npx eslint --no-cache .` / `npx prettier --check .` / `npm run build` / `npm run dist`。改版本号用 `npm version <v> --no-git-tag-version`。
+- **常用命令**：`npm run dev` / `npm test` / `npm run typecheck` / `npx eslint --no-cache .` / `npx prettier --check .` / `npm run build` / `npm run dist`。获授权推送 `main` 时用 `npm run push`，自动递增补丁版本。手动指定版本用 `npm version <v> --no-git-tag-version`。
 - **核心文档（按需读取）**：
   - 总索引：[doc/README.md](../doc/README.md)
   - [SQLite 配置存储方案](../doc/sqlite-storage.md)
   - 架构与安全模型：[doc/design.md](../doc/design.md)
-  - 八套液态玻璃主题与字体：[doc/theme-system.md](../doc/theme-system.md)
+  - 四套主题与字体：[doc/theme-system.md](../doc/theme-system.md)
   - 构建、基准、打包与排障：[doc/development-and-release.md](../doc/development-and-release.md)
   - 架构决策记录（ADR）：[doc/decisions/README.md](../doc/decisions/README.md)
   - 最新验收数据：[doc/terminal-experience-validation.md](../doc/terminal-experience-validation.md)

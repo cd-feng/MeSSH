@@ -414,3 +414,25 @@ describe('结构性字体令牌', () => {
     }
   })
 })
+
+describe.each(['light', 'dark'] as const)('标准主题 %s', (mode) => {
+  it('灰阶背景、框线和文字均无偏色，终端与界面一致', () => {
+    const variables = readThemeVariables(mode)
+    for (const name of [
+      '--glass-sky',
+      '--header-bg',
+      '--app-bg',
+      '--sidebar-bg',
+      '--content-bg',
+      '--tab-bar-bg',
+      '--statusbar-bg',
+      '--input-bg',
+      '--border-color',
+      '--text-primary',
+      '--text-secondary'
+    ]) {
+      expect(new Set(parseHex(variables[name])).size, name).toBe(1)
+    }
+    expect(variables['--glass-scene']).toBe('none')
+  })
+})

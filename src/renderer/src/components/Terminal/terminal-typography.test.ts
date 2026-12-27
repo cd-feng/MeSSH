@@ -39,7 +39,7 @@ describe('终端主题字体动态更新', () => {
       load: vi.fn().mockReturnValueOnce(normal.promise).mockReturnValueOnce(bold.promise)
     }
     const onApplied = vi.fn()
-    applyTerminalTypography(terminal, THEME_PALETTES.nord.terminalTypography, onApplied, fonts)
+    applyTerminalTypography(terminal, THEME_PALETTES.dark.terminalTypography, onApplied, fonts)
     normal.resolve()
     await Promise.resolve()
     expect(onApplied).not.toHaveBeenCalled()
@@ -54,13 +54,13 @@ describe('终端主题字体动态更新', () => {
     const onOldApplied = vi.fn()
     const cancel = applyTerminalTypography(
       terminal,
-      THEME_PALETTES.nord.terminalTypography,
+      THEME_PALETTES.dark.terminalTypography,
       onOldApplied,
       { load: () => old.promise }
     )
     cancel()
     const onNewApplied = vi.fn()
-    applyTerminalTypography(terminal, THEME_PALETTES.dracula.terminalTypography, onNewApplied, {
+    applyTerminalTypography(terminal, THEME_PALETTES.cyberpunk.terminalTypography, onNewApplied, {
       load: async () => []
     })
     await vi.waitFor(() => expect(onNewApplied).toHaveBeenCalledOnce())
@@ -68,7 +68,7 @@ describe('终端主题字体动态更新', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(onOldApplied).not.toHaveBeenCalled()
-    expect(terminal.options.fontFamily).toBe(THEME_PALETTES.dracula.terminalTypography.fontFamily)
+    expect(terminal.options.fontFamily).toBe(THEME_PALETTES.cyberpunk.terminalTypography.fontFamily)
     terminal.dispose()
   })
 
@@ -76,11 +76,16 @@ describe('终端主题字体动态更新', () => {
     const terminal = new Terminal()
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onApplied = vi.fn()
-    applyTerminalTypography(terminal, THEME_PALETTES.gruvbox.terminalTypography, onApplied, {
-      load: async () => {
-        throw new Error('字体资源加载失败')
+    applyTerminalTypography(
+      terminal,
+      THEME_PALETTES['rose-pine-dawn'].terminalTypography,
+      onApplied,
+      {
+        load: async () => {
+          throw new Error('字体资源加载失败')
+        }
       }
-    })
+    )
     await vi.waitFor(() => expect(onApplied).toHaveBeenCalledOnce())
     expect(terminal.options.fontFamily).toMatch(/monospace$/)
     expect(warning).toHaveBeenCalledOnce()

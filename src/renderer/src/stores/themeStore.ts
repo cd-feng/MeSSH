@@ -10,10 +10,6 @@ export const THEME_LABELS: Record<ThemeMode, string> = {
   light: '浅色模式',
   dark: '深色模式',
   cyberpunk: '赛博朋克',
-  nord: '北欧极地',
-  dracula: '德古拉',
-  gruvbox: '复古暖棕',
-  'solarized-light': '日光',
   'rose-pine-dawn': '晨曦玫瑰'
 }
 

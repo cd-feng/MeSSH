@@ -1,313 +1,229 @@
 /**
- * 连接配置表单弹窗
+ * 独立的新建和编辑会话窗口
  */
 import { useState, useEffect, type JSX } from 'react'
-import {
-  Modal,
-  Form,
-  Input,
-  InputNumber,
-  Select,
-  Button,
-  Space,
-  ColorPicker,
-  App as AntApp
-} from 'antd'
-import type { ConnectionConfig } from '../../stores/connectionStore'
+import { Form, Input, InputNumber, Select, Button, Space, ColorPicker, App as AntApp } from 'antd'
+import type { StoredConnection } from '../../../../shared/store'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useKeyStore } from '../../stores/keyStore'
-import { KeyManagerModal } from '../Settings/KeyManagerModal'
 import { SettingOutlined } from '@ant-design/icons'
-import type { QuickConnectTarget } from '../../utils/quickConnect'
 import './ConnectionForm.css'
 
 interface ConnectionFormProps {
-  open: boolean
-  editingId?: string | null
+  editing?: StoredConnection
   defaultGroupId?: string
-  initialTarget?: QuickConnectTarget | null
   onClose: () => void
-  onConnect?: (connection: ConnectionConfig) => void
+  onConnect: (id: string) => void
 }
 
 export function ConnectionForm({
-  open,
-  editingId,
+  editing,
   defaultGroupId,
-  initialTarget,
   onClose,
   onConnect
 }: ConnectionFormProps): JSX.Element {
   const [form] = Form.useForm()
-  const authType = (Form.useWatch('authType', form) as 'password' | 'key' | undefined) ?? 'password'
+  const authType =
+    (Form.useWatch('authType', form) as 'auto' | 'password' | 'key' | undefined) ?? 'auto'
   const [loading, setLoading] = useState(false)
-  const [keyManagerOpen, setKeyManagerOpen] = useState(false)
   const { message } = AntApp.useApp()
-  const { connections, groups, addConnection, updateConnection } = useConnectionStore()
+  const groups = useConnectionStore((state) => state.groups)
   const { keys, loadKeys } = useKeyStore()
 
-  const isEditing = !!editingId
-  const title = isEditing ? '编辑连接' : '新建连接'
-
-  // 编辑模式下填充表单
+  // 编辑会话使用加载时的快照，其他窗口的刷新不会重置表单。
   useEffect(() => {
-    if (open && editingId) {
-      const conn = connections.find((c) => c.id === editingId)
-      if (conn) {
-        form.setFieldsValue({
-          name: conn.name,
-          host: conn.host,
-          port: conn.port,
-          username: conn.username,
-          authType: conn.authType,
-          password: conn.password,
-          keyId: conn.keyId,
-          passphrase: conn.passphrase,
-          groupId: conn.groupId || 'default',
-          color: conn.color
-        })
-      }
-    } else if (open) {
-      form.resetFields()
-      form.setFieldsValue({
-        port: 22,
-        authType: 'password',
-        groupId: defaultGroupId || 'default',
-        username: initialTarget?.username,
-        host: initialTarget?.host,
-        ...(initialTarget ? { port: initialTarget.port } : {})
-      })
-    }
-  }, [open, editingId, connections, defaultGroupId, form, initialTarget])
+    if (editing) void loadKeys()
+  }, [editing, loadKeys])
 
-  // 当弹窗打开且选中了密钥连接时，确保加载一次 keys
-  useEffect(() => {
-    if (open) {
-      loadKeys()
-    }
-  }, [open, loadKeys])
-
-  // (不再直接选择本地私钥文件)
-
-  const handleSave = async (): Promise<void> => {
+  const handleSave = async (connect: boolean): Promise<void> => {
     const values = await form.validateFields().catch(() => null)
-    if (!values) return
+    if (!values || loading) return
     setLoading(true)
     try {
-      const connConfig: ConnectionConfig = {
-        id: editingId || crypto.randomUUID(),
-        name: values.name || `${values.username}@${values.host}`,
-        host: values.host,
+      // 编辑器与管理窗口、登录弹窗可并行操作，不恢复已删除的会话或覆盖刚记住的凭据。
+      if (editing) {
+        const latest = await window.api.store.getConnection(editing.id)
+        if (!latest) {
+          message.warning('该会话已被删除，无法保存')
+          return
+        }
+        if (
+          latest.username !== editing.username ||
+          latest.keyId !== editing.keyId ||
+          latest.password !== editing.password ||
+          latest.passphrase !== editing.passphrase
+        ) {
+          message.warning('登录信息已更新，请关闭窗口后重新编辑')
+          return
+        }
+        if (!form.isFieldTouched('groupId')) values.groupId = latest.groupId
+      }
+      const connConfig: StoredConnection = {
+        id: editing?.id || crypto.randomUUID(),
+        name: values.name?.trim() || values.host.trim(),
+        host: values.host.trim(),
         port: values.port || 22,
-        username: values.username,
-        authType: values.authType,
-        password: values.authType === 'password' ? values.password : undefined,
-        keyId: values.authType === 'key' ? values.keyId : undefined,
-        passphrase: values.authType === 'key' ? values.passphrase : undefined,
+        username: editing ? values.username?.trim() || '' : '',
+        authType: editing && values.authType === 'key' ? 'key' : 'password',
+        password:
+          editing && values.authType === 'password' ? values.password || undefined : undefined,
+        keyId: editing && values.authType === 'key' ? values.keyId : undefined,
+        passphrase:
+          editing && values.authType === 'key' ? values.passphrase || undefined : undefined,
         groupId: values.groupId || 'default',
         color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.(),
-        createdAt: isEditing
-          ? connections.find((c) => c.id === editingId)?.createdAt || Date.now()
-          : Date.now()
+        createdAt: editing?.createdAt ?? Date.now()
       }
-
-      // 持久化存储
-      if (window.api?.store) {
-        await window.api.store.saveConnection(connConfig)
-      }
-
-      // 更新 Zustand 状态
-      if (isEditing) {
-        updateConnection(editingId, connConfig)
-      } else {
-        addConnection(connConfig)
-      }
-
+      await window.api.store.saveConnection(connConfig)
+      if (connect) onConnect(connConfig.id)
       onClose()
     } catch (error) {
-      console.error('保存连接失败:', error)
-      message.error('保存连接失败，请检查系统密钥库和数据库写入权限')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleSaveAndConnect = async (): Promise<void> => {
-    const values = await form.validateFields().catch(() => null)
-    if (!values) return
-    setLoading(true)
-    try {
-      const connConfig: ConnectionConfig = {
-        id: editingId || crypto.randomUUID(),
-        name: values.name || `${values.username}@${values.host}`,
-        host: values.host,
-        port: values.port || 22,
-        username: values.username,
-        authType: values.authType,
-        password: values.authType === 'password' ? values.password : undefined,
-        keyId: values.authType === 'key' ? values.keyId : undefined,
-        passphrase: values.authType === 'key' ? values.passphrase : undefined,
-        groupId: values.groupId || 'default',
-        color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.(),
-        createdAt: isEditing
-          ? connections.find((c) => c.id === editingId)?.createdAt || Date.now()
-          : Date.now()
-      }
-
-      if (window.api?.store) {
-        await window.api.store.saveConnection(connConfig)
-      }
-
-      if (isEditing) {
-        updateConnection(editingId, connConfig)
-      } else {
-        addConnection(connConfig)
-      }
-
-      onClose()
-      onConnect?.(connConfig)
-    } catch (error) {
-      console.error('保存并连接失败:', error)
-      message.error('保存失败，请检查系统密钥库和数据库写入权限。未发起 SSH 连接')
+      console.error('保存会话失败:', error)
+      message.error('保存会话失败，请检查分组、密钥和数据库写入权限')
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <Modal
-      title={title}
-      open={open}
-      onCancel={onClose}
-      maskClosable={false}
-      width={500}
-      footer={
-        <div className="form-footer">
-          <Button onClick={onClose}>取消</Button>
-          <Space>
-            <Button onClick={handleSave} loading={loading}>
-              保存
-            </Button>
-            <Button type="primary" onClick={handleSaveAndConnect} loading={loading}>
-              保存并连接
-            </Button>
-          </Space>
-        </div>
-      }
-      destroyOnHidden
-    >
-      <KeyManagerModal
-        open={keyManagerOpen}
-        onClose={() => {
-          setKeyManagerOpen(false)
-          loadKeys()
-        }}
-      />
-
-      <Form
-        form={form}
-        layout="vertical"
-        className="connection-form"
-        initialValues={{
-          port: 22,
-          authType: 'password',
-          groupId: 'default'
-        }}
-      >
-        <Form.Item label="连接名称" name="name">
-          <Input placeholder="可选，默认为 user@host" />
-        </Form.Item>
-
-        <div className="form-row">
-          <Form.Item
-            label="主机地址"
-            name="host"
-            rules={[{ required: true, message: '请输入主机地址' }]}
-            className="form-row-item flex-1"
-          >
-            <Input placeholder="192.168.1.100 或 example.com" />
-          </Form.Item>
-          <Form.Item label="端口" name="port" className="form-row-item port-field">
-            <InputNumber min={1} max={65535} />
-          </Form.Item>
-        </div>
-
-        <Form.Item
-          label="用户名"
-          name="username"
-          rules={[{ required: true, message: '请输入用户名' }]}
+    <main className="session-editor">
+      <div className="editor-body">
+        <Form
+          form={form}
+          layout="vertical"
+          className="connection-form"
+          initialValues={{
+            port: 22,
+            groupId: defaultGroupId || 'default',
+            ...editing,
+            authType: editing?.keyId ? 'key' : editing?.password ? 'password' : 'auto'
+          }}
         >
-          <Input placeholder="root" />
-        </Form.Item>
-
-        <Form.Item label="认证方式" name="authType">
-          <Select
-            options={[
-              { label: '密码认证', value: 'password' },
-              { label: '密钥认证', value: 'key' }
-            ]}
-          />
-        </Form.Item>
-
-        {authType === 'password' ? (
-          <Form.Item
-            label="密码"
-            name="password"
-            rules={[{ required: true, message: '请输入密码' }]}
-          >
-            <Input.Password placeholder="请输入密码" />
+          <Form.Item label="会话名称" name="name">
+            <Input autoFocus placeholder="可选，默认使用主机地址" />
           </Form.Item>
-        ) : (
-          <>
+
+          <div className="form-row">
             <Form.Item
-              label="选择系统密钥"
-              name="keyId"
-              rules={[{ required: true, message: '请选择或新建一个密钥' }]}
+              label="主机地址"
+              name="host"
+              rules={[{ required: true, whitespace: true, message: '请输入主机地址' }]}
+              className="form-row-item flex-1"
             >
+              <Input placeholder="192.168.1.100 或 example.com" />
+            </Form.Item>
+            <Form.Item
+              label="端口"
+              name="port"
+              rules={[{ type: 'integer', min: 1, max: 65535, message: '请输入有效端口' }]}
+              className="form-row-item port-field"
+            >
+              <InputNumber min={1} max={65535} />
+            </Form.Item>
+          </div>
+
+          {editing && (
+            <>
+              <div className="form-row">
+                <Form.Item
+                  className="form-row-item flex-1"
+                  name="username"
+                  label="用户名"
+                  dependencies={['authType']}
+                  rules={[
+                    {
+                      required: authType === 'key' || authType === 'password',
+                      whitespace: true,
+                      message: '保存凭据需要用户名'
+                    }
+                  ]}
+                >
+                  <Input placeholder="留空则连接时询问" autoComplete="off" />
+                </Form.Item>
+                <Form.Item className="form-row-item flex-1" label="登录凭据" name="authType">
+                  <Select
+                    options={[
+                      { label: '连接时询问', value: 'auto' },
+                      { label: '保存密码', value: 'password' },
+                      { label: '使用密钥', value: 'key' }
+                    ]}
+                  />
+                </Form.Item>
+              </div>
+              {authType === 'password' && (
+                <Form.Item
+                  label="密码"
+                  name="password"
+                  extra="留空保存可清除原密码，连接时重新询问"
+                >
+                  <Input.Password placeholder="连接时输入" autoComplete="new-password" />
+                </Form.Item>
+              )}
+              {authType === 'key' && (
+                <div className="form-row">
+                  <Form.Item
+                    className="form-row-item flex-1"
+                    label="登录密钥"
+                    name="keyId"
+                    rules={[{ required: true, message: '请选择密钥' }]}
+                  >
+                    <Select
+                      placeholder="选择已托管的密钥"
+                      options={keys.map((k) => ({ label: k.name, value: k.id }))}
+                      popupRender={(menu) => (
+                        <>
+                          {menu}
+                          <Button
+                            block
+                            type="text"
+                            icon={<SettingOutlined />}
+                            onClick={() => window.api.window.openKeys()}
+                          >
+                            管理密钥
+                          </Button>
+                        </>
+                      )}
+                    />
+                  </Form.Item>
+                  <Form.Item className="form-row-item flex-1" label="私钥口令" name="passphrase">
+                    <Input.Password placeholder="可留空，登录时询问" autoComplete="new-password" />
+                  </Form.Item>
+                </div>
+              )}
+            </>
+          )}
+
+          <div className="form-row">
+            <Form.Item label="分组" name="groupId" className="form-row-item flex-1">
               <Select
-                placeholder="请选择已托管的私钥"
-                options={keys.map((k) => ({ label: k.name, value: k.id }))}
-                dropdownRender={(menu) => (
-                  <>
-                    {menu}
-                    <div style={{ padding: '8px 8px 4px 8px' }}>
-                      <Button
-                        type="dashed"
-                        block
-                        icon={<SettingOutlined />}
-                        onClick={() => setKeyManagerOpen(true)}
-                      >
-                        管理密钥
-                      </Button>
-                    </div>
-                  </>
-                )}
+                options={groups.map((g) => ({
+                  label: g.name,
+                  value: g.id
+                }))}
               />
             </Form.Item>
-            <Form.Item
-              label="私钥口令"
-              name="passphrase"
-              extra="仅加密私钥需要，未设置口令时请留空"
-            >
-              <Input.Password placeholder="可选" autoComplete="off" />
+            <Form.Item label="标识色" name="color" className="form-row-item">
+              <ColorPicker size="small" />
             </Form.Item>
-          </>
-        )}
-
-        <div className="form-row">
-          <Form.Item label="分组" name="groupId" className="form-row-item flex-1">
-            <Select
-              options={groups.map((g) => ({
-                label: g.name,
-                value: g.id
-              }))}
-            />
-          </Form.Item>
-          <Form.Item label="标识色" name="color" className="form-row-item">
-            <ColorPicker size="small" />
-          </Form.Item>
-        </div>
-      </Form>
-    </Modal>
+          </div>
+          {!editing && (
+            <div className="login-note">
+              连接时输入用户名，MeSSH 会自动识别服务器支持的登录方式。
+            </div>
+          )}
+        </Form>
+      </div>
+      <div className="form-footer">
+        <Button onClick={onClose}>取消</Button>
+        <Space>
+          <Button onClick={() => void handleSave(false)} loading={loading}>
+            保存
+          </Button>
+          <Button type="primary" onClick={() => void handleSave(true)} loading={loading}>
+            保存并连接
+          </Button>
+        </Space>
+      </div>
+    </main>
   )
 }

@@ -1,0 +1,198 @@
+.session-manager {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  color: var(--text-primary);
+  user-select: none;
+}
+.manager-controls,
+.manager-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.manager-controls .manager-search {
+  margin-right: auto;
+  max-width: 380px;
+}
+.manager-search .ant-input-prefix {
+  margin-inline-end: 8px;
+  color: var(--text-secondary);
+}
+.manager-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+.manager-list .ant-empty {
+  margin: 48px 0 16px;
+}
+.manager-empty {
+  text-align: center;
+}
+.manager-footer {
+  border-top: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 12px;
+  background: var(--glass-header);
+  padding-block: 9px;
+}
+.manager-footer > span:first-child {
+  flex-shrink: 0;
+}
+.manager-footer button {
+  margin-left: auto;
+  min-width: 86px;
+}
+.manager-hint {
+  border-left: 1px solid var(--border-color-strong);
+  padding-left: 10px;
+}
+
+.file-picker-title {
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.session-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.session-table td,
+.session-table th {
+  text-align: left;
+  padding: 0 10px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.session-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--content-bg);
+  color: var(--text-secondary);
+  font-weight: 500;
+  height: 30px;
+  border-block: 1px solid var(--border-color);
+}
+.session-table thead th:first-child {
+  padding-left: 14px;
+}
+.session-table tbody .session-group > th {
+  padding: 0 10px;
+  background: var(--glass-sidebar);
+}
+.group-title,
+.group-title button:first-child,
+.session-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group-title button:first-child {
+  border: 0;
+  background: none;
+  flex: 1;
+  min-width: 0;
+  height: 33px;
+  padding-inline: 2px;
+  color: var(--text-primary);
+  font: 600 12px var(--font-sans);
+  cursor: pointer;
+}
+.group-arrow {
+  font-size: 9px;
+  color: var(--text-secondary);
+  transition: transform var(--motion-fast);
+}
+.group-arrow.expanded {
+  transform: rotate(90deg);
+}
+.group-icon {
+  color: var(--accent-color);
+  font-size: 14px;
+}
+.group-count {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+.session-table .connection-item {
+  height: 36px;
+  cursor: pointer;
+}
+.session-table .connection-item td {
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+}
+.connection-item:hover,
+.session-group:hover {
+  background: var(--hover-bg);
+}
+.session-table .connection-item[aria-selected='true'] {
+  background: var(--active-bg);
+}
+.session-table .connection-item:focus-visible {
+  outline: 1px solid var(--accent-color);
+  outline-offset: -1px;
+}
+.session-cell {
+  padding-left: 18px;
+  font-size: 14px;
+}
+.connection-name,
+.group-name,
+.manager-hint {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.connection-name {
+  font-size: 12px;
+  font-weight: 500;
+}
+.connection-host,
+.connection-port {
+  color: var(--text-secondary);
+  font: 11px var(--font-mono);
+}
+.connection-protocol {
+  font: 500 11px var(--font-mono);
+  color: var(--text-secondary);
+}
+.session-table .drop-before > * {
+  box-shadow: inset 0 2px var(--accent-color);
+}
+.session-table .drop-after > * {
+  box-shadow: inset 0 -2px var(--accent-color);
+}
+.session-table .drop-inside {
+  background: var(--active-bg);
+  outline: 1px solid var(--accent-color);
+  outline-offset: -1px;
+}
+.session-more {
+  display: inline-grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+}
+.session-more:hover,
+.session-more:focus-visible {
+  background: var(--hover-bg);
+  color: var(--accent-color);
+}

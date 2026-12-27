@@ -14,7 +14,7 @@ body,
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13px;
   color: var(--text-primary);
   background: transparent;
   -webkit-font-smoothing: antialiased;
@@ -61,7 +61,8 @@ a:hover {
   background: var(--glass-effects, var(--glass-scene)) var(--glass-sky);
 }
 
-:root[data-native-material='true'] #root {
+/* 两套标准主题以中性底隔开桌面壁纸，避免原生材质带入色偏。 */
+:root[data-native-material='true']:not([data-theme='light'], [data-theme='dark']) #root {
   background-color: transparent;
 }
 
@@ -119,4 +120,17 @@ a:hover {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.movable-modal .ant-modal-header,
+.movable-modal .ant-modal-confirm-title {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.movable-modal .ant-modal-content {
+  color: var(--text-primary);
+}
+.movable-modal .ant-modal-confirm-title {
+  min-height: 21px;
 }

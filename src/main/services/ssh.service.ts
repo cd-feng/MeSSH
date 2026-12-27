@@ -3,6 +3,7 @@
  * 负责在主进程中管理 SSH 连接的生命周期
  */
 import { Client, ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2'
+import type { AnyAuthMethod, AuthenticationType } from 'ssh2'
 import type { BrowserWindow } from 'electron'
 import { createConnection, Socket } from 'net'
 import { randomUUID } from 'node:crypto'
@@ -96,13 +97,15 @@ export interface SSHConnectParams {
   authType: 'password' | 'key'
   password?: string
   keyId?: string
+  /** 交互模式仅在服务器返回支持的认证方式后按需取凭据。 */
+  login?: (methods: AuthenticationType[], partial: boolean) => Promise<AnyAuthMethod>
   privateKey?: string // For internally passing down to ssh2
   passphrase?: string
   timeout?: number
   keepaliveInterval?: number
 }
 
-class SSHService {
+export class SSHService {
   private sessions: Map<string, SSHSessionInfo> = new Map()
   private mainWindow: BrowserWindow | null = null
   /** 远端关闭后网络资源立即释放，尚未送完的屏幕输出仍按原会话接收 ACK。 */
@@ -324,10 +327,10 @@ class SSHService {
       keepaliveInterval
     } = params
 
-    if (authType === 'password' && !password) {
+    if (!params.login && authType === 'password' && !password) {
       return { success: false, error: '当前连接为密码认证，但未提供密码' }
     }
-    if (authType === 'key' && !privateKey) {
+    if (!params.login && authType === 'key' && !privateKey) {
       return { success: false, error: '当前连接为密钥认证，但未找到对应的有效私钥密文' }
     }
     if (authType !== 'password' && authType !== 'key') {
@@ -402,7 +405,9 @@ class SSHService {
       const settle = (result: { success: boolean; error?: string }): void => {
         if (settled) return
         settled = true
+        login = undefined
         if (this.connectionAttempts.get(sessionId) === attempt) {
+          this.dismissHostKeyPrompts(sessionId)
           this.connectionAttempts.delete(sessionId)
         }
         resolve(result)
@@ -417,7 +422,7 @@ class SSHService {
         username,
         // 连接超时。额外加上主机密钥确认的等待时间：ssh2 的 readyTimeout 覆盖整个握手，
         // 否则用户还没读完指纹，连接就会被默认 20 秒的超时掐断。
-        readyTimeout: readyTimeoutMs + HOST_KEY_PROMPT_TIMEOUT_MS,
+        readyTimeout: readyTimeoutMs + HOST_KEY_PROMPT_TIMEOUT_MS + (params.login ? 180000 : 0),
         // SSH 层心跳保活
         keepaliveInterval: keepaliveInterval ? keepaliveInterval * 1000 : 30000,
         keepaliveCountMax: 3,
@@ -435,7 +440,30 @@ class SSHService {
         }
       }
 
-      if (authType === 'password') {
+      let login = params.login
+      if (login) {
+        // 首次由 ssh2 发出标准 none 请求，服务器为这个用户返回可用认证方式。
+        connectConfig.authHandler = (methods, partial, next) => {
+          if (!login || settled || attempt.cancelled) return
+          if (!methods) {
+            next('none')
+            return
+          }
+          void login(methods, partial)
+            .then((method) => {
+              if (!settled && !attempt.cancelled) next(method)
+            })
+            .catch((error: unknown) => {
+              if (settled || attempt.cancelled) return
+              settle({
+                success: false,
+                error: error instanceof Error ? error.message : '登录已取消'
+              })
+              client.end()
+              socket.destroy()
+            })
+        }
+      } else if (authType === 'password') {
         connectConfig.password = password
       } else {
         connectConfig.privateKey = privateKey

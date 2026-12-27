@@ -1,7 +1,7 @@
 {
   "name": "messh",
   "productName": "MeSSH",
-  "version": "4.2.2",
+  "version": "5.0.0",
   "description": "MeSSH - 跨平台 SSH 客户端桌面工具",
   "main": "./out/main/index.js",
   "engines": {
@@ -17,6 +17,7 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "start": "electron-vite preview",
+    "push": "node tools/push.mjs",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "install-electron && electron-builder install-app-deps",
@@ -50,7 +51,7 @@
     "@types/ssh2": "^1.15.5",
     "@vitejs/plugin-react": "^5.1.1",
     "electron": "44.13.3",
-    "electron-builder": "^26.0.12",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.1",
     "eslint-plugin-react": "^7.37.5",

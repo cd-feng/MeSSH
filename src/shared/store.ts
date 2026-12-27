@@ -15,6 +15,52 @@ export interface StoredConnection {
   createdAt: number
 }
 
+/** 连接列表只展示元数据。发起连接时主进程按 ID 读取最新凭据。 */
+export type ConnectionSummary = Omit<StoredConnection, 'password' | 'passphrase'>
+export interface SessionRequest {
+  connectionId: string
+  sessionId: string
+  timeout?: number
+  keepaliveInterval?: number
+}
+
+export type LoginMethod = 'password' | 'key'
+export interface LoginPrompt {
+  requestId: string
+  host: string
+  port: number
+  name: string
+  username: string
+  rememberUsername: boolean
+  methods: LoginMethod[]
+  keyId?: string
+  hint?: string
+}
+export interface LoginAnswer {
+  username: string
+  rememberUsername: boolean
+  method?: LoginMethod
+  password?: string
+  keyId?: string
+  passphrase?: string
+  rememberCredential?: boolean
+  rememberPassphrase?: boolean
+}
+export interface ConnectResult {
+  success: boolean
+  error?: string
+  warning?: string
+  cancelled?: boolean
+}
+
+export type WindowRole = 'main' | 'manager' | 'files' | 'editor'
+export interface SessionEditorTarget {
+  groupId?: string
+  editingId?: string
+}
+
+export type StoreChange = 'connections' | 'keys' | 'theme'
+
 export type ConnectionPosition = Pick<StoredConnection, 'id' | 'groupId'>
 
 export interface StoredGroup {
@@ -33,16 +79,7 @@ export interface KeyInfo {
 }
 
 /** 主题循环和设置页展示共用此顺序。 */
-export const THEME_CYCLE = [
-  'light',
-  'dark',
-  'cyberpunk',
-  'nord',
-  'dracula',
-  'gruvbox',
-  'solarized-light',
-  'rose-pine-dawn'
-] as const
+export const THEME_CYCLE = ['light', 'dark', 'cyberpunk', 'rose-pine-dawn'] as const
 export type ThemeMode = (typeof THEME_CYCLE)[number]
 
 export function isThemeMode(value: unknown): value is ThemeMode {
@@ -56,6 +93,9 @@ export interface AppSettings {
   connectionTimeout: number
   keepaliveInterval: number
   rememberWindowSize?: boolean
+  windowX?: number
+  windowY?: number
+  windowMaximized?: boolean
   windowWidth?: number
   windowHeight?: number
   theme?: ThemeMode
@@ -67,5 +107,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   cursorBlink: true,
   connectionTimeout: 20,
   keepaliveInterval: 30,
-  rememberWindowSize: false
+  rememberWindowSize: true
 }

@@ -1,6 +1,7 @@
 # MeSSH 系统架构与设计说明
 
-> **生效基准**：2026-12-26 · MeSSH `4.2.2` · Electron `44.13.3`（Chromium `152` / Node.js `24`，ABI `149`）  
+> **生效基准**：2026-12-26 · MeSSH `5.0.0` 起 · Electron `44.13.3`（Chromium `152` / Node.js `24`，ABI `149`）
+>
 > 本文档描述当前线上源码的真实架构、核心子系统契约与安全边界。变更历史与实测数据见 [验收报告](terminal-experience-validation.md) 与 [架构决策记录](decisions/README.md)。
 
 ---
@@ -11,16 +12,16 @@ MeSSH 是面向运维和开发者的跨平台 SSH 桌面客户端（macOS / Wind
 
 ### 已实现能力
 
-- **连接与密钥**：密码认证、私钥认证及加密私钥 passphrase；连接与分组 CRUD、拖拽排序与分组移动；RSA（2048 位）/ ED25519 密钥生成与私钥导入；顶部快速连接支持 `user@host[:port]` 与方括号 IPv6。
+- **连接与密钥**：密码认证、私钥认证及加密私钥 passphrase；连接与分组 CRUD、拖拽排序与分组移动；RSA（2048 位）/ ED25519 密钥生成与私钥导入。首页可单击最近会话卡片直接连接，工具栏的终端图标打开会话管理，文件夹图标打开独立的文件管理窗口。
 - **SSH 终端**：多标签管理、拖拽排序、标签内断线重连；低延迟有界输出泵与输入背压流；微任务/解析回调有界写队列；终端内容搜索、中文与 Unicode 11 宽度对齐、异步剪贴板与多行粘贴确认。
 - **GPU 硬件优先渲染**：仅活动且可见的终端挂载 WebGL2，主进程与渲染进程协同判定硬件状态，上下文丢失自动恢复与降级提示。
 - **退出保护**：主进程统一拦截关窗与应用退出，按实时连接数弹出原生异步确认框，取消零断连，确认后单次清理。
 - **SFTP 文件管理**：终端右侧停靠分栏、拖拽调宽、登录主目录定位、目录浏览、多文件上传、单文件下载、新建目录与删除确认。
-- **八套透明液态玻璃主题**：`light`、`dark`、`cyberpunk`、`nord`、`dracula`、`gruvbox`、`solarized-light`、`rose-pine-dawn`，支持系统原生材质、减弱透明度自动回退与三套内置等宽字体随主题切换。
+- **两套中性主题与两套玻璃主题**：`light`、`dark`、`cyberpunk`、`rose-pine-dawn`，支持系统原生材质、减弱透明度自动回退与三套内置等宽字体随主题切换。
 
 ### 当前未纳入范围
 
-- 连接配置导入/导出、系统托盘与最近连接历史面板。
+- 连接配置导入/导出、系统托盘与逐次登录历史。
 - SFTP 目录递归上传/下载、文件重命名、持久化传输队列与传输历史。
 - 旧配置自动迁移、跨系统账户迁移凭据和整库加密。
 
@@ -41,7 +42,7 @@ MeSSH 是面向运维和开发者的跨平台 SSH 桌面客户端（macOS / Wind
 | SSH / SFTP | `ssh2`                                          | `^1.17.0`              | SSH2 协议、PTY Shell 与 SFTP 子系统（构建保持 external）                                        |
 | 状态管理   | Zustand                                         | `^5.0.0`               | 终端标签、连接、密钥、设置、主题、网速与 GPU 状态                                               |
 | 本地存储   | Node.js `node:sqlite` 与 Electron `safeStorage` | 内置                   | `messh.sqlite3` 存储应用配置，凭据字段加密                                                      |
-| 测试与打包 | Vitest / `electron-builder`                     | `^4.1.10` / `^26.0.12` | 单元测试与三平台安装包构建                                                                      |
+| 测试与打包 | Vitest / `electron-builder`                     | `^4.1.10` / `^26.18.0` | 单元测试与三平台安装包构建                                                                      |
 
 ### 2.2 进程与通信架构
 
@@ -57,7 +58,7 @@ Main Process (src/main/)
   ├── exit-confirmation.ts    统一关窗与退出原生确认协调器
   ├── gpu-status.ts           主进程 GPU 特性状态诊断与推送
   ├── menu.ts / menu-template macOS 显式中文应用菜单
-  ├── ipc/                    ssh / sftp / store / clipboard 处理器
+  ├── ipc/                    window / ssh / sftp / store / clipboard 处理器
   └── services/               SSHService、OutputPump、InputFlow、KnownHosts、StoreService
 ```
 
@@ -86,10 +87,12 @@ MeSSH/
 │   │   └── terminal.ts                       终端帧结构与 1 MiB 粘贴上限
 │   ├── main/
 │   │   ├── index.ts                          主进程入口、窗口材质与安全策略
+│   │   ├── window-bounds.ts                  主屏与副屏位置恢复、管理窗口居中
 │   │   ├── exit-confirmation.ts              退出/关窗确认协调器（+ .test.ts）
 │   │   ├── gpu-status.ts                     GPU 加速诊断 IPC（+ .test.ts）
 │   │   ├── menu.ts / menu-template.ts        macOS 中文菜单（+ .test.ts）
 │   │   ├── ipc/
+│   │   │   ├── window.handler.ts             主窗口与管理窗口控制、会话 ID 转发
 │   │   │   ├── clipboard.handler.ts          受限于主窗口主框架的异步剪贴板 IPC（+ .test.ts）
 │   │   │   ├── ssh.handler.ts                SSH IPC 与帧确认参数校验（+ .test.ts）
 │   │   │   ├── sftp.handler.ts               SFTP IPC、跨平台路径与主目录规整（+ sftp-path/sftp-home 及测试）
@@ -110,11 +113,11 @@ MeSSH/
 │   └── renderer/
 │       ├── public/licenses/fonts/            内置字体 SIL OFL 1.1 许可证
 │       └── src/
-│           ├── App.tsx                       根组件、AntD 动态主题与快速连接编排
+│           ├── App.tsx                       窗口视图选择、主题、会话同步与连接编排
 │           ├── assets/fonts/                 JetBrains Mono / Fira Code / IBM Plex Mono
 │           ├── components/
 │           │   ├── Connection/               ConnectionForm、HostKeyPromptModal
-│           │   ├── Layout/                   AppHeader、Sidebar、MainContent（含独立 NetworkSpeed）
+│           │   ├── Layout/                   AppHeader、SessionHome、SessionManager、MainContent
 │           │   ├── Settings/                 SettingsModal、KeyManagerModal、settings-diff（+ 测试）
 │           │   ├── Sftp/                     SftpPanel、sftp-panel-geometry（+ 测试）
 │           │   └── Terminal/                 TerminalView、TerminalErrorBoundary、GpuStatus、
@@ -124,7 +127,7 @@ MeSSH/
 │           ├── stores/                       terminal / connection / key / settings / theme / network
 │           ├── styles/                       theme.css、theme-palettes.ts、index.css、terminal-fonts.css
 │           │                                 （+ theme-contrast.test.ts、theme-preview.test.ts）
-│           └── utils/                        quickConnect、utf8ByteLength（各含 .test.ts）
+│           └── utils/                        utf8ByteLength（含 .test.ts）
 ├── tools/terminal-bench/                     隔离回环 SSH 性能基准工具（打包已排除）
 ├── electron.vite.config.ts                   主进程/preload(node24) 与 renderer(chrome152) 构建配置
 ├── electron-builder.yml                      三平台打包配置（排除 src/doc/tools/.agents）
@@ -137,9 +140,16 @@ MeSSH/
 
 ### 4.1 连接管理、密钥库与本地持久化
 
+- **新建与编辑**分开处理。新建只收集目标主机、端口及显示信息。会话管理使用可折叠分组表格，显示名称、地址、端口和协议，支持搜索、拖动、双击连接与编辑登录凭据。
+- **登录**由 `session-login.ts` 和 `LoginModal.tsx` 协作。缺少用户名时先询问，主机密钥验证通过后使用 ssh2 的 `authHandler` 读取该用户可用的方式。支持 `password` 和 `publickey`，两者兼有时允许切换。已保存凭据只自动提交一次。交互时勾选的登录信息在认证成功后才持久化。每次提示绑定来源窗口与请求 ID，窗口关闭、取消、超时均清理待处理请求。
+- **公钥导出**在生成后调用系统保存对话框。新密钥使用 OpenSSH 单行公钥，默认扩展名为 `.pub`。旧版 SPKI 公钥保留 PEM 格式。取消或导出失败时仍可从密钥管理器下载。重命名操作只修改密钥名称。
+
 - **连接模型**：使用 `keyId` 引用主进程托管密钥，不再持久化本地私钥路径；建立密钥连接时仅在主进程通过 `storeService.getKeyWithPrivate(keyId)` 解出原文交给 `ssh2`。`store:getKeys` 仅返回脱敏 `KeyInfo`，不包含 `privateKeyRaw`。
 - **配置持久化**由主进程的 `StoreService` 负责。SQLite 使用参数绑定、外键和排序事务。首次启动创建空库与默认分组，旧文件保持原样。详见 [SQLite 存储方案](sqlite-storage.md)。
-- **快速连接**：`parseQuickConnect` 支持 `user@host`、`user@host:port`、`user@[IPv6]` 与 `user@[IPv6]:port`；完全匹配已有连接时直接建立会话，否则预填新建连接表单。
+- **窗口与会话**由主进程管理。主窗口默认记住普通窗口的位置、尺寸和最大化状态，恢复时适配显示器工作区。新建和编辑会话使用独立的非模态窗口，相对发起操作的窗口居中，同一编辑目标复用窗口。设置、登录等应用内弹窗可拖动标题。重复打开复用同一个管理窗口，关闭它不会断开终端。默认分组可重命名，固定 ID、首位排序与删除保护保持不变。
+- **最近会话**来自已保存配置的 `last_connected_at`，按最近成功连接时间降序排列。连接和重连时传递配置 ID、会话 ID 与超时参数，主进程读取当前凭据，成功后按配置 ID 更新时间。管理窗口将待连接的配置 ID 发给主窗口，终端和主机密钥确认仍由主窗口负责。
+- **跨窗口同步**通过 `store:changed` 通知已提交的变更。所有窗口重新读取分组和会话摘要，辅助窗口同步主题及公开密钥列表。会话管理及编辑窗口不暴露终端、文件传输或剪贴板接口。
+- **关闭标签页**时，标签关闭按钮与快捷键共用确认框，默认聚焦取消。确认后通过稳定的标签 ID 读取当前会话，关闭 SFTP、SSH 并移除标签。
 - **连接可靠性**：
   - 从 TCP 建连阶段登记 pending attempt；同 ID 新连接立即取消旧尝试，握手前 `error`/`end`/`close` 明确结算不挂起。
   - TCP 层开启 `setKeepAlive(true, 10000)` 与 `setNoDelay(true)`，对 `EHOSTUNREACH` / `ENETUNREACH` / `EADDRNOTAVAIL` 做短重试以应对局域网 ARP 抖动。
@@ -191,20 +201,23 @@ MeSSH/
 - 同步拦截窗口 `close` 与应用 `before-quit`，从主进程实时读取 `sshService.getConnectionCount()` 弹出原生异步确认框（默认按钮与 Esc 均为“取消”）：
   - 有活跃连接时明确提示断开数量及文件传输可能中断；无连接时同样确认退出。
   - macOS 区分“关闭窗口”（保留应用进程）与 `Cmd+Q`/菜单“退出应用”；若已弹出关窗确认框，不会因重复触发扩大授权为整应用退出。
-  - 取消、Esc 或异常时零断连并恢复窗口焦点；仅在用户确认后保存窗口尺寸并单次调用 `sshService.disconnectAll()`。系统关机/注销事件（macOS/Linux `powerMonitor.shutdown`、Windows `session-end`）跳过弹框尽力清理。
+  - 取消、Esc 或异常时零断连并恢复窗口焦点；移动或缩放时防抖保存窗口位置与尺寸，确认退出后再次保存并单次调用 `sshService.disconnectAll()`。系统关机/注销事件（macOS/Linux `powerMonitor.shutdown`、Windows `session-end`）跳过弹框尽力清理。
 
-### 4.5 右侧停靠 SFTP 文件管理
+### 4.5 独立文件窗口与终端停靠面板
+
+- 顶部文件按钮打开独立的非模态窗口，先选会话再登录。它使用独立的 `SSHService`，有自己的握手提示、传输进度和连接生命周期，不创建 Shell。文件选择器归属发起窗口。切换会话、关闭文件窗口时释放其连接。退出主应用时统计并清理两边的连接。
+- 主窗口和辅助窗口共用一个 SQLite 数据库。文件窗口仅暴露文件管理所需的登录、会话摘要、公开密钥、窗口与 SFTP 接口。
 
 - `SftpPanel` 与终端容器同为 `.terminal-view` 行方向 flex 子项，展开/收起由终端 `ResizeObserver` 自动重新 `fit`，无需手工补测。
 - 宽度由 `TerminalView` 持有并通过 `sftp-panel-geometry.ts` 守住「最小 `400px`、最大占容器 `60%`、至少给终端留 `280px`、非激活标签（`clientWidth === 0`）不参与收敛」四条约束。
 - 首次打开经主进程 `realpath('.')` 与 `sftp-home.ts` 落至登录用户主目录（异常回退 `/`），会话内再次打开恢复上次路径，主动关闭清除缓存并单独断开 SFTP 子系统。
 - `sftp:list` 使用请求序号拒绝过期响应；`getSftp` 复用 pending Promise 并在 session 失效时关闭迟到 Channel；上传文件名经 `sftp-path.ts` 跨平台取 basename。
 
-### 4.6 八套透明液态玻璃主题
+### 4.6 两套中性主题与两套玻璃主题
 
-- 主题选择保存在 `settings.theme`。保留原有 8 套主题 ID、循环顺序及三套内置等宽字体（详见 [主题系统文档](theme-system.md)）。
+- 主题选择保存在 `settings.theme`。四套主题共用三套内置等宽字体（详见 [主题系统文档](theme-system.md)）。
 - **系统层**：`src/main/index.ts` 的 `configureWindowMaterial` 在 macOS 启用 `setVibrancy('under-window')`、Windows 11（Build `>= 22621`）启用 `setBackgroundMaterial('acrylic')` 并将窗口底色设为 `#00000000`，不全平台强开 `transparent: true`；监听 `nativeTheme` 在开启“减弱透明度”或“高对比度”时即时撤除系统材质并通知渲染进程切回实色。
-- **渲染层**：全窗共用一层景深底图与玻璃衬底（`theme.css`）；`getTerminalTheme(mode)` 返回稳定引用的透明背景色板（`${background}00`）供 `allowTransparency: true` 下的 xterm 使用，避免 DOM 与 WebGL 重复染色；反色、选区、ANSI 16 色与字形保持实色清晰。
+- **渲染层**：浅色和深色使用中性底色隔开桌面壁纸，其余主题共用一层景深底图与玻璃衬底（`theme.css`）；`getTerminalTheme(mode)` 返回稳定引用的透明背景色板（`${background}00`）供 `allowTransparency: true` 下的 xterm 使用，避免 DOM 与 WebGL 重复染色；反色、选区、ANSI 16 色与字形保持实色清晰。
 
 ---
 
@@ -225,7 +238,7 @@ MeSSH/
 | 项目                | 当前事实                                                                                                                        | 后续方向                                         |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | 本地配置加密        | SQLite 中主机、用户名等元数据可读。跨系统账户复制数据库后，凭据可能无法解密                                                     | 备份时保护数据库和原始私钥                       |
-| renderer 凭据可见性 | 连接查询与表单编辑仍会将密码和 passphrase 传入 renderer                                                                         | 改为凭据引用与主进程直连                         |
+| renderer 凭据可见性 | 登录时在渲染进程输入密码和口令，编辑会话会回填已保存的凭据。列表和连接请求只用元数据及 ID                                       | 评估编辑时保留已存凭据且不回填明文               |
 | BrowserWindow 沙箱  | 当前为 `sandbox: false`                                                                                                         | 评估 preload 与依赖兼容后启用 `sandbox: true`    |
 | IPC 参数校验        | 已有 TypeScript 契约，剪贴板/GPU/帧确认已做边界校验，但尚未全通道统一 schema 校验                                               | 在主进程 IPC 边界引入集中校验                    |
 | 输出流控确认点      | 确认点是“xterm 已解析”而非“屏幕物理点亮”                                                                                        | 极端场景绘制可能略滞后于解析，当前不阻塞         |

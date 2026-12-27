@@ -2,6 +2,7 @@
  * xterm.js 终端组件
  * 封装 xterm.js，与主进程 SSH 数据流对接
  */
+import { MovableModal } from '../Layout/movable-modal'
 import { useEffect, useRef, useCallback, useState, type JSX } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -24,6 +25,8 @@ import {
 import { useThemeStore } from '../../stores/themeStore'
 import { getTerminalTheme, THEME_PALETTES } from '../../styles/theme-palettes'
 import { useSettingsStore } from '../../stores/settingsStore'
+import type { ConnectResult } from '../../../../shared/store'
+import { sessionAddress } from '../Layout/recent-sessions'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useTerminalStore, type TabStatus } from '../../stores/terminalStore'
 import { useNetworkStore } from '../../stores/networkStore'
@@ -196,6 +199,7 @@ export function TerminalView({
         }
 
         modal.confirm({
+          modalRender: MovableModal,
           title: '确认粘贴多行命令',
           content: `检测到将粘贴 ${lineCount} 行内容，确认继续吗？`,
           okText: '继续粘贴',
@@ -784,9 +788,7 @@ export function TerminalView({
 
   // 面板头部副标题：让用户确认这份文件列表属于哪个会话
   const sftpConnection = connections.find((item) => item.id === connectionId)
-  const sftpHostLabel = sftpConnection
-    ? `${sftpConnection.username}@${sftpConnection.host}`
-    : undefined
+  const sftpHostLabel = sftpConnection ? sessionAddress(sftpConnection) : undefined
 
   const handleReconnect = useCallback(async (): Promise<void> => {
     if (status === 'reconnecting' || isReconnectingRef.current) return
@@ -815,18 +817,12 @@ export function TerminalView({
     reconnectAttemptRef.current = attemptId
     const nextSessionId = crypto.randomUUID()
     pendingReconnectSessionIdRef.current = nextSessionId
-    let result: { success: boolean; error?: string }
+    let result: ConnectResult
 
     try {
       result = await window.api.ssh.connect({
         sessionId: nextSessionId,
-        host: connection.host,
-        port: connection.port,
-        username: connection.username,
-        authType: connection.authType,
-        password: connection.password,
-        keyId: connection.keyId,
-        passphrase: connection.passphrase,
+        connectionId,
         timeout: settings.connectionTimeout,
         keepaliveInterval: settings.keepaliveInterval
       })
@@ -851,15 +847,18 @@ export function TerminalView({
     }
 
     if (!result.success) {
-      const errorText = `重新连接失败: ${toTerminalErrorText(result.error)}`
+      const errorText = result.cancelled
+        ? '已取消重连'
+        : `重新连接失败: ${toTerminalErrorText(result.error)}`
       isReconnectingRef.current = false
       setDisconnectReason(errorText)
       useTerminalStore.getState().updateTabStatus(tabId, 'disconnected')
       writeTerminalNotice(errorText, '31')
-      message.error(errorText)
+      if (!result.cancelled) message.error(errorText)
       return
     }
 
+    if (result.warning) message.warning(result.warning)
     useTerminalStore.getState().updateTabSession(tabId, nextSessionId)
     message.success(`已重新连接到 ${connection.host}`)
   }, [

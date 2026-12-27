@@ -54,9 +54,12 @@ const schema = `
     remember_window_size INTEGER NOT NULL CHECK (remember_window_size IN (0, 1)),
     window_width INTEGER,
     window_height INTEGER,
+    window_x INTEGER,
+    window_y INTEGER,
+    window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1)),
     theme TEXT
   ) STRICT;
-  PRAGMA user_version = 1;
+  PRAGMA user_version = 2;
 `
 
 export function transaction(db: DatabaseSync, write: () => void): void {
@@ -83,7 +86,18 @@ export function openStoreDatabase(userData: string): DatabaseSync {
     const version = db.prepare('PRAGMA user_version').get()?.user_version
     if (version === 0) {
       transaction(db, () => db.exec(schema))
-    } else if (version !== 1) {
+    } else if (version === 1) {
+      // v1 的窗口记忆默认关闭。升级后一次性启用，后续遵循用户的开关。
+      transaction(db, () =>
+        db.exec(`
+        ALTER TABLE settings ADD COLUMN window_x INTEGER;
+        ALTER TABLE settings ADD COLUMN window_y INTEGER;
+        ALTER TABLE settings ADD COLUMN window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1));
+        UPDATE settings SET remember_window_size = 1;
+        PRAGMA user_version = 2;
+      `)
+      )
+    } else if (version !== 2) {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')
     }
     return db

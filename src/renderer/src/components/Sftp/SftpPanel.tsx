@@ -12,6 +12,7 @@
  * 目录路径按 sessionId 缓存：主动关闭会清缓存并断开 SFTP 子系统，
  * 会话断开或重连时由上层卸载本组件。
  */
+import { MovableModal } from '../Layout/movable-modal'
 import { useState, useEffect, useCallback, useRef, type JSX } from 'react'
 import {
   Table,
@@ -60,7 +61,7 @@ interface SftpPanelProps {
   /** 头部副标题（目标主机），用于区分多个标签的文件管理视图 */
   hostLabel?: string
   /** 分栏宽度（像素），由父组件持有并已按几何规则收敛 */
-  width: number
+  width?: number
   onClose: () => void
 }
 
@@ -192,7 +193,7 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
   // 否则会抢走终端里 vim / readline 的 Esc。
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
+      if (width === undefined || event.key !== 'Escape') return
       const target = event.target as Node | null
       const panel = panelRef.current
       if (!panel || !target) return
@@ -203,7 +204,7 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [handleManualClose])
+  }, [handleManualClose, width])
 
   // 进入目录（单击即进入）
   const handleEnterDir = (path: string): void => {
@@ -445,16 +446,22 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
                   onClick={handleRefresh}
                 />
               </Tooltip>
-              <Tooltip title="关闭">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<CloseOutlined />}
-                  className="sftp-close-btn"
-                  aria-label="关闭文件管理"
-                  onClick={handleManualClose}
-                />
-              </Tooltip>
+              {width === undefined ? (
+                <Button size="small" onClick={handleManualClose}>
+                  切换会话
+                </Button>
+              ) : (
+                <Tooltip title="关闭">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<CloseOutlined />}
+                    className="sftp-close-btn"
+                    aria-label="关闭文件管理"
+                    onClick={handleManualClose}
+                  />
+                </Tooltip>
+              )}
             </Space>
           </div>
 
@@ -515,6 +522,8 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
 
       {/* 新建文件夹弹窗 */}
       <Modal
+        modalRender={MovableModal}
+        centered
         title="新建文件夹"
         open={mkdirModalOpen}
         onOk={handleMkdirOk}

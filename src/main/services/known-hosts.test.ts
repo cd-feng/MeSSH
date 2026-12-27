@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   entryMatchesHost,
   fingerprintSha256,
@@ -306,7 +306,26 @@ describe('known_hosts 读写', () => {
     expect(await readKnownHosts(filePath)).toBe('')
   })
 
-  it('写入后权限为 0600，且不会因为重写而放宽', async () => {
+  // Windows stat 只反映只读属性，不表示 NTFS ACL。仍验证真实写入、请求的权限和重写行为。
+  it.runIf(process.platform === 'win32')(
+    'Windows 新建时请求 0600，重写时沿用已有模式并替换内容',
+    async () => {
+      const chmod = vi.spyOn(fs, 'chmod')
+      try {
+        await writeKnownHosts(filePath, 'example.com ssh-ed25519 KEYA\n')
+        expect(chmod).toHaveBeenCalledWith(expect.stringMatching(/\.tmp$/), 0o600)
+        const existing = (await fs.stat(filePath)).mode & 0o777
+        await writeKnownHosts(filePath, 'example.com ssh-ed25519 KEYB\n')
+        expect(chmod).toHaveBeenLastCalledWith(expect.stringMatching(/\.tmp$/), existing)
+        expect((await fs.stat(filePath)).mode & 0o777).toBe(existing)
+        expect(await readKnownHosts(filePath)).toBe('example.com ssh-ed25519 KEYB\n')
+      } finally {
+        chmod.mockRestore()
+      }
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')('写入后权限为 0600，且不会因为重写而放宽', async () => {
     await writeKnownHosts(filePath, 'example.com ssh-ed25519 KEYA\n')
 
     const stats = await fs.stat(filePath)

@@ -102,7 +102,7 @@ describe('SQLite 配置存储', () => {
     store.saveConnection(connection)
     store.saveConnection(viaKey)
     store.updateSettings({
-      theme: 'nord',
+      theme: 'cyberpunk',
       rememberWindowSize: true,
       cursorBlink: false,
       fontSize: 17
@@ -110,11 +110,17 @@ describe('SQLite 配置存储', () => {
     store.updateSettings({ windowWidth: 1280, windowHeight: 900 })
     store.updateSettings({ scrollback: 20000 })
     restart()
-    expect(store.getConnections()).toEqual([connection, viaKey])
+    const summaries = store.getConnections()
+    expect(summaries.map((item) => item.id)).toEqual([connection.id, viaKey.id])
+    expect(summaries[0]).not.toHaveProperty('password')
+    expect(summaries[1]).not.toHaveProperty('passphrase')
+    expect(storage.decryptString).not.toHaveBeenCalled()
+    expect(store.getConnection(connection.id)).toEqual(connection)
+    expect(store.getConnection(viaKey.id)).toEqual(viaKey)
     expect(store.getKeyWithPrivate(key.id)).toEqual(key)
     expect(store.getSettings()).toEqual({
       ...DEFAULT_SETTINGS,
-      theme: 'nord',
+      theme: 'cyberpunk',
       rememberWindowSize: true,
       fontSize: 17,
       cursorBlink: false,
@@ -133,7 +139,7 @@ describe('SQLite 配置存储', () => {
     store.saveGroup(group)
     store.saveConnection(connection)
     store.saveConnection({ ...connection, id: 'c2', host: 'second.test' })
-    store.updateLastConnected(connection.host, connection.port, connection.username)
+    store.updateLastConnected(connection.id)
     store.saveConnection({ ...connection, name: '修改名称' })
     const calls = storage.encryptString.mock.calls.length
     store.saveConnectionOrder([{ id: 'c2' }, { id: 'c1', groupId: 'ops' }])
@@ -167,7 +173,18 @@ describe('SQLite 配置存储', () => {
     expect(() => store.saveConnectionOrder([{ id: 'c1' }])).toThrow()
     expect(() => store.saveConnectionOrder([{ id: 'c2' }, { id: 'missing' }])).toThrow()
     restart()
-    expect(store.getConnections()).toEqual([connection, { ...connection, id: 'c2' }])
+    expect(store.getConnections().map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(store.getConnection('c1')).toEqual(connection)
+    expect(store.getConnection('c2')).toEqual({ ...connection, id: 'c2' })
+  })
+
+  it('同一主机和账号保存为多个会话时，只更新实际打开过的会话', () => {
+    store.saveConnection(connection)
+    store.saveConnection({ ...connection, id: 'duplicate' })
+    store.updateLastConnected('duplicate')
+    restart()
+    expect(store.getConnection(connection.id)?.lastConnectedAt).toBeUndefined()
+    expect(store.getConnection('duplicate')?.lastConnectedAt).toEqual(expect.any(Number))
   })
 
   it('分组排序只修改顺序，默认分组固定在首位', () => {
@@ -225,6 +242,92 @@ describe('SQLite 配置存储', () => {
     store.saveConnection(connection)
     expect(() => store.saveConnection({ ...connection, port: 65536 })).toThrow()
     expect(store.getConnection('c1')).toEqual(connection)
+  })
+
+  it('先保存无凭据的会话，登录成功后按用户选择保存，编辑时可清除', () => {
+    const empty = { ...connection, username: '', password: undefined }
+    store.saveConnection(empty)
+    expect(storage.encryptString).not.toHaveBeenCalled()
+    store.saveLogin(empty, { username: 'demo', authType: 'password', password: 'example' })
+    restart()
+    expect(store.getConnection(empty.id)).toMatchObject({ username: 'demo', password: 'example' })
+    expect(store.getConnections()[0]).not.toHaveProperty('password')
+    store.saveConnection(empty)
+    expect(store.getConnection(empty.id)).not.toHaveProperty('password')
+    store.deleteConnection(empty.id)
+    expect(() => store.saveLogin(empty, { username: 'demo', authType: 'password' })).toThrow(
+      '会话已修改'
+    )
+    expect(store.getConnections()).toEqual([])
+  })
+
+  it('密钥改名不重写私钥，已保存会话继续引用同一 ID', () => {
+    store.saveKey(key)
+    store.saveConnection({ ...connection, authType: 'key', password: undefined, keyId: key.id })
+    const calls = storage.encryptString.mock.calls.length
+    store.renameKey(key.id, '  新名称  ')
+    expect(storage.encryptString).toHaveBeenCalledTimes(calls)
+    expect(storage.decryptString).not.toHaveBeenCalled()
+    expect(() => store.renameKey(key.id, '   ')).toThrow('不能为空')
+    expect(() => store.renameKey('missing', '新名称')).toThrow('不存在')
+    restart()
+    expect(store.getKeyWithPrivate(key.id)).toEqual({ ...key, name: '新名称' })
+    expect(store.getConnection(connection.id)?.keyId).toBe(key.id)
+  })
+
+  it.each([
+    ['nord', 'dark'],
+    ['gruvbox', 'dark'],
+    ['dracula', 'dark'],
+    ['solarized-light', 'light']
+  ])('旧主题 %s 自动回退至 %s 且其余设置不变', (old, expected) => {
+    store.updateSettings({ fontSize: 16 })
+    store.close()
+    const db = new DatabaseSync(join(dir, DATABASE_FILENAME))
+    db.prepare('UPDATE settings SET theme=? WHERE id=1').run(old)
+    db.close()
+    restart()
+    expect(store.getSettings()).toMatchObject({ theme: expected, fontSize: 16 })
+  })
+
+  it('现有 v1 库升级后保留原有数据，窗口位置、尺寸和最大化状态能跨启动恢复', () => {
+    store.saveConnection(connection)
+    store.updateSettings({
+      theme: 'cyberpunk',
+      rememberWindowSize: false,
+      windowWidth: 950,
+      windowHeight: 700
+    })
+    store.close()
+    const db = new DatabaseSync(join(dir, DATABASE_FILENAME))
+    db.exec(`ALTER TABLE settings DROP COLUMN window_x;
+      ALTER TABLE settings DROP COLUMN window_y;
+      ALTER TABLE settings DROP COLUMN window_maximized;
+      PRAGMA user_version=1;`)
+    db.close()
+    restart()
+    expect(store.getSettings()).toMatchObject({
+      theme: 'cyberpunk',
+      rememberWindowSize: true,
+      windowWidth: 950,
+      windowHeight: 700
+    })
+    expect(store.getConnection(connection.id)).toEqual(connection)
+    store.updateSettings({ windowX: -980, windowY: 0, windowMaximized: true })
+    store.updateSettings({ theme: 'dark' })
+    restart()
+    expect(store.getSettings()).toMatchObject({
+      theme: 'dark',
+      windowX: -980,
+      windowY: 0,
+      windowWidth: 950,
+      windowHeight: 700,
+      windowMaximized: true
+    })
+    store.updateSettings({ rememberWindowSize: false, windowMaximized: false })
+    restart()
+    expect(store.getSettings()?.rememberWindowSize).toBe(false)
+    expect(store.getSettings()?.windowMaximized).toBeFalsy()
   })
 
   it('遇到更高版本的数据库停止打开并保留原数据', () => {

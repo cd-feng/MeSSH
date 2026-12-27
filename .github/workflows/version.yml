@@ -1,0 +1,26 @@
+name: Update MeSSH version
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    if: github.actor != 'github-actions[bot]' && !github.event.deleted
+    runs-on: ubuntu-latest
+    concurrency: messh-main-version
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Increment patch if the push did not set a new version
+        env:
+          MESSH_BEFORE: ${{ github.event.before }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm --ignore-scripts run push -- --github

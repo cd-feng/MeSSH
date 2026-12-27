@@ -6,14 +6,14 @@
    见 `theme-palettes.ts` —— 两边必须同步修改，`theme-contrast.test.ts` 会解析本文件校验对比度。
 
    实色基准用于无障碍模式、叠色和终端反色，不直接铺在透明终端之上：
-     浅色：app-bg < sidebar-bg < content-bg
+     标准浅色：sidebar-bg < app-bg < content-bg
      深色主题：app-bg < tab-bar-bg < content-bg < sidebar-bg < input-bg（浮层与输入框最亮）
    [data-theme] 同时覆盖窗口根节点与设置页中的独立预览，二者共用同一套玻璃配方。
    ========================================================================== */
 
 /* ===== 与主题无关的结构性令牌（圆角 / 动效 / 字体） ===== */
 :root {
-  /* 左侧底栏与右侧状态栏共用高度，保持分隔线上下对齐。 */
+  --window-close-text: #ffffff;
   --statusbar-height: 26px;
 
   --radius-xs: 4px;
@@ -95,99 +95,82 @@
   }
 }
 
-/* 浅色：珍珠白、冰蓝和右上角的暖光。 */
+/* 浅色：中性白与浅灰，松绿色强调。 */
 [data-theme='light'] {
-  --glass-density: 83%;
-  --glass-sky: #93a9d7;
-  --glass-light: #237afb;
-  --glass-flare: #fff2e2;
-  --glass-reflection: #efa7a1;
-  --glass-highlight: rgb(255 255 255 / 52%);
-  --app-bg: #e2ebf8;
-  --header-bg: #ffffff;
-  --sidebar-bg: #f0f6ff;
-  --content-bg: #f8faff;
-  --tab-bar-bg: #dae6f7;
-  --statusbar-bg: #f0f6ff;
+  --glass-density: 90%;
+  --glass-sky: #ffffff;
+  --glass-light: #f8f8f8;
+  --glass-flare: #f0f0f0;
+  --glass-reflection: #ededed;
+  --glass-scene: none;
+  --glass-highlight: rgb(255 255 255 / 14%);
+  --app-bg: #f4f4f4;
+  --header-bg: #f8f8f8;
+  --sidebar-bg: #f0f0f0;
+  --content-bg: #ffffff;
+  --tab-bar-bg: #ededed;
+  --statusbar-bg: #f8f8f8;
   --input-bg: #ffffff;
-  --kbd-bg: #edf3ff;
+  --kbd-bg: #f0f0f0;
 
-  /* 文字：墨色而非纯黑 */
-  --text-primary: #172337;
-  --text-secondary: #35465c;
-  --text-tertiary: #8b949e;
-
-  /* 强调色：沉稳蓝 + 紫罗兰副色 */
-  --accent-color: #10499e;
-  --accent-color-strong: #073475;
-  --accent-color-2: #583693;
-  /* 落在强调色/品牌渐变之上的文字色（浅底深字或深底浅字由主题决定） */
+  --text-primary: #202020;
+  --text-secondary: #585858;
+  --text-tertiary: #888888;
+  --accent-color: #00664b;
+  --accent-color-strong: #00513b;
+  --accent-color-2: #154f43;
   --text-on-accent: #ffffff;
 
-  /* 交互态 */
-  --border-color: #c2cfe3;
-  --border-color-strong: #849cbe;
+  --border-color: #dedede;
+  --border-color-strong: #adadad;
+  --scrollbar-thumb: rgb(0 0 0 / 18%);
+  --scrollbar-thumb-hover: rgb(0 0 0 / 32%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 4%);
+  --shadow-md: 0 4px 14px rgb(0 0 0 / 7%);
+  --shadow-lg: 0 16px 40px rgb(0 0 0 / 15%);
 
-  /* 滚动条 */
-  --scrollbar-thumb: rgba(31, 35, 40, 0.18);
-  --scrollbar-thumb-hover: rgba(31, 35, 40, 0.3);
-
-  --shadow-sm: 0 1px 3px rgb(24 52 107 / 12%);
-  --shadow-md: 0 4px 14px rgb(24 52 107 / 16%);
-  --shadow-lg: 0 16px 40px rgb(24 52 107 / 23%);
-
-  /* 语义状态色（均 ≥ 4.5:1） */
-  --success-color: #10503d;
-  --danger-color: #a01b3c;
-  --warning-color: #704300;
+  --success-color: #14643c;
+  --danger-color: #af253a;
+  --warning-color: #805000;
 }
 
-/* 深色：墨蓝烟玻璃，星蓝高光。 */
+/* 深色：中性炭黑与石墨灰，薄荷绿色强调。 */
 [data-theme='dark'] {
-  --glass-density: 81%;
-  --glass-sky: #172554;
-  --glass-light: #527dff;
-  --glass-flare: #accdff;
-  --glass-reflection: #a191f9;
-  --glass-highlight: rgb(200 223 255 / 9%);
-  --app-bg: #070d1c;
-  --header-bg: #132444;
-  --sidebar-bg: #152546;
-  --content-bg: #0c1528;
-  --tab-bar-bg: #0a1121;
-  --statusbar-bg: #16233d;
-  --input-bg: #203458;
-  --kbd-bg: rgba(255, 255, 255, 0.07);
+  --glass-density: 90%;
+  --glass-sky: #1c1c1c;
+  --glass-light: #202020;
+  --glass-flare: #252525;
+  --glass-reflection: #181818;
+  --glass-scene: none;
+  --glass-highlight: rgb(255 255 255 / 2%);
+  --app-bg: #141414;
+  --header-bg: #202020;
+  --sidebar-bg: #252525;
+  --content-bg: #1c1c1c;
+  --tab-bar-bg: #181818;
+  --statusbar-bg: #202020;
+  --input-bg: #2c2c2c;
+  --kbd-bg: #252525;
 
-  /* 文字 */
-  --text-primary: #eef5ff;
-  --text-secondary: #c0d3eb;
-  --text-tertiary: #6b7684;
+  --text-primary: #eeeeee;
+  --text-secondary: #b5b5b5;
+  --text-tertiary: #898989;
+  --accent-color: #75deb3;
+  --accent-color-strong: #95efc9;
+  --accent-color-2: #93e0bf;
+  --text-on-accent: #101010;
 
-  /* 强调色：偏亮的蓝 + 紫罗兰副色 */
-  --accent-color: #91c4ff;
-  --accent-color-strong: #bbdeff;
-  --accent-color-2: #b9abff;
-  /* 亮蓝/紫渐变上用深墨字，白字对比度不足 */
-  --text-on-accent: #070d1c;
+  --border-color: #393939;
+  --border-color-strong: #606060;
+  --scrollbar-thumb: rgb(255 255 255 / 18%);
+  --scrollbar-thumb-hover: rgb(255 255 255 / 32%);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 18%);
+  --shadow-md: 0 4px 14px rgb(0 0 0 / 25%);
+  --shadow-lg: 0 16px 40px rgb(0 0 0 / 44%);
 
-  /* 交互态 */
-  --border-color: #344c72;
-  --border-color-strong: #56749d;
-
-  /* 滚动条 */
-  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
-  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
-
-  /* 阴影：深、宽、冷 */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
-  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.5);
-  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.6);
-
-  /* 语义状态色 */
-  --success-color: #81e1b3;
-  --danger-color: #ffa9ae;
-  --warning-color: #ffd38a;
+  --success-color: #86d9a5;
+  --danger-color: #ff9b9b;
+  --warning-color: #f4c778;
 }
 
 /* 赛博朋克：紫黑玻璃，电光青与品红折射只落在边缘。 */
@@ -242,166 +225,6 @@
   --success-color: #4fffd4;
   --danger-color: #ff90b3;
   --warning-color: #ffe184;
-}
-
-/* 北欧极地：霜蓝色玻璃，青绿色极光。 */
-[data-theme='nord'] {
-  --glass-density: 86%;
-  --glass-sky: #486995;
-  --glass-light: #63ffda;
-  --glass-flare: #b4ddff;
-  --glass-reflection: #c2c4fb;
-  --glass-highlight: rgb(208 249 255 / 6%);
-  --app-bg: #0d1f32;
-  --header-bg: #243f56;
-  --sidebar-bg: #21394f;
-  --content-bg: #182f44;
-  --tab-bar-bg: #12263a;
-  --statusbar-bg: #21394f;
-  --input-bg: #2e485f;
-  --kbd-bg: rgba(216, 222, 233, 0.09);
-
-  --text-primary: #f2faff;
-  --text-secondary: #c7ddea;
-  --text-tertiary: #8492a6;
-
-  --accent-color: #9feaf2;
-  --accent-color-strong: #c1f7ff;
-  --accent-color-2: #d8bce8;
-  --text-on-accent: #0d1f32;
-
-  --border-color: #45637e;
-  --border-color-strong: #688ba6;
-
-  --scrollbar-thumb: rgba(184, 197, 214, 0.24);
-  --scrollbar-thumb-hover: rgba(184, 197, 214, 0.4);
-  --shadow-sm: 0 1px 2px rgba(20, 25, 33, 0.3);
-  --shadow-md: 0 6px 16px rgba(20, 25, 33, 0.38);
-  --shadow-lg: 0 20px 48px rgba(20, 25, 33, 0.48);
-
-  --success-color: #b4e5bd;
-  --danger-color: #ffbbbf;
-  --warning-color: #ffda98;
-}
-
-/* 德古拉：夜紫底，兰花粉折光。 */
-[data-theme='dracula'] {
-  --glass-density: 82%;
-  --glass-sky: #32134f;
-  --glass-light: #ce53ae;
-  --glass-flare: #caabff;
-  --glass-reflection: #fe7baa;
-  --glass-highlight: rgb(255 216 252 / 9%);
-  --app-bg: #150b20;
-  --header-bg: #321f46;
-  --sidebar-bg: #301f43;
-  --content-bg: #21132f;
-  --tab-bar-bg: #1b0e29;
-  --statusbar-bg: #301f43;
-  --input-bg: #402d56;
-  --kbd-bg: rgba(189, 147, 249, 0.12);
-
-  --text-primary: #fff6ff;
-  --text-secondary: #decbf2;
-  --text-tertiary: #8b89a2;
-
-  --accent-color: #d7b1ff;
-  --accent-color-strong: #e8ceff;
-  --accent-color-2: #ff95d5;
-  --text-on-accent: #150b20;
-
-  --border-color: #584171;
-  --border-color-strong: #826198;
-
-  --scrollbar-thumb: rgba(181, 179, 200, 0.23);
-  --scrollbar-thumb-hover: rgba(181, 179, 200, 0.38);
-  --shadow-sm: 0 1px 2px rgba(13, 12, 20, 0.4);
-  --shadow-md: 0 6px 16px rgba(13, 12, 20, 0.46);
-  --shadow-lg: 0 20px 48px rgba(13, 12, 20, 0.56);
-
-  --success-color: #86f3b0;
-  --danger-color: #ffacb5;
-  --warning-color: #f8f797;
-}
-
-/* 复古暖棕：烟茶玻璃，琥珀色边缘。 */
-[data-theme='gruvbox'] {
-  --glass-density: 85%;
-  --glass-sky: #713616;
-  --glass-light: #e0712f;
-  --glass-flare: #ffd698;
-  --glass-reflection: #ff9159;
-  --glass-highlight: rgb(255 229 185 / 7%);
-  --app-bg: #1b100b;
-  --header-bg: #412715;
-  --sidebar-bg: #432b1c;
-  --content-bg: #301d12;
-  --tab-bar-bg: #27170f;
-  --statusbar-bg: #432b1c;
-  --input-bg: #50382b;
-  --kbd-bg: rgba(235, 219, 178, 0.09);
-
-  --text-primary: #fff0d7;
-  --text-secondary: #e7d0b2;
-  --text-tertiary: #928374;
-
-  --accent-color: #ffce72;
-  --accent-color-strong: #ffe09e;
-  --accent-color-2: #cfd979;
-  --text-on-accent: #1b100b;
-
-  --border-color: #745341;
-  --border-color-strong: #a17a61;
-
-  --scrollbar-thumb: rgba(196, 181, 152, 0.24);
-  --scrollbar-thumb-hover: rgba(196, 181, 152, 0.4);
-  --shadow-sm: 0 1px 2px rgba(18, 17, 15, 0.4);
-  --shadow-md: 0 6px 16px rgba(18, 17, 15, 0.46);
-  --shadow-lg: 0 20px 48px rgba(18, 17, 15, 0.56);
-
-  --success-color: #cae391;
-  --danger-color: #ffab95;
-  --warning-color: #ffcf79;
-}
-
-/* 日光：麦色玻璃，海盐青的冷光。 */
-[data-theme='solarized-light'] {
-  --glass-density: 85%;
-  --glass-sky: #ffc65a;
-  --glass-light: #16b696;
-  --glass-flare: #fff4a5;
-  --glass-reflection: #fc9d13;
-  --glass-highlight: rgb(255 255 234 / 52%);
-  --app-bg: #f0e2bc;
-  --header-bg: #fffaf0;
-  --sidebar-bg: #faedc7;
-  --content-bg: #fff3d1;
-  --tab-bar-bg: #f1e3bc;
-  --statusbar-bg: #faedc7;
-  --input-bg: #fff9e6;
-  --kbd-bg: #e8dfc8;
-
-  --text-primary: #1a3038;
-  --text-secondary: #3f4a42;
-  --text-tertiary: #87918a;
-
-  --accent-color: #004b60;
-  --accent-color-strong: #003744;
-  --accent-color-2: #794700;
-  --text-on-accent: #ffffff;
-
-  --border-color: #d3c492;
-  --border-color-strong: #aa955e;
-
-  --scrollbar-thumb: rgba(57, 75, 83, 0.22);
-  --scrollbar-thumb-hover: rgba(57, 75, 83, 0.36);
-  --shadow-sm: 0 1px 2px rgba(92, 77, 43, 0.08);
-  --shadow-md: 0 4px 12px rgba(92, 77, 43, 0.12);
-  --shadow-lg: 0 16px 40px rgba(92, 77, 43, 0.18);
-
-  --success-color: #384c00;
-  --danger-color: #96232e;
-  --warning-color: #704000;
 }
 
 /* 晨曦玫瑰：暖瓷、玫瑰与淡紫。 */

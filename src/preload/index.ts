@@ -3,7 +3,15 @@ import type { TerminalOutputFrame } from '../shared/terminal'
 import type { GpuStatus } from '../shared/gpu'
 import type {
   AppSettings,
+  ConnectResult,
+  LoginPrompt,
+  LoginAnswer,
   ConnectionPosition,
+  ConnectionSummary,
+  SessionRequest,
+  StoreChange,
+  SessionEditorTarget,
+  WindowRole,
   KeyInfo,
   StoredConnection,
   StoredGroup
@@ -17,10 +25,38 @@ ipcRenderer.on('theme:material', (_event, state: { native: boolean; reduced: boo
   root.dataset.reducedTransparency = String(state.reduced)
 })
 
-// 暴露给渲染进程的自定义 API
+function subscribe<T>(channel: string, callback: (value: T) => void): () => void {
+  const listener = (_event: IpcRendererEvent, value: T): void => callback(value)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
+
+const role: WindowRole = process.argv.includes('--messh-window=files')
+  ? 'files'
+  : process.argv.includes('--messh-window=manager')
+    ? 'manager'
+    : process.argv.includes('--messh-window=editor')
+      ? 'editor'
+      : 'main'
+
 const api = {
   // 窗口控制
   window: {
+    role,
+    openEditor: (target: SessionEditorTarget): void =>
+      ipcRenderer.send('window:openEditor', target),
+    editorTarget: (): Promise<SessionEditorTarget> => ipcRenderer.invoke('window:editorTarget'),
+    openFiles: (): void => ipcRenderer.send('window:openFiles'),
+    isFullScreen: (): Promise<boolean> => ipcRenderer.invoke('window:isFullScreen'),
+    toggleFullScreen: (): void => ipcRenderer.send('window:toggleFullScreen'),
+    onFullScreenChange: (callback: (fullScreen: boolean) => void): (() => void) =>
+      subscribe('window:fullScreen', callback),
+    openManager: (): void => ipcRenderer.send('window:openManager'),
+    connectSession: (id: string): void => ipcRenderer.send('window:connectSession', id),
+    onConnectSession: (callback: (id: string) => void): (() => void) =>
+      subscribe('window:connectSession', callback),
+    openKeys: (): void => ipcRenderer.send('window:openKeys'),
+    onOpenKeys: (callback: () => void): (() => void) => subscribe('window:openKeys', callback),
     minimize: (): void => ipcRenderer.send('window:minimize'),
     maximize: (): void => ipcRenderer.send('window:maximize'),
     close: (): void => ipcRenderer.send('window:close'),
@@ -60,18 +96,14 @@ const api = {
 
   // SSH 连接
   ssh: {
-    connect: (params: {
-      sessionId: string
-      host: string
-      port: number
-      username: string
-      authType: 'password' | 'key'
-      password?: string
-      keyId?: string
-      passphrase?: string
-      timeout?: number
-      keepaliveInterval?: number
-    }): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('ssh:connect', params),
+    onLoginPrompt: (callback: (data: LoginPrompt) => void): (() => void) =>
+      subscribe('ssh:loginPrompt', callback),
+    onLoginClosed: (callback: (id: string) => void): (() => void) =>
+      subscribe('ssh:loginClosed', callback),
+    answerLogin: (id: string, answer: LoginAnswer | null): void =>
+      ipcRenderer.send('ssh:loginAnswer', id, answer),
+    connect: (params: SessionRequest): Promise<ConnectResult> =>
+      ipcRenderer.invoke('ssh:connect', params),
 
     openShell: (
       sessionId: string,
@@ -161,7 +193,9 @@ const api = {
 
   // 连接配置存储
   store: {
-    getConnections: (): Promise<StoredConnection[]> => ipcRenderer.invoke('store:getConnections'),
+    onChanged: (callback: (change: StoreChange) => void): (() => void) =>
+      subscribe('store:changed', callback),
+    getConnections: (): Promise<ConnectionSummary[]> => ipcRenderer.invoke('store:getConnections'),
     getConnection: (id: string): Promise<StoredConnection | undefined> =>
       ipcRenderer.invoke('store:getConnection', id),
     saveConnection: (conn: StoredConnection): Promise<void> =>
@@ -178,7 +212,11 @@ const api = {
     getSettings: (): Promise<AppSettings | null> => ipcRenderer.invoke('store:getSettings'),
     saveSettings: (settings: Partial<AppSettings>): Promise<void> =>
       ipcRenderer.invoke('store:saveSettings', settings),
+    exportPublicKey: (id: string): Promise<string | null> =>
+      ipcRenderer.invoke('store:exportPublicKey', id),
     getKeys: (): Promise<KeyInfo[]> => ipcRenderer.invoke('store:getKeys'),
+    renameKey: (id: string, name: string): Promise<void> =>
+      ipcRenderer.invoke('store:renameKey', id, name),
     deleteKey: (id: string): Promise<void> => ipcRenderer.invoke('store:deleteKey', id),
     generateKeyPair: (type: 'RSA' | 'ED25519', name: string): Promise<KeyInfo> =>
       ipcRenderer.invoke('store:generateKeyPair', type, name),
@@ -229,13 +267,64 @@ const api = {
   }
 }
 
+// 管理窗口只读写已保存的会话，不接收终端、剪贴板或私钥文件接口。
+const exposed =
+  role === 'files'
+    ? {
+        window: api.window,
+        app: api.app,
+        theme: api.theme,
+        store: {
+          getConnections: api.store.getConnections,
+          getGroups: api.store.getGroups,
+          getKeys: api.store.getKeys,
+          getSettings: api.store.getSettings,
+          onChanged: api.store.onChanged
+        },
+        ssh: {
+          connect: api.ssh.connect,
+          disconnect: api.ssh.disconnect,
+          isConnected: api.ssh.isConnected,
+          onError: api.ssh.onError,
+          onClosed: api.ssh.onClosed,
+          onHostKeyPrompt: api.ssh.onHostKeyPrompt,
+          onHostKeyPromptClosed: api.ssh.onHostKeyPromptClosed,
+          respondHostKey: api.ssh.respondHostKey,
+          onLoginPrompt: api.ssh.onLoginPrompt,
+          onLoginClosed: api.ssh.onLoginClosed,
+          answerLogin: api.ssh.answerLogin
+        },
+        sftp: api.sftp
+      }
+    : role === 'manager' || role === 'editor'
+      ? {
+          window: api.window,
+          app: api.app,
+          theme: api.theme,
+          store: {
+            onChanged: api.store.onChanged,
+            getConnections: api.store.getConnections,
+            getConnection: api.store.getConnection,
+            saveConnection: api.store.saveConnection,
+            deleteConnection: api.store.deleteConnection,
+            saveConnectionOrder: api.store.saveConnectionOrder,
+            getGroups: api.store.getGroups,
+            saveGroup: api.store.saveGroup,
+            deleteGroup: api.store.deleteGroup,
+            saveGroupOrder: api.store.saveGroupOrder,
+            getSettings: api.store.getSettings,
+            getKeys: api.store.getKeys
+          }
+        }
+      : api
+
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('api', api)
+    contextBridge.exposeInMainWorld('api', exposed)
   } catch (error) {
     console.error(error)
   }
 } else {
   // @ts-ignore (define in dts)
-  window.api = api
+  window.api = exposed
 }

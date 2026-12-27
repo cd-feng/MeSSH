@@ -2,44 +2,67 @@
  * SSH IPC 处理器
  * 处理渲染进程发来的 SSH 相关请求
  */
-import { ipcMain } from 'electron'
-import { sshService, SSHConnectParams } from '../services/ssh.service'
+import { ipcMain, type WebContents } from 'electron'
+import type { SessionRequest, LoginAnswer, ConnectResult } from '../../shared/store'
+import { sshService, type SSHService } from '../services/ssh.service'
 import type { StoreService } from '../services/store.service'
+import { prepareLogin, CANCEL_LOGIN } from '../services/session-login'
+import { askLogin, answerLogin, cancelLogin } from './login-prompts'
+
+export type SessionService = (sender: WebContents) => SSHService
 
 export function registerSSHHandlers(
-  storeService: Pick<StoreService, 'getKeyWithPrivate' | 'updateLastConnected'>
+  storeService: Pick<
+    StoreService,
+    'getConnection' | 'getKeyWithPrivate' | 'updateLastConnected' | 'saveLogin'
+  >,
+  onConnected: () => void,
+  serviceFor: SessionService = () => sshService
 ): void {
-  // 建立 SSH 连接
+  ipcMain.on('ssh:loginAnswer', (event, requestId: string, answer: LoginAnswer | null) => {
+    if (event.sender.mainFrame === event.senderFrame) answerLogin(event.sender, requestId, answer)
+  })
   ipcMain.handle(
     'ssh:connect',
-    async (_event, params: SSHConnectParams): Promise<{ success: boolean; error?: string }> => {
-      // 如果认证方式为密钥，从管理器中取出私钥
-      if (params.authType === 'key' && params.keyId) {
+    async ({ sender }, request: SessionRequest): Promise<ConnectResult> => {
+      const { connectionId, sessionId, timeout, keepaliveInterval } = request
+      const service = serviceFor(sender)
+      try {
+        const connection = storeService.getConnection(connectionId)
+        if (!connection) return { success: false, error: '会话已删除，请重新选择' }
+        const auth = await prepareLogin(connection, storeService, (prompt) =>
+          askLogin(sender, sessionId, prompt)
+        )
+        const result = await service.connect({
+          sessionId,
+          host: connection.host,
+          port: connection.port,
+          authType: connection.authType,
+          username: auth.username,
+          login: auth.login,
+          timeout,
+          keepaliveInterval
+        })
+        if (!result.success) return { ...result, cancelled: result.error === CANCEL_LOGIN }
+        let warning: string | undefined
         try {
-          const keyEntity = storeService.getKeyWithPrivate(params.keyId)
-          if (!keyEntity) {
-            return { success: false, error: `找不到在此系统中托管的密钥 (ID: ${params.keyId})` }
-          }
-          // 在实际给 SSH2 用的时候，把私钥解出放到 params.privateKey 中传给 ssh.service
-          params.privateKey = keyEntity.privateKeyRaw
-        } catch (err) {
-          return { success: false, error: `密钥解析失败: ${(err as Error).message}` }
+          auth.save()
+        } catch {
+          warning = '已连接，但登录信息未能保存。请检查会话和系统密钥库。'
         }
-      }
-
-      const result = await sshService.connect(params)
-
-      // 连接成功后更新最后连接时间
-      if (result.success) {
         try {
-          storeService.updateLastConnected(params.host, params.port, params.username)
+          storeService.updateLastConnected(connectionId)
         } catch (error) {
-          // SSH 已建立，辅助元数据写入失败不能把活跃 session 伪装成连接失败。
           console.error('更新最后连接时间失败:', error)
         }
+        onConnected()
+        return warning ? { ...result, warning } : result
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : '无法读取会话'
+        return { success: false, error: reason, cancelled: reason === CANCEL_LOGIN }
+      } finally {
+        cancelLogin(sender, sessionId)
       }
-
-      return result
     }
   )
 
@@ -69,7 +92,8 @@ export function registerSSHHandlers(
 
   // 断开连接
   ipcMain.on('ssh:disconnect', (_event, sessionId: string) => {
-    sshService.disconnect(sessionId)
+    cancelLogin(_event.sender, sessionId)
+    serviceFor(_event.sender).disconnect(sessionId)
   })
 
   // 渲染进程确认一批终端输出已解析，用于主进程输出流控
@@ -88,11 +112,11 @@ export function registerSSHHandlers(
 
   // 渲染进程对主机密钥确认弹窗的回应（接受 / 拒绝）
   ipcMain.on('ssh:hostKeyDecision', (_event, requestId: string, decision: 'accept' | 'reject') => {
-    sshService.respondHostKey(requestId, decision)
+    serviceFor(_event.sender).respondHostKey(requestId, decision)
   })
 
   // 检查连接状态
   ipcMain.handle('ssh:isConnected', (_event, sessionId: string): boolean => {
-    return sshService.isConnected(sessionId)
+    return serviceFor(_event.sender).isConnected(sessionId)
   })
 }

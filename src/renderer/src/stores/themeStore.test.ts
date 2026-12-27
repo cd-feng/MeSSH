@@ -21,18 +21,18 @@ describe('主题与偏好共用 SQLite 设置', () => {
     getSystem.mockResolvedValue('light')
     await initTheme()
     expect(useThemeStore.getState().mode).toBe('light')
-    useThemeStore.getState().setMode('nord')
+    useThemeStore.getState().setMode('cyberpunk')
     useThemeStore.getState().setMode('light')
     expect(saveSettings).not.toHaveBeenCalled()
   })
 
   it('读取已保存主题，标题栏只写入主题字段', async () => {
-    getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, theme: 'nord', windowWidth: 1320 })
+    getSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, theme: 'cyberpunk', windowWidth: 1320 })
     await initTheme()
     expect(getSystem).not.toHaveBeenCalled()
-    expect(useThemeStore.getState().mode).toBe('nord')
+    expect(useThemeStore.getState().mode).toBe('cyberpunk')
     await useThemeStore.getState().cycleMode()
-    expect(saveSettings).toHaveBeenCalledExactlyOnceWith({ theme: 'dracula' })
+    expect(saveSettings).toHaveBeenCalledExactlyOnceWith({ theme: 'rose-pine-dawn' })
     expect(useSettingsStore.getState().settings.windowWidth).toBe(1320)
   })
 

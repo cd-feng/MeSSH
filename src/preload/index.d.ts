@@ -2,13 +2,33 @@ import type { TerminalOutputFrame } from '../shared/terminal'
 import type { GpuStatus } from '../shared/gpu'
 import type {
   AppSettings,
+  ConnectResult,
+  LoginPrompt,
+  LoginAnswer,
   ConnectionPosition,
+  ConnectionSummary,
+  SessionRequest,
+  StoreChange,
+  SessionEditorTarget,
+  WindowRole,
   KeyInfo,
   StoredConnection,
   StoredGroup
 } from '../shared/store'
 
 interface WindowAPI {
+  role: WindowRole
+  openEditor: (target: SessionEditorTarget) => void
+  editorTarget: () => Promise<SessionEditorTarget>
+  openFiles: () => void
+  isFullScreen: () => Promise<boolean>
+  toggleFullScreen: () => void
+  onFullScreenChange: (callback: (fullScreen: boolean) => void) => () => void
+  openManager: () => void
+  connectSession: (id: string) => void
+  onConnectSession: (callback: (id: string) => void) => () => void
+  openKeys: () => void
+  onOpenKeys: (callback: () => void) => () => void
   minimize: () => void
   maximize: () => void
   close: () => void
@@ -30,19 +50,6 @@ interface ClipboardAPI {
   writeText: (text: string) => Promise<void>
 }
 
-interface SSHConnectParams {
-  sessionId: string
-  host: string
-  port: number
-  username: string
-  authType: 'password' | 'key'
-  password?: string
-  keyId?: string
-  passphrase?: string
-  timeout?: number
-  keepaliveInterval?: number
-}
-
 /** 主机密钥确认弹窗的展示信息（与主进程 HostKeyPromptPayload 保持一致） */
 interface HostKeyPromptData {
   requestId: string
@@ -59,7 +66,10 @@ interface HostKeyPromptData {
 }
 
 interface SSHAPI {
-  connect: (params: SSHConnectParams) => Promise<{ success: boolean; error?: string }>
+  onLoginPrompt: (callback: (data: LoginPrompt) => void) => () => void
+  onLoginClosed: (callback: (id: string) => void) => () => void
+  answerLogin: (id: string, answer: LoginAnswer | null) => void
+  connect: (params: SessionRequest) => Promise<ConnectResult>
   openShell: (
     sessionId: string,
     cols: number,
@@ -83,7 +93,8 @@ interface SSHAPI {
 }
 
 interface StoreAPI {
-  getConnections: () => Promise<StoredConnection[]>
+  onChanged: (callback: (change: StoreChange) => void) => () => void
+  getConnections: () => Promise<ConnectionSummary[]>
   getConnection: (id: string) => Promise<StoredConnection | undefined>
   saveConnection: (conn: StoredConnection) => Promise<void>
   saveConnectionOrder: (items: ConnectionPosition[]) => Promise<void>
@@ -94,7 +105,9 @@ interface StoreAPI {
   deleteGroup: (id: string) => Promise<void>
   getSettings: () => Promise<AppSettings | null>
   saveSettings: (settings: Partial<AppSettings>) => Promise<void>
+  exportPublicKey: (id: string) => Promise<string | null>
   getKeys: () => Promise<KeyInfo[]>
+  renameKey: (id: string, name: string) => Promise<void>
   deleteKey: (id: string) => Promise<void>
   generateKeyPair: (type: 'RSA' | 'ED25519', name: string) => Promise<KeyInfo>
   importKey: (filePath: string, name: string) => Promise<KeyInfo>

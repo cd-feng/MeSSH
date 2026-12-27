@@ -9,6 +9,7 @@ files:
   - '!doc/*'
   - '!.agent/*'
   - '!.agents/**'
+  - '!.github/**'
   - '!tools/**'
   - '!.playwright-cli/**'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
@@ -21,6 +22,7 @@ win:
   executableName: MeSSH
   icon: build/icon.ico
 nsis:
+  deleteAppDataOnUninstall: false
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}

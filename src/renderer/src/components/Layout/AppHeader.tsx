@@ -7,22 +7,44 @@ import {
   SunOutlined,
   MoonOutlined,
   ThunderboltOutlined,
-  CloudOutlined,
-  ExperimentOutlined,
-  CoffeeOutlined,
-  BulbOutlined,
   HeartOutlined,
   SettingOutlined,
-  CodeOutlined
+  FileAddOutlined,
+  FolderOpenOutlined,
+  FullscreenOutlined,
+  FullscreenExitOutlined
 } from '@ant-design/icons'
-import { App as AntApp, Input, Tooltip } from 'antd'
+import { App as AntApp, Tooltip } from 'antd'
 import { useThemeStore, THEME_LABELS } from '../../stores/themeStore'
 import type { ThemeMode } from '../../stores/themeStore'
+import logo from '../../assets/messh.svg'
 import './AppHeader.css'
 
 interface AppHeaderProps {
-  onOpenSettings?: () => void
-  onQuickConnect?: (value: string) => boolean
+  main: boolean
+  title: string
+  onNew: () => void
+  onOpen: () => void
+  onOpenKeys: () => void
+  onOpenSettings: () => void
+}
+
+function ToolButton({
+  label,
+  icon,
+  onClick
+}: {
+  label: string
+  icon: JSX.Element
+  onClick: () => void
+}): JSX.Element {
+  return (
+    <Tooltip title={label} placement="bottom" mouseEnterDelay={0.35}>
+      <button type="button" className="header-btn" aria-label={label} onClick={onClick}>
+        {icon}
+      </button>
+    </Tooltip>
+  )
 }
 
 /** 每个主题对应的切换按钮图标 */
@@ -30,124 +52,151 @@ const THEME_ICONS: Record<ThemeMode, JSX.Element> = {
   light: <SunOutlined />,
   dark: <MoonOutlined />,
   cyberpunk: <ThunderboltOutlined />,
-  nord: <CloudOutlined />,
-  dracula: <ExperimentOutlined />,
-  gruvbox: <CoffeeOutlined />,
-  'solarized-light': <BulbOutlined />,
   'rose-pine-dawn': <HeartOutlined />
 }
 
-export function AppHeader({ onOpenSettings, onQuickConnect }: AppHeaderProps): JSX.Element {
+export function AppHeader({
+  main,
+  title,
+  onNew,
+  onOpen,
+  onOpenKeys,
+  onOpenSettings
+}: AppHeaderProps): JSX.Element {
   const { mode, cycleMode } = useThemeStore()
   const { message } = AntApp.useApp()
-  const [isMaximized, setIsMaximized] = useState(false)
-  const [platform, setPlatform] = useState<string>('darwin')
-  const [quickConnectValue, setQuickConnectValue] = useState('')
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    if (main)
+      void window.api?.app
+        .getVersion()
+        .then(setVersion)
+        .catch(() => setVersion(''))
+  }, [main])
+  const [maximized, setMaximized] = useState(false)
+  const [fullScreen, setFullScreen] = useState(false)
+  const isMac = navigator.platform.toLowerCase().includes('mac')
 
   useEffect(() => {
-    // Electron 环境下才调用 preload API
-    if (!window.api) return
-
-    // 获取平台信息
-    window.api.app.getPlatform().then(setPlatform)
-
-    // 获取窗口初始状态
-    window.api.window.isMaximized().then(setIsMaximized)
-
-    // 监听窗口最大化状态变化
-    const disposeMaximized = window.api.window.onMaximizedChange(setIsMaximized)
-    return disposeMaximized
-  }, [])
-
-  const isMac = platform === 'darwin'
-
-  // 提示文案：显示当前主题名 + "点击切换"
-  const tooltipText = `${THEME_LABELS[mode]}（点击切换）`
-
-  const handleQuickConnect = (value: string): void => {
-    const normalizedValue = value.trim()
-    if (!normalizedValue || !onQuickConnect) return
-    if (onQuickConnect(normalizedValue)) {
-      setQuickConnectValue('')
+    const controls = window.api?.window
+    if (!controls) return
+    void controls.isMaximized().then(setMaximized)
+    void controls.isFullScreen().then(setFullScreen)
+    const disposeMax = controls.onMaximizedChange(setMaximized)
+    const disposeFull = controls.onFullScreenChange(setFullScreen)
+    return () => {
+      disposeMax()
+      disposeFull()
     }
-  }
+  }, [])
 
   return (
     <header className="app-header">
-      {/* macOS 红绿灯区域占位 */}
-      {isMac && <div className="traffic-light-spacer" />}
-
-      <div className="header-brand" aria-label="MeSSH">
-        <CodeOutlined />
-        <span className="header-brand-name">MeSSH</span>
-      </div>
-
-      {onQuickConnect && (
-        <div className="header-quick-connect">
-          <Input.Search
-            value={quickConnectValue}
-            placeholder="user@host[:port]"
-            aria-label="快速连接"
-            enterButton="连接"
-            onChange={(event) => setQuickConnectValue(event.target.value)}
-            onSearch={handleQuickConnect}
-          />
+      <div className="title-bar">
+        {isMac && !fullScreen && <div className="traffic-light-spacer" />}
+        <div className="header-brand">
+          <img width="18" height="18" alt="" src={logo} draggable={false} />
+          <span>{title}</span>
+          {main && version && <span className="header-version">v{version}</span>}
         </div>
-      )}
-
-      {/* 右侧工具栏 */}
-      <div className="header-actions">
-        {/* 设置面板 */}
-        {onOpenSettings && (
-          <Tooltip title="设置">
-            <button type="button" className="header-btn" aria-label="设置" onClick={onOpenSettings}>
-              <SettingOutlined />
-            </button>
-          </Tooltip>
+        {main && (
+          <div className="header-actions">
+            <ToolButton
+              label={THEME_LABELS[mode] + '（点击切换）'}
+              icon={THEME_ICONS[mode]}
+              onClick={() => void cycleMode().catch(() => message.error('主题保存失败'))}
+            />
+            <ToolButton label="设置" icon={<SettingOutlined />} onClick={onOpenSettings} />
+          </div>
         )}
-
-        {/* 主题切换：沿主题列表顺序循环 */}
-        <Tooltip title={tooltipText} placement="bottomRight">
-          <button
-            type="button"
-            className="header-btn theme-btn"
-            aria-label={tooltipText}
-            onClick={() => void cycleMode().catch(() => message.error('主题保存失败'))}
-          >
-            {THEME_ICONS[mode]}
-          </button>
-        </Tooltip>
-
-        {/* Windows/Linux 窗口控制按钮 */}
-        {!isMac && (
+        {!isMac && !fullScreen && (
           <div className="window-controls">
             <button
               type="button"
-              className="header-btn window-btn"
+              className="header-btn"
+              title="最小化窗口"
               aria-label="最小化窗口"
-              onClick={() => window.api?.window.minimize()}
+              onClick={() => window.api.window.minimize()}
             >
               <MinusOutlined />
             </button>
             <button
               type="button"
-              className="header-btn window-btn"
-              aria-label={isMaximized ? '还原窗口' : '最大化窗口'}
-              onClick={() => window.api?.window.maximize()}
+              className="header-btn"
+              title={maximized ? '还原窗口' : '最大化窗口'}
+              aria-label={maximized ? '还原窗口' : '最大化窗口'}
+              onClick={() => window.api.window.maximize()}
             >
-              {isMaximized ? <BlockOutlined /> : <BorderOutlined />}
+              {maximized ? <BlockOutlined /> : <BorderOutlined />}
             </button>
             <button
-              className="header-btn window-btn close-btn"
               type="button"
+              className="header-btn close-btn"
+              title="关闭窗口"
               aria-label="关闭窗口"
-              onClick={() => window.api?.window.close()}
+              onClick={() => window.api.window.close()}
             >
               <CloseOutlined />
             </button>
           </div>
         )}
       </div>
+      {main && (
+        <div className="session-tools" role="group" aria-label="会话工具栏">
+          <ToolButton label="新建会话" icon={<FileAddOutlined />} onClick={() => onNew()} />
+          <ToolButton
+            label="打开会话管理"
+            icon={
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="4" width="18" height="13" rx="2" />
+                <path d="M8 21h8m-4-4v4M7 8l3 2.5L7 13m6 0h4" />
+              </svg>
+            }
+            onClick={onOpen}
+          />
+          <ToolButton
+            label="密钥管理器"
+            icon={
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M10 12a6 6 0 1 1 3.5 3.5L11 18H8v3H3v-4z" />
+                <circle cx="17.1" cy="8.1" r="1.3" fill="currentColor" stroke="none" />
+              </svg>
+            }
+            onClick={onOpenKeys}
+          />
+          <ToolButton
+            label="文件管理"
+            icon={<FolderOpenOutlined />}
+            onClick={() => window.api.window.openFiles()}
+          />
+          <span className="tool-divider" aria-hidden="true" />
+          <ToolButton
+            label={fullScreen ? '退出全屏' : '全屏'}
+            icon={fullScreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+            onClick={() => window.api.window.toggleFullScreen()}
+          />
+        </div>
+      )}
     </header>
   )
 }
