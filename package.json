@@ -1,7 +1,7 @@
 {
   "name": "messh",
   "productName": "MeSSH",
-  "version": "5.0.1",
+  "version": "5.0.2",
   "description": "MeSSH - 跨平台 SSH 客户端桌面工具",
   "main": "./out/main/index.js",
   "engines": {
