@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
+import { stripVTControlCharacters } from 'node:util'
 
 export type TerminalCommandState = 'starting' | 'ready' | 'queued' | 'running' | 'manual' | 'closed'
 
@@ -31,6 +32,7 @@ export interface TerminalCommandResult {
     | 'CANCELLED'
     | 'TIMEOUT'
     | 'TAKEN_OVER'
+    | 'USER_INPUT_REQUIRED'
     | 'INVALID_BOUNDARY'
     | 'CONNECTION_CLOSED'
 }
@@ -46,7 +48,9 @@ const MAX_MARKER_LENGTH = 48
  * PS0 在回显完成、执行前发出开始标记。PROMPT_COMMAND 在下个提示前采集上一条退出码。
  * 不修改远端配置，标记也不传给下一级 shell。序号用于关联输出，不能充当授权凭据。
  */
-function bashStartup(id: string): string {
+export function bashStartup(id: string): string {
+  if (!/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(id))
+    throw new Error('无效的终端绑定标识')
   const marker = `\\033]633;M;MeSSH=${id};`
   const prompt = [
     '__messh_rc=$?',
@@ -110,6 +114,7 @@ interface PendingCommand {
   ref: string
   output: CommandOutput
   interrupted: boolean
+  tail: string
   finish: (result: TerminalCommandResult) => void
 }
 
@@ -142,7 +147,10 @@ export class TerminalCommands {
   private partial = ''
   private pending?: PendingCommand
 
-  constructor(private readonly send: (text: string) => boolean) {}
+  constructor(
+    private readonly send: (text: string) => boolean,
+    private readonly sensitivePrompt?: (text: string) => boolean
+  ) {}
 
   get state(): TerminalCommandState {
     return this.phase
@@ -198,6 +206,7 @@ export class TerminalCommands {
         ref,
         output: new CommandOutput(outputLimit),
         interrupted: false,
+        tail: '',
         finish: (result) => {
           clearTimeout(timer)
           signal?.removeEventListener('abort', stop)
@@ -256,7 +265,22 @@ export class TerminalCommands {
   }
 
   private capture(text: string): void {
-    if (this.phase === 'running' && text) this.pending?.output.append(text)
+    const pending = this.pending
+    if (this.phase !== 'running' || !pending || !text) return
+    // 备用屏幕可能代表全屏程序，密码提示也可能跨帧。均停止自动写入和结果分享。
+    const suffix = pending.tail + text
+    const tail = suffix.slice(-1024)
+    if (
+      suffix.includes('\x1b[?1049h') ||
+      suffix.includes('\x1b[?1047h') ||
+      suffix.includes('\x1b[?47h') ||
+      this.sensitivePrompt?.(stripVTControlCharacters(tail))
+    ) {
+      this.detach('USER_INPUT_REQUIRED')
+      return
+    }
+    pending.tail = tail
+    pending.output.append(text)
   }
 
   private boundary(marker: string): boolean {
@@ -297,7 +321,7 @@ export class TerminalCommands {
             ? 'failed'
             : 'unknown',
       commandRef: command.ref,
-      output: command.output.value(),
+      output: errorCode === 'USER_INPUT_REQUIRED' ? '' : command.output.value(),
       truncated: command.output.truncated,
       ...(exitCode !== undefined ? { exitCode } : {}),
       ...(errorCode ? { errorCode } : {})
@@ -315,6 +339,10 @@ export class TerminalCommands {
 
   takeOver(): void {
     this.detach('TAKEN_OVER')
+  }
+
+  inputFailed(): void {
+    this.detach('INPUT_ERROR')
   }
 
   dispose(): void {

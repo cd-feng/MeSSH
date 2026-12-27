@@ -1,3 +1,5 @@
+import type { AiTerminalUiCommand } from './ai-terminal'
+
 /** 公开配置和密钥写入是两个单向契约。普通设置和窗口广播均不能包含密钥。 */
 export const AI_REASONING = [
   'default',
@@ -131,6 +133,8 @@ export interface AiRun {
   target?: string
   approval?: AiApproval
   activity?: string
+  tabId?: string
+  canInterrupt?: boolean
 }
 
 export interface AiState {
@@ -144,6 +148,7 @@ export interface AiPrompt {
   text: string
   mode?: AiMode
   tabId?: string
+  tabSessionId?: string
   connectionId?: string
 }
 
@@ -154,7 +159,7 @@ export interface AiDecision {
   selected?: string[]
 }
 
-export type AiControl = 'pause' | 'resume' | 'cancel' | 'takeOver'
+export type AiControl = 'pause' | 'resume' | 'cancel' | 'takeOver' | 'interrupt'
 export interface AiTab {
   id: string
   connectionId: string
@@ -181,6 +186,7 @@ export type AiUiCommand =
   | { type: 'state' }
   | { type: 'open'; page: AiPage; section?: AiSection }
   | AiTabCommand
+  | AiTerminalUiCommand
 
 export interface AiUiRequest {
   id: string

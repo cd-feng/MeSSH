@@ -133,8 +133,8 @@ const api = {
     ): Promise<{ success: boolean; error?: string }> =>
       ipcRenderer.invoke('ssh:openShell', sessionId, cols, rows),
 
-    sendData: (sessionId: string, data: string): void =>
-      ipcRenderer.send('ssh:sendData', sessionId, data),
+    sendData: (sessionId: string, data: string, source?: 'input' | 'reply'): void =>
+      ipcRenderer.send('ssh:sendData', sessionId, data, source),
 
     resize: (sessionId: string, cols: number, rows: number): void =>
       ipcRenderer.send('ssh:resize', sessionId, cols, rows),

@@ -6,12 +6,14 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Terminal } from '@xterm/xterm'
-import { Client, Server, utils, type ClientChannel } from 'ssh2'
+import type { BrowserWindow } from 'electron'
+import { Server, utils } from 'ssh2'
 import { expect, it, vi } from 'vitest'
 import { createTerminalWriteQueue } from '../../renderer/src/components/Terminal/terminal-write-queue'
-import { TerminalCommands } from './terminal-commands'
-import { TerminalInputFlow } from './terminal-input-flow'
-import { TerminalOutputPump } from './terminal-output-pump'
+import { writeKnownHosts } from './known-hosts'
+import { SSHService } from './ssh.service'
+import { bashStartup } from './terminal-commands'
+import type { TerminalOutputFrame } from '../../shared/terminal'
 
 const windows = process.platform === 'win32'
 const useWsl = windows && process.env.MESSH_TEST_WSL === 'Ubuntu'
@@ -88,16 +90,13 @@ it.runIf(realPty || (process.platform !== 'darwin' && existsSync(binary)))(
       ...(realPty ? [blocked + '\r', '\x03'] : []),
       'exit\r'
     ]
-    let input: TerminalInputFlow | undefined
-    let pump: TerminalOutputPump | undefined
     let shell: ChildProcessWithoutNullStreams | undefined
     let launched = 0
     let received = 0
-    const commands = new TerminalCommands((data) => {
-      if (!input) return false
-      input.send(data)
-      return true
-    })
+    const hosts = join(dir, 'known_hosts')
+    const service = new SSHService(hosts)
+    const id = 'fixture'
+    const manual: string[] = []
     const server = new Server({ hostKeys: [pair.private] }, (connection) => {
       connection.on('error', () => connection.end())
       connection.on('authentication', (ctx) => {
@@ -112,10 +111,11 @@ it.runIf(realPty || (process.platform !== 'darwin' && existsSync(binary)))(
           allow()
         })
         session.on('exec', (allow, reject, { command }) => {
-          if (!pty || command !== commands.startupCommand || launched > 0) return reject()
+          const token = /MeSSH=([a-f\d-]+);/.exec(command)?.[1]
+          if (!pty || launched > 0 || !token || command !== bashStartup(token)) return reject()
           launched++
           const channel = allow()
-          const child = bash(commands.startupCommand, dir)
+          const child = bash(bashStartup(token), dir)
           shell = child
           child.stdout.pipe(channel, { end: false })
           child.stderr.resume()
@@ -128,47 +128,53 @@ it.runIf(realPty || (process.platform !== 'darwin' && existsSync(binary)))(
             child.stdin.write(realPty ? line : line.replace('\r', '\n'))
           })
         })
+        session.on('shell', (allow) => {
+          const channel = allow()
+          channel.on('error', () => connection.end())
+          channel.on('data', (chunk: Buffer) => manual.push(chunk.toString()))
+        })
       })
     })
-    const client = new Client()
     const term = new Terminal({ cols: 160, rows: 32, logLevel: 'off' })
     const queue = createTerminalWriteQueue(
       (data, done) => term.write(data, done),
-      (_owner, generation, seq) => pump?.acknowledge(generation, seq)
+      (owner, generation, seq) => service.ackOutput(owner, generation, seq)
     )
-    queue.bindSession('fixture')
+    queue.bindSession(id)
+    const report = vi.fn()
+    service.setMainWindow({
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, data: TerminalOutputFrame) => {
+          if (channel === 'ssh:data:' + id) queue.writeFrame(id, data)
+          else if (channel !== 'ssh:closed:' + id) report(channel)
+        }
+      }
+    } as unknown as BrowserWindow)
     try {
       server.listen(0, host)
       await once(server, 'listening')
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('本地 SSH 监听失败')
-      client.connect({
-        host,
-        port: address.port,
-        username: 'tester',
-        password,
-        hostVerifier: (key: Buffer) => key.equals(Buffer.from(pair.public.split(' ')[1], 'base64'))
-      })
-      await once(client, 'ready')
-      const stream = await new Promise<ClientChannel>((resolve, reject) =>
-        client.exec(
-          commands.startupCommand,
-          { pty: { term: 'xterm-256color', cols: 160, rows: 32 } },
-          (error, channel) => (error ? reject(error) : resolve(channel))
-        )
+      await writeKnownHosts(
+        hosts,
+        `[${host}]:${address.port} ssh-ed25519 ${pair.public.split(' ')[1]}\n`
       )
-      const report = vi.fn()
-      input = new TerminalInputFlow(stream, report)
-      pump = new TerminalOutputPump(
-        stream,
-        (frame) => {
-          commands.observe(frame.data)
-          queue.writeFrame('fixture', frame)
-        },
-        report,
-        () => commands.dispose()
-      )
-      stream.once('close', () => pump?.finish())
+      await expect(
+        service.connect({
+          sessionId: id,
+          host,
+          port: address.port,
+          username: 'tester',
+          authType: 'password',
+          password
+        })
+      ).resolves.toEqual({ success: true })
+      expect(service.prepareTaskShell(id)).toBe(true)
+      const shellReady = service.waitForShell(id)
+      await expect(service.openShell(id, 160, 32)).resolves.toEqual({ success: true })
+      await expect(shellReady).resolves.toBe(true)
+      const commands = service.commandsFor(id)!
       expect(await commands.waitReady({ timeoutMs: 10_000 })).toBe(true)
       for (const [line, exitCode, output] of cases) {
         await expect(commands.run(line, { timeoutMs: 3000 })).resolves.toMatchObject({
@@ -197,13 +203,30 @@ it.runIf(realPty || (process.platform !== 'darwin' && existsSync(binary)))(
       expect(launched).toBe(1)
       expect(received).toBe(allowed.length)
       expect(report).not.toHaveBeenCalled()
+
+      // 该服务只允许一次 exec，第二次会走真实的 ssh2 拒绝回调，回退通道只接受人工输入。
+      const fallback = 'manual-only'
+      await expect(
+        service.connect({
+          sessionId: fallback,
+          host,
+          port: address.port,
+          username: 'tester',
+          authType: 'password',
+          password
+        })
+      ).resolves.toEqual({ success: true })
+      expect(service.prepareTaskShell(fallback)).toBe(true)
+      await expect(service.openShell(fallback, 160, 32)).resolves.toEqual({ success: true })
+      expect(service.commandsFor(fallback)).toBeUndefined()
+      expect(service.typeTaskText(fallback, 'ignored')).toBe(false)
+      service.sendData(fallback, 'manual')
+      await vi.waitFor(() => expect(manual).toEqual(['manual']))
+      expect(launched).toBe(1)
     } finally {
-      commands.dispose()
       queue.dispose()
-      input?.dispose()
-      pump?.dispose()
       term.dispose()
-      client.end()
+      service.disconnectAll()
       if (shell && shell.exitCode === null) shell.kill()
       await new Promise<void>((resolve) => server.close(() => resolve()))
       await rm(dir, { recursive: true, force: true, maxRetries: 3 })

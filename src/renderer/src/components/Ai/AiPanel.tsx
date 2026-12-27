@@ -25,6 +25,7 @@ import type {
   AiStep
 } from '../../../../shared/ai'
 import { aiError, useAiStore } from '../../stores/aiStore'
+import { useTerminalStore } from '../../stores/terminalStore'
 import { Sparkle } from './AiButton'
 import { AiTarget } from './AiTarget'
 import { promptTarget } from './target'
@@ -154,7 +155,7 @@ function Approval({ approval, runId }: { approval: AiApproval; runId: string }):
         </button>
         <button
           className="ai-primary"
-          disabled={sent || (!!approval.items && !selected.length)}
+          disabled={sent || (approval.kind !== 'approve' && !selected.length)}
           onClick={() => void reply(true)}
         >
           {approval.confirmText ?? '确认执行'}
@@ -231,7 +232,7 @@ function History({ close }: { close: () => void }): JSX.Element {
 
 function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const { state, thread, draft, config, select, show, width } = useAiStore()
-  const { message } = AntApp.useApp()
+  const { message, modal } = AntApp.useApp()
   const [history, setHistory] = useState(false)
   const [mode, setMode] = useState(config.mode)
   const [sending, setSending] = useState(false)
@@ -251,7 +252,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
         conversationId: thread,
         text: draft.trim(),
         mode,
-        ...promptTarget()
+        ...promptTarget(draft)
       })
       useAiStore.setState({ thread: id, draft: '' })
     } catch (error) {
@@ -410,6 +411,33 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             {run && (
               <div className="ai-running">
                 <span role="status">{phases[run.phase]}</span>
+                {run.tabId && (
+                  <button
+                    onClick={() => {
+                      const { tabs, setActiveTab } = useTerminalStore.getState()
+                      if (run.tabId && tabs.some((t) => t.id === run.tabId)) setActiveTab(run.tabId)
+                    }}
+                  >
+                    目标终端
+                  </button>
+                )}
+                {run.tabId && <button onClick={() => control('takeOver')}>接管</button>}
+                {run.canInterrupt && (
+                  <button
+                    onClick={() =>
+                      modal.confirm({
+                        title: '尝试中断当前命令？',
+                        content: '向 ' + run.target + ' 发送一次 Ctrl+C。远端进程可能仍会继续。',
+                        okText: '发送中断',
+                        cancelText: '取消',
+                        autoFocusButton: 'cancel',
+                        onOk: () => control('interrupt')
+                      })
+                    }
+                  >
+                    中断
+                  </button>
+                )}
                 {run.phase !== 'waiting' && run.phase !== 'stopping' && (
                   <AiIconButton
                     label={run.phase === 'paused' ? '继续' : '暂停'}

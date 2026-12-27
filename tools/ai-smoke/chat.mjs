@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { memory, withDesktop } from './desktop.mjs'
 import { startModel } from './model.mjs'
+import { waitForState } from './scenario.mjs'
 import {
   assertTerminalContains,
   createSession,
@@ -27,7 +28,7 @@ const panel = (page) => page.locator('.ai-panel')
 const assistant = (page, text) =>
   panel(page).locator('.ai-message-assistant').filter({ hasText: text })
 const getConfig = (page) => page.evaluate(() => window.api.ai.getConfig())
-const idle = (page) => page.waitForFunction(async () => !(await window.api.ai.getState()).run)
+const idle = (page) => waitForState(page, (state) => !state.run)
 
 async function picture(page, name) {
   if (!values.screenshots) return
@@ -311,8 +312,10 @@ async function checkLayout(desktop) {
     for (let i = 0; i < 4; i++) {
       const theme = await html.getAttribute('data-theme')
       themes.add(theme)
-      await page.waitForFunction(async () => {
+      await page.evaluate(async () => {
         await document.fonts.ready
+      })
+      await page.waitForFunction(() => {
         const panel = document.querySelector('.ai-panel')
         const text = panel.querySelector('textarea')
         const term = document.querySelector('.terminal-view-active .terminal-container')

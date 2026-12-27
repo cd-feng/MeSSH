@@ -47,10 +47,20 @@ export function registerSSHHandlers(
   )
 
   // 发送数据到 Shell
-  ipcMain.on('ssh:sendData', (_event, sessionId: string, data: string) => {
-    if (typeof sessionId !== 'string' || typeof data !== 'string' || !data) return
-    sshService.sendData(sessionId, data)
-  })
+  ipcMain.on(
+    'ssh:sendData',
+    (event, sessionId: string, data: string, source?: 'input' | 'reply') => {
+      if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return
+      if (typeof sessionId !== 'string' || typeof data !== 'string' || !data) return
+      // 单向 IPC 没有接收异常的调用方。窗口已经关闭或不属于 SSH 服务时丢弃迟到输入。
+      try {
+        if (serviceFor(event.sender) !== sshService) return
+      } catch {
+        return
+      }
+      sshService.sendData(sessionId, data, source === 'reply' ? 'reply' : 'input')
+    }
+  )
 
   // 调整终端大小
   ipcMain.on('ssh:resize', (_event, sessionId: string, cols: number, rows: number) => {

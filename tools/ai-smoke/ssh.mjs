@@ -5,17 +5,27 @@ import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import ssh from 'ssh2'
 
-/** 只接受回环连接，永远不在本机执行收到的文本。 */
-export async function startSsh(onShell, onSftp) {
+// ssh2 偶尔不能重新解析自己生成的临时 OpenSSH 文件。建服前先检查，避免误报为 UI 回归。
+function fixtureKey() {
+  for (let i = 0; i < 3; i++) {
+    const key = ssh.utils.generateKeyPairSync('ed25519')
+    if (!(ssh.utils.parseKey(key.private) instanceof Error)) return key
+  }
+  throw new Error('无法生成回环 SSH 测试主机密钥')
+}
+
+/** 只接受回环连接。默认拒绝 exec，可选协议适配器只允许预先核对的本机测试模板。 */
+export async function startSsh(onShell, onSftp, preparePty) {
   const host = '127.0.0.1'
   const username = 'messh-test'
   const password = randomBytes(16).toString('hex')
-  const key = ssh.utils.generateKeyPairSync('ed25519')
+  const key = fixtureKey()
   const encoded = key.public.split(' ')[1]
   const digest = createHash('sha256').update(Buffer.from(encoded, 'base64')).digest('base64')
   const fingerprint = 'SHA256:' + digest.replace(/=+$/, '')
   const clients = new Set()
   const counts = { auth: 0, shell: 0, pty: 0 }
+  let rejectedExecs = 0
   const server = new ssh.Server({ hostKeys: [key.private] }, (client, info) => {
     client.on('error', () => client.end())
     if (info.ip !== host) return client.end()
@@ -33,7 +43,17 @@ export async function startSsh(onShell, onSftp) {
     })
     client.on('session', (accept) => {
       const session = accept()
-      session.on('exec', (_, reject) => reject())
+      let hasPty = false
+      session.on('exec', (allow, reject, { command }) => {
+        const open = hasPty && preparePty?.(command)
+        if (!open) {
+          rejectedExecs++
+          return reject()
+        }
+        const channel = allow()
+        channel.on('error', () => client.end())
+        open(channel)
+      })
       session.on('sftp', (allow, reject) => {
         if (!onSftp) return reject()
         const sftp = allow()
@@ -41,6 +61,7 @@ export async function startSsh(onShell, onSftp) {
         onSftp(sftp)
       })
       session.on('pty', (allow) => {
+        hasPty = true
         counts.pty++
         allow()
       })
@@ -48,7 +69,8 @@ export async function startSsh(onShell, onSftp) {
         counts.shell++
         const stream = allow()
         stream.on('error', () => client.end())
-        onShell(stream)
+        if (onShell) onShell(stream)
+        else stream.close()
       })
     })
   })
@@ -63,6 +85,9 @@ export async function startSsh(onShell, onSftp) {
     password,
     counts,
     clients,
+    get rejectedExecs() {
+      return rejectedExecs
+    },
     fingerprint,
     hostLine: `[${host}]:${port} ssh-ed25519 ${encoded}`,
     async close() {

@@ -66,6 +66,25 @@ describe('ssh:connect handler', () => {
     expect(sshServiceMock.connect).not.toHaveBeenCalled()
   })
 
+  it('按键默认归属用户，只有明确的 reply 标记传到服务进行二次校验', () => {
+    const send = handlers.get('ssh:sendData')!
+    send({ ...event, senderFrame: {} }, 'runtime', 'blocked')
+    send(event, 'runtime', '')
+    send(event, 'runtime', 'typed')
+    send(event, 'runtime', 'more', 'unknown')
+    send(event, 'runtime', '\x1b[0n', 'reply')
+    expect(sshServiceMock.sendData.mock.calls).toEqual([
+      ['runtime', 'typed', 'input'],
+      ['runtime', 'more', 'input'],
+      ['runtime', '\x1b[0n', 'reply']
+    ])
+    registerSSHHandlers(storeServiceMock, notify, () => {
+      throw new Error('窗口已销毁')
+    })
+    expect(() => handlers.get('ssh:sendData')?.(event, 'runtime', 'stale')).not.toThrow()
+    expect(sshServiceMock.sendData).toHaveBeenCalledTimes(3)
+  })
+
   it('确认帧只接受正整数代次与序号，不再接收旧的字节 ACK', () => {
     const ack = handlers.get('ssh:ackOutput')!
     ack({}, 'a', 1024)

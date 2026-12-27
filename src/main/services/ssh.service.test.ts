@@ -5,6 +5,7 @@ import type { Client, ClientChannel, SFTPWrapper } from 'ssh2'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_TERMINAL_PASTE_BYTES, type TerminalOutputFrame } from '../../shared/terminal'
 import { sshService, type SSHSessionInfo } from './ssh.service'
+import type { TerminalCommands } from './terminal-commands'
 import {
   TERMINAL_OUTPUT_HIGH_WATER_BYTES,
   TERMINAL_OUTPUT_MAX_BATCH_BYTES,
@@ -30,8 +31,12 @@ class FakeShell extends EventEmitter {
 
 class FakeClient extends EventEmitter {
   readonly shellCallbacks: ShellCallback[] = []
+  readonly execCallbacks: ShellCallback[] = []
   readonly sftpCallbacks: SftpCallback[] = []
   readonly end = vi.fn()
+  readonly exec = vi.fn((_command: string, _options: unknown, callback: ShellCallback) => {
+    this.execCallbacks.push(callback)
+  })
   readonly shell = vi.fn((_options: unknown, callback: ShellCallback) => {
     this.shellCallbacks.push(callback)
   })
@@ -65,6 +70,200 @@ function frames(send: ReturnType<typeof vi.fn>): TerminalOutputFrame[] {
     .filter(([channel]) => channel.startsWith('ssh:data:'))
     .map(([, frame]) => frame)
 }
+
+describe('SSHService 专用可见任务终端', () => {
+  const id = 'task-terminal'
+  const takeOver = vi.fn()
+  let client: FakeClient
+  let release: () => void
+  beforeEach(() => {
+    vi.useFakeTimers()
+    sshService.disconnectAll()
+    client = new FakeClient()
+    addConnectedSession(id, client)
+    sshService.setMainWindow({
+      isDestroyed: () => false,
+      webContents: { send: vi.fn() }
+    } as unknown as BrowserWindow)
+    takeOver.mockClear()
+    release = sshService.onTaskTakeOver(takeOver)
+  })
+  afterEach(() => {
+    release()
+    sshService.disconnectAll()
+    vi.useRealTimers()
+  })
+
+  async function ready(): Promise<{
+    shell: FakeShell
+    commands: TerminalCommands
+    emit: (payload: string) => Promise<void>
+    marker: (tag: string) => string
+  }> {
+    expect(sshService.prepareTaskShell(id)).toBe(true)
+    const opening = sshService.openShell(id, 80, 24)
+    const shell = new FakeShell()
+    client.execCallbacks[0](undefined, shell as unknown as ClientChannel)
+    await opening
+    const commands = sshService.commandsFor(id)!
+    const token = /MeSSH=([a-f\d-]+);/.exec(commands.startupCommand)?.[1]
+    const marker = (tag: string): string => `\x1b]633;M;MeSSH=${token};${tag}\x07`
+    const emit = async (payload: string): Promise<void> => {
+      shell.emit('data', Buffer.from(payload))
+      await vi.advanceTimersByTimeAsync(4)
+    }
+    await emit(marker('ready'))
+    expect(commands.state).toBe('ready')
+    return { shell, commands, emit, marker }
+  }
+
+  it('专用终端复用同一 PTY、尺寸缓存与观察器，不二次启动命令', async () => {
+    expect(sshService.prepareTaskShell('absent')).toBe(false)
+    expect(sshService.prepareTaskShell(id)).toBe(true)
+    const first = sshService.openShell(id, 80, 24)
+    const second = sshService.openShell(id, 80, 24)
+    expect(sshService.commandsFor(id)).toBeUndefined()
+    expect(client.exec).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('PROMPT_COMMAND='),
+      { pty: { term: 'xterm-256color', cols: 80, rows: 24, modes: { OPOST: 1, ONLCR: 1 } } },
+      expect.any(Function)
+    )
+    expect(client.shell).not.toHaveBeenCalled()
+    sshService.resize(id, 112, 34)
+    const shell = new FakeShell()
+    client.execCallbacks[0](undefined, shell as unknown as ClientChannel)
+    await expect(first).resolves.toEqual({ success: true })
+    await expect(second).resolves.toEqual({ success: true })
+    expect(shell.setWindow).toHaveBeenCalledWith(34, 112, 0, 0)
+    const task = sshService.commandsFor(id)!
+    expect(task.state).toBe('starting')
+    expect(sshService.typeTaskText(id, 'hello')).toBe(false)
+    await expect(task.run('true')).resolves.toMatchObject({ errorCode: 'TERMINAL_NOT_READY' })
+    expect(shell.write).not.toHaveBeenCalled()
+    expect(sshService.prepareTaskShell(id)).toBe(false)
+  })
+
+  it('拒绝 exec 后仅回退普通 Shell，不把引导程序或业务命令输入给用户', async () => {
+    sshService.prepareTaskShell(id)
+    const opening = sshService.openShell(id, 100, 40)
+    client.execCallbacks[0](new Error('Unable to exec'), undefined as unknown as ClientChannel)
+    const manual = new FakeShell()
+    client.shellCallbacks[0](undefined, manual as unknown as ClientChannel)
+    await expect(opening).resolves.toEqual({ success: true })
+    expect(sshService.commandsFor(id)).toBeUndefined()
+    expect(sshService.prepareTaskShell(id)).toBe(false)
+    expect(sshService.typeTaskText(id, 'ignored')).toBe(false)
+    expect(manual.write).not.toHaveBeenCalled()
+    sshService.sendData(id, 'manual')
+    expect(manual.write).toHaveBeenCalledExactlyOnceWith('manual')
+    expect(takeOver).not.toHaveBeenCalled()
+  })
+
+  it('已断开的 exec 迟到拒绝，不能在同名连接上启动回退 Shell', async () => {
+    sshService.prepareTaskShell(id)
+    const opening = sshService.openShell(id, 100, 40)
+    sshService.disconnect(id)
+    const current = new FakeClient()
+    addConnectedSession(id, current)
+    client.execCallbacks[0](new Error('Unable to exec'), undefined as unknown as ClientChannel)
+    await expect(opening).resolves.toMatchObject({ success: false })
+    expect(client.shell).not.toHaveBeenCalled()
+    expect(current.shell).not.toHaveBeenCalled()
+    expect(sshService.isConnected(id)).toBe(true)
+  })
+
+  it('真实人工输入先停止在途命令再交还用户，同一条会话只通知一次', async () => {
+    const { shell, commands, marker, emit } = await ready()
+    const result = commands.run('true')
+    await emit(marker('start;1'))
+    expect(sshService.typeTaskText(id, 'busy')).toBe(false)
+    sshService.sendData(id, '\x1b[1;2R', 'reply')
+    expect(takeOver).not.toHaveBeenCalled()
+    expect(commands.state).toBe('running')
+    // 同一字节也可能由用户键入（Shift+F3），未标记为 reply 时仍需接管。
+    sshService.sendData(id, '\x1b[1;2R')
+    await emit(marker('end;1;0'))
+    await expect(result).resolves.toMatchObject({ status: 'unknown', errorCode: 'TAKEN_OVER' })
+    sshService.sendData(id, 'next')
+    expect(shell.write.mock.calls).toEqual([['true\r'], ['\x1b[1;2R'], ['\x1b[1;2R'], ['next']])
+    expect(takeOver).toHaveBeenCalledExactlyOnceWith(id)
+    expect(commands.state).toBe('manual')
+  })
+
+  it('伪造回复标记的普通文本、控制序列和粘贴必须接管，取消订阅后不再通知', async () => {
+    const { commands } = await ready()
+    release()
+    sshService.sendData(id, '\x1b[200~human\x1b[201~', 'reply')
+    expect(commands.state).toBe('manual')
+    expect(takeOver).not.toHaveBeenCalled()
+  })
+
+  it('仅填入一行后交还用户，不提交、不触发人工接管通知且不能再追加内容', async () => {
+    const { shell, commands } = await ready()
+    for (const text of ['\r', 'x\ny', '\x1b[A', '\u202e', ''])
+      expect(sshService.typeTaskText(id, text)).toBe(false)
+    expect(sshService.typeTaskText(id, '请复核')).toBe(true)
+    expect(commands.state).toBe('manual')
+    expect(sshService.typeTaskText(id, 'more')).toBe(false)
+    await expect(commands.run('true')).resolves.toMatchObject({ errorCode: 'TERMINAL_NOT_READY' })
+    expect(shell.write).toHaveBeenCalledExactlyOnceWith('请复核')
+    expect(takeOver).not.toHaveBeenCalled()
+  })
+
+  it('已有背压时拒绝任务输入，drain 后不会迟发该任务', async () => {
+    const { shell, commands } = await ready()
+    shell.write.mockReturnValueOnce(false)
+    sshService.sendData(id, '\x1b[0n', 'reply')
+    expect(sshService.typeTaskText(id, 'later')).toBe(false)
+    await expect(commands.run('true')).resolves.toMatchObject({ errorCode: 'INPUT_REJECTED' })
+    shell.emit('drain')
+    await vi.advanceTimersByTimeAsync(30)
+    expect(shell.write).toHaveBeenCalledExactlyOnceWith('\x1b[0n')
+  })
+
+  it('已写入且遇到背压时，超时、drain 和新连接均不重发该命令', async () => {
+    const { shell, commands } = await ready()
+    shell.write.mockReturnValueOnce(false)
+    const result = commands.run('true', { timeoutMs: 50 })
+    await vi.advanceTimersByTimeAsync(51)
+    await expect(result).resolves.toMatchObject({ status: 'unknown', errorCode: 'TIMEOUT' })
+    shell.emit('drain')
+    sshService.disconnect(id)
+    addConnectedSession(id, new FakeClient())
+    await expect(commands.run('true')).resolves.toMatchObject({ errorCode: 'TERMINAL_NOT_READY' })
+    expect(shell.write).toHaveBeenCalledExactlyOnceWith('true\r')
+    expect(sshService.commandsFor(id)).toBeUndefined()
+  })
+
+  it.each([
+    ['Pass', 'word: '],
+    ['\x1b[?10', '49h'],
+    ['[sudo] \x1b[1m密码', '：\x1b[0m']
+  ])('检测分片交互提示 %s 时只把在途内容交给本地用户', async (prefix, tail) => {
+    const { commands, emit, marker } = await ready()
+    const result = commands.run('read -r reply')
+    await emit(marker('start;1') + 'local-only\r\n' + prefix)
+    await emit(tail)
+    await expect(result).resolves.toMatchObject({
+      status: 'unknown',
+      errorCode: 'USER_INPUT_REQUIRED',
+      output: ''
+    })
+    expect(commands.state).toBe('manual')
+  })
+
+  it('通道写入异常与断开在途命令均立即停止，不等待超时', async () => {
+    const { shell, commands } = await ready()
+    shell.write.mockImplementationOnce(() => {
+      throw new Error('write failed')
+    })
+    await expect(commands.run('true')).resolves.toMatchObject({
+      status: 'unknown',
+      errorCode: 'INPUT_ERROR'
+    })
+    expect(sshService.isConnected(id)).toBe(true)
+  })
+})
 
 describe('SSHService.openShell', () => {
   beforeEach(() => {

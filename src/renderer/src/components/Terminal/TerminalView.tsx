@@ -39,7 +39,9 @@ import { pasteTerminalText } from './terminal-paste'
 import { createTerminalOptions } from './terminal-options'
 import { applyTerminalTypography } from './terminal-typography'
 import { createTerminalWriteQueue, type TerminalWriteQueue } from './terminal-write-queue'
-import { useTerminalGpu } from './use-terminal-gpu'
+import { useGpuIndicator, useTerminalGpu } from './use-terminal-gpu'
+import { registerTerminalUi } from './terminal-observer'
+import { isTerminalReply } from '../../../../shared/terminal-replies'
 import '@xterm/xterm/css/xterm.css'
 import './TerminalView.css'
 
@@ -95,6 +97,7 @@ export function TerminalView({
   const terminalWriteQueueRef = useRef<TerminalWriteQueue | null>(null)
   const currentSessionIdRef = useRef(sessionId)
   const pasteGenerationRef = useRef(0)
+  const pastingRef = useRef(false)
   const initializedRef = useRef(false)
   const hasBoundSessionRef = useRef(false)
   const isReconnectingRef = useRef(false)
@@ -261,7 +264,12 @@ export function TerminalView({
           confirm: confirmMultiLinePaste,
           paste: (text) => {
             terminal.focus()
-            terminal.paste(text)
+            pastingRef.current = true
+            try {
+              terminal.paste(text)
+            } finally {
+              pastingRef.current = false
+            }
           }
         })
         if (result === 'too-large') message.warning('单次粘贴限制为 1 MiB，请分段粘贴')
@@ -449,9 +457,16 @@ export function TerminalView({
       (owner, generation, seq) => window.api?.ssh.ackOutput(owner, generation, seq)
     )
 
+    // xterm 的查询应答也走 onData。用户按键或粘贴即使碰巧符合应答格式仍优先接管。
+    let keyboardInput: string | undefined
+    const keySubscription = terminal.onKey(({ key }) => {
+      keyboardInput = key
+    })
     terminal.onData((data) => {
       useNetworkStore.getState().addTx(utf8ByteLength(data))
-      window.api?.ssh.sendData(currentSessionIdRef.current, data)
+      const reply = !pastingRef.current && keyboardInput !== data && isTerminalReply(data)
+      keyboardInput = undefined
+      window.api?.ssh.sendData(currentSessionIdRef.current, data, reply ? 'reply' : 'input')
     })
 
     terminal.onResize(({ cols, rows }) => {
@@ -578,6 +593,7 @@ export function TerminalView({
       releaseGpuRenderer()
       terminalWriteQueueRef.current?.dispose()
       terminalWriteQueueRef.current = null
+      keySubscription.dispose()
       selectionChangeDisposable.dispose()
       searchResultDisposable.dispose()
       terminal.dispose()
@@ -619,6 +635,54 @@ export function TerminalView({
     let disconnected = false
     let disposed = false
 
+    const unregisterObserver = registerTerminalUi({
+      tabId,
+      sessionId,
+      terminal,
+      reconnect: isReconnectSession,
+      current: () => {
+        const state = useTerminalStore.getState()
+        const tab = state.tabs.find((item) => item.id === currentTabId)
+        if (
+          disposed ||
+          disconnected ||
+          !mountedRef.current ||
+          terminal !== xtermRef.current ||
+          currentSessionIdRef.current !== currentSessionId ||
+          tab?.sessionId !== currentSessionId ||
+          tab.status !== 'connected' ||
+          window.api?.window.role !== 'main'
+        )
+          return
+        const active = state.activeTabId === currentTabId
+        const { rxSpeed, txSpeed } = useNetworkStore.getState()
+        return {
+          active,
+          gpu: active ? useGpuIndicator.getState().state : 'inactive',
+          network: { scope: 'application', rxSpeed, txSpeed }
+        }
+      },
+      reveal: (query, direction, match, index, count, useAddon) => {
+        setSearchQuery(query)
+        setSearchOpen(direction !== 'close')
+        if (direction === 'close' || !match) {
+          searchAddonRef.current?.clearDecorations()
+        } else {
+          // 重连后 SearchAddon 会包含旧连接的滚屏。此时只定位已批准范围内的匹配。
+          if (useAddon) {
+            if (direction === 'first') terminal.clearSelection()
+            searchTerminal(query, direction === 'previous' ? 'previous' : 'next')
+          } else searchAddonRef.current?.clearDecorations()
+          const selected = terminal.getSelectionPosition()?.start
+          if (selected?.x !== match.column || selected.y !== match.line) {
+            terminal.scrollToLine(Math.max(0, match.line - Math.floor(terminal.rows / 2)))
+            terminal.select(match.column, match.line, match.length)
+          }
+        }
+        setSearchResult({ resultIndex: index, resultCount: count })
+      }
+    })
+
     if (isReconnectSession) {
       writeTerminalNotice('已重新连接，正在启动 Shell...')
     } else {
@@ -631,6 +695,7 @@ export function TerminalView({
     const markDisconnected = (text: string): void => {
       if (disposed || disconnected) return
       disconnected = true
+      unregisterObserver()
       isReconnectingRef.current = false
       writeTerminalNotice(text, '31')
       setDisconnectReason(text)
@@ -688,12 +753,21 @@ export function TerminalView({
 
     return () => {
       disposed = true
+      unregisterObserver()
       disposeData()
       disposeInputError()
       disposeClosed()
       disposeError()
     }
-  }, [message, scheduleFit, sessionId, tabId, writeTerminalData, writeTerminalNotice])
+  }, [
+    message,
+    scheduleFit,
+    searchTerminal,
+    sessionId,
+    tabId,
+    writeTerminalData,
+    writeTerminalNotice
+  ])
 
   useEffect(() => {
     if (xtermRef.current) {

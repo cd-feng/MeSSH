@@ -62,7 +62,7 @@ interface SSHAPI {
     cols: number,
     rows: number
   ) => Promise<{ success: boolean; error?: string }>
-  sendData: (sessionId: string, data: string) => void
+  sendData: (sessionId: string, data: string, source?: 'input' | 'reply') => void
   resize: (sessionId: string, cols: number, rows: number) => void
   disconnect: (sessionId: string) => void
   isConnected: (sessionId: string) => Promise<boolean>

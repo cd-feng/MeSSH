@@ -162,7 +162,9 @@ async function renameAndReconnect(desktop, ai, server, { opened, remember }) {
   if (!remember) await login(desktop, server, { trust: false })
   await ai.finish()
   await assertTerminalContains(page, 'PRIMARY-2')
-  assert.deepEqual(server.counts, { auth: 2, pty: 2, shell: 2 })
+  // 此服务只支持普通 Shell，两次 AI 连接都须从受限 exec 安全回退。
+  assert.equal(server.rejectedExecs, 2)
+  assert.deepEqual(server.counts, { auth: 2, pty: 4, shell: 2 })
   assert.equal(await page.locator('.tab-item').count(), 1)
   console.log('[catalog] 读取与更新元数据、保留登录方式、同标签重连通过')
 }

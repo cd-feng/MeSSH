@@ -18,6 +18,8 @@ export interface TabsAccess {
   get: (id: string) => ConnectionSummary | undefined
   all: () => ConnectionSummary[]
   service: Pick<SSHService, 'describeSession' | 'disconnect' | 'waitForShell'>
+  prepare?: (sessionId: string) => boolean
+  ready?: (sessionId: string, signal: AbortSignal) => Promise<boolean>
   login: (
     target: ConnectionSummary,
     sessionId: string,
@@ -158,6 +160,7 @@ export function tabTools(access: TabsAccess): {
     try {
       await ctx.checkpoint()
       if (signal.aborted) return cancelled()
+      access.prepare?.(sessionId)
       progress('已通过认证，正在打开终端')
       attached =
         (await ctx.ui({
@@ -176,6 +179,8 @@ export function tabTools(access: TabsAccess): {
         service.disconnect(sessionId)
         return fail('终端未就绪，已停止后续步骤。', 'TERMINAL_NOT_READY')
       }
+      const automated = access.ready ? await access.ready(sessionId, signal) : false
+      if (signal.aborted) return cancelled()
       const now = service.describeSession(sessionId)
       const tab = (await listTabs(ctx)).find((t) => t.id === tabId && t.sessionId === sessionId)
       if (!tab || now?.connectionId !== target.id || !now.shellReady || !now.connected)
@@ -184,8 +189,13 @@ export function tabTools(access: TabsAccess): {
       ctx.authorize('terminal', sessionId)
       ctx.progress('终端已就绪', target.name + ' · ' + destination(now))
       return {
-        ...ok('终端已就绪', describe(ctx, { ...tab, status: 'connected' })),
-        detail: result.warning
+        ...ok(automated ? '任务终端已就绪' : '已连接普通终端，自动命令不可用', {
+          ...describe(ctx, { ...tab, status: 'connected' }),
+          automated
+        }),
+        detail: [result.warning, automated ? '' : '未检测到可用的 Bash 命令边界，保留手动操作。']
+          .filter(Boolean)
+          .join('\n')
       }
     } finally {
       // 只释放未交付的 AI 连接。人工接管或停止任务时已挂载的终端交还用户。

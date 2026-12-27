@@ -16,6 +16,7 @@ import {
 } from '../../shared/ai'
 import { PiError, runPi } from './pi-adapter'
 import { ConversationRefs } from './references'
+import { cleanText, redactSecrets } from './privacy'
 import {
   denied,
   fail,
@@ -48,6 +49,7 @@ export interface RunDependencies {
   audit: (entry: AiAuditEntry) => void
   invoke?: typeof runPi
   revision?: (kind: string, id: string) => string | undefined
+  releaseTerminal?: (sessionId: string) => void
 }
 
 interface Active {
@@ -65,6 +67,10 @@ interface Active {
   textLength: number
   blocked?: boolean
   selectedSession?: string
+  analysisOnly: boolean
+  terminal?: string
+  interrupt?: () => boolean
+  pending: Set<Promise<void>>
 }
 
 class UserDeclined extends Error {}
@@ -91,6 +97,10 @@ function validate(input: AiPrompt): AiPrompt {
     input.text.length > MAX_PROMPT ||
     (input.conversationId !== undefined && typeof input.conversationId !== 'string') ||
     (input.tabId !== undefined && (typeof input.tabId !== 'string' || input.tabId.length > 128)) ||
+    (input.tabSessionId !== undefined &&
+      (!input.tabId ||
+        typeof input.tabSessionId !== 'string' ||
+        input.tabSessionId.length > 128)) ||
     (input.connectionId !== undefined &&
       (typeof input.connectionId !== 'string' || input.connectionId.length > 128)) ||
     (input.connectionId && input.tabId) ||
@@ -101,6 +111,7 @@ function validate(input: AiPrompt): AiPrompt {
     text: input.text.trim(),
     mode: input.mode,
     tabId: input.tabId,
+    tabSessionId: input.tabSessionId,
     connectionId: input.connectionId,
     conversationId: input.conversationId
   }
@@ -141,6 +152,10 @@ export class AiRunService {
     if (!config.enabled) throw new Error('请在设置中启用 AI 助手')
     if (config.apiKey && request.text.includes(config.apiKey))
       throw new Error('请先移除消息中的 API Key')
+    if (redactSecrets(request.text) !== cleanText(request.text))
+      throw new Error('消息中可能含有凭据，请移除后发送')
+    request.text = cleanText(request.text).trim()
+    if (!request.text) throw new Error('请输入有效指令')
     const id = request.conversationId ?? randomUUID()
     const thread = this.conversations.find((c) => c.id === id) ?? {
       id,
@@ -190,6 +205,11 @@ export class AiRunService {
         ? refs.bind('session', request.connectionId)
         : undefined,
       grants: new Set(),
+      pending: new Set(),
+      analysisOnly:
+        /(?:仅|只)(?:需|要)?(?:分析|解释|查看日志|读屏)|不要执行|禁止执行|read[- ]only|do not (?:run|execute)/i.test(
+          request.text
+        ),
       disposers: new Set(),
       textLength: 0
     }
@@ -208,7 +228,9 @@ export class AiRunService {
     const target = request.connectionId
       ? '用户指定的会话 sessionRef=' + task.selectedSession
       : request.tabId
-        ? '用户指定的标签 tabRef=' + task.refs.bind('tab', request.tabId)
+        ? '用户指定的标签 tabRef=' +
+          task.refs.bind('tab', request.tabId) +
+          '，用 tabs.list 取得该标签的 terminalRef'
         : '当前范围是应用。先按名称查找唯一目标。'
     try {
       const result = await (this.deps.invoke ?? runPi)({
@@ -225,14 +247,17 @@ export class AiRunService {
           target +
           '\n' +
           task.refs.hints() +
+          '\n用户只要求解释时不要键入。先用 terminal_view 读屏。需要执行命令时用 tabs.open 创建可见任务终端，使用 terminal_input.run，等待退出状态。禁止代替用户输入认证数据。' +
           '\n保存会话用 sessions。登录先 sessions.find 再 tabs.open，始终引用结果中的 sessionRef。不要把删除配置当成关闭标签。目标已明确时请实际调用工具。',
         history: prior,
         prompt: request.text,
         signal: stop.signal,
         maxTurns: MAX_TURNS,
         maxToolCalls: MAX_CALLS,
-        tools: this.deps.tools.tools(view.mode, (name, args, id) =>
-          this.execute(task, name, args, id)
+        tools: this.deps.tools.tools(
+          view.mode,
+          (name, args, id) => this.execute(task, name, args, id),
+          task.analysisOnly
         ),
         beforeTurn: async () => {
           await this.checkpoint(task)
@@ -266,6 +291,7 @@ export class AiRunService {
           )
         )
     } finally {
+      if (task.pending.size) await Promise.allSettled(task.pending)
       for (const dispose of task.disposers) dispose()
       task.disposers.clear()
       if (this.active === task) {
@@ -306,6 +332,8 @@ export class AiRunService {
       )
     if (task.view.mode === 'preview' && spec.access !== 'query')
       return JSON.stringify(denied('仅预览模式不能执行该操作'))
+    if (task.analysisOnly && !['query', 'read'].includes(spec.access))
+      return JSON.stringify(denied('本轮仅允许查看分析'))
     if (task.selectedSession && !task.refs.resolve('session', task.selectedSession)) {
       task.blocked = true
       return JSON.stringify(denied('指定的会话已修改，请重新选择'))
@@ -333,6 +361,21 @@ export class AiRunService {
       runId: task.view.id,
       operationId: step.operationId,
       tabId: task.request.tabId,
+      tabSessionId: task.request.tabSessionId,
+      bindTerminal: (sessionId, tabId, label) => {
+        if ((task.terminal && task.terminal !== sessionId) || task.stop.signal.aborted) return false
+        task.terminal = sessionId
+        task.view.tabId = tabId
+        task.view.target = label
+        this.publish()
+        return true
+      },
+      interrupt: (action) => {
+        if (this.active !== task) return
+        task.interrupt = action
+        task.view.canInterrupt = !!action
+        this.publish()
+      },
       connectionId: task.request.connectionId,
       refs: task.refs,
       authorize: (kind, id) => task.grants.add(task.refs.bind(kind, id)),
@@ -377,17 +420,29 @@ export class AiRunService {
             ? { status: 'cancelled', summary: '已取消' }
             : fail('操作未完成，请核对目标与当前状态')
     }
-    step.summary = result.summary
-    if (result.status === 'ok') task.refs.remember(result.data)
-    if (['denied', 'unknown', 'cancelled', 'partial'].includes(result.status)) task.blocked = true
-    step.status = result.status
-    step.exitCode = result.exitCode
-    step.detail = result.detail?.slice(0, 8192)
-    try {
-      save()
-    } catch {
-      step.summary += '（操作记录未能保存）'
+    const finish = (final: ActionResult): void => {
+      step.summary = final.summary
+      if (final.status === 'ok') task.refs.remember(final.data)
+      if (['denied', 'unknown', 'cancelled', 'partial'].includes(final.status)) task.blocked = true
+      step.status = final.status
+      step.exitCode = final.exitCode
+      step.detail = final.detail?.slice(0, 8192)
+      try {
+        save()
+      } catch {
+        step.summary += '（操作记录未能保存）'
+      }
     }
+    if (result.completion) {
+      step.summary = result.summary
+      const done = result.completion
+        .then(finish, () => finish({ status: 'unknown', summary: '未收到最终结果，请核对终端' }))
+        .finally(() => {
+          task.pending.delete(done)
+          if (this.active === task) this.publish()
+        })
+      task.pending.add(done)
+    } else finish(result)
     if (this.active === task) this.publish()
     const { status, summary, data, errorCode, exitCode } = result
     return JSON.stringify({ status, summary, data, errorCode, exitCode })
@@ -443,16 +498,24 @@ export class AiRunService {
     task.answer?.(input)
   }
 
+  manualInput(sessionId: string): void {
+    if (this.active?.terminal === sessionId) this.control(this.active.view.id, 'takeOver')
+  }
+
   control(id: string, command: AiControl): void {
     const task = this.active
     if (!task || task.view.id !== id || task.stop.signal.aborted) return
-    if (command === 'pause' && !task.answer) task.view.phase = 'paused'
+    if (command === 'interrupt') {
+      if (!task.interrupt?.()) throw new Error('当前命令尚未开始或已经结束')
+      task.view.canInterrupt = false
+    } else if (command === 'pause' && !task.answer) task.view.phase = 'paused'
     else if (command === 'resume' && task.view.phase === 'paused') {
       task.view.phase = task.view.activity ? 'working' : 'thinking'
       task.resume?.()
       task.resume = undefined
     } else if (command === 'cancel' || command === 'takeOver') {
       task.stop.abort(command)
+      if (command === 'takeOver' && task.terminal) this.deps.releaseTerminal?.(task.terminal)
       task.answer?.()
       task.resume?.()
       task.view.phase = 'stopping'

@@ -3,7 +3,7 @@
  * 负责在主进程中管理 SSH 连接的生命周期
  */
 import { Client, ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2'
-import type { AnyAuthMethod, AuthenticationType } from 'ssh2'
+import type { AnyAuthMethod, AuthenticationType, ClientCallback, PseudoTtyOptions } from 'ssh2'
 import type { BrowserWindow } from 'electron'
 import { createConnection, Socket } from 'net'
 import { randomUUID } from 'node:crypto'
@@ -15,6 +15,8 @@ import {
   triggerLocalNetworkPrivacyAlert
 } from './local-network-privacy'
 import { TerminalInputFlow } from './terminal-input-flow'
+import { isTerminalCommand, TerminalCommands } from './terminal-commands'
+import { isSensitivePrompt, isTerminalReply } from '../../shared/terminal-replies'
 import { TerminalOutputPump } from './terminal-output-pump'
 import { SFTP_FALLBACK_PATH, resolveSftpHomePath } from '../ipc/sftp-home'
 import { resolveKnownHostsPath } from './known-hosts'
@@ -49,6 +51,7 @@ export interface SSHSessionInfo {
   input?: TerminalInputFlow
   target: SessionTarget
   owner?: symbol
+  commands?: TerminalCommands
 }
 
 // 扩展接口：挂载 SFTP 对象
@@ -112,6 +115,7 @@ export class SSHService {
   private readonly outputs = new Map<string, TerminalOutputPump>()
   private shellOpenPromises: Map<string, Promise<{ success: boolean; error?: string }>> = new Map()
   private readonly shellWaiters = new WeakMap<SSHSessionInfo, Set<(ready: boolean) => void>>()
+  private readonly taskTakeOverListeners = new Set<(sessionId: string) => void>()
   private connectionAttempts: Map<string, SSHConnectionAttempt> = new Map()
   /** 等待用户确认主机密钥的请求，按 requestId 索引 */
   private pendingHostKeyPrompts: Map<string, PendingHostKeyPrompt> = new Map()
@@ -531,6 +535,7 @@ export class SSHService {
           console.error(`SSH 连接错误 [${sessionId}]:`, err.message)
         }
         if (this.sessions.get(sessionId) === sessionInfo) {
+          sessionInfo.commands?.dispose()
           this.sendToRenderer(`ssh:error:${sessionId}`, message)
           this.notifyShell(sessionInfo, false)
         }
@@ -556,6 +561,7 @@ export class SSHService {
         }
         sessionInfo.connected = false
         if (this.sessions.get(sessionId) === sessionInfo) {
+          sessionInfo.commands?.dispose()
           this.notifyShell(sessionInfo, false)
           this.pendingTerminalSizes.delete(sessionId)
         }
@@ -620,6 +626,44 @@ export class SSHService {
     if (waiters) for (const finish of waiters) finish(ready)
   }
 
+  /** 仅在认证成功且渲染端还未打开 Shell 时标记。不能改造已打开的手动终端。 */
+  prepareTaskShell(sessionId: string): boolean {
+    const session = this.sessions.get(sessionId)
+    if (!session?.connected || session.shell || this.shellOpenPromises.has(sessionId)) return false
+    session.commands ??= new TerminalCommands(
+      (text) => this.writeTask(session, text),
+      isSensitivePrompt
+    )
+    return true
+  }
+
+  commandsFor(sessionId: string): TerminalCommands | undefined {
+    const session = this.sessions.get(sessionId)
+    if (!session || !this.hasShell(session)) return undefined
+    return session.commands
+  }
+
+  onTaskTakeOver(listener: (sessionId: string) => void): () => void {
+    this.taskTakeOverListeners.add(listener)
+    return () => this.taskTakeOverListeners.delete(listener)
+  }
+
+  /** 只填入已确认的单行文本。提交权交给用户，助手不再自动向这条输入行追加内容。 */
+  typeTaskText(sessionId: string, text: string): boolean {
+    const session = this.sessions.get(sessionId)
+    if (!session || session.commands?.state !== 'ready' || !isTerminalCommand(text)) return false
+    if (!this.writeTask(session, text)) return false
+    session.commands.takeOver()
+    return true
+  }
+
+  private writeTask(session: SSHSessionInfo, text: string): boolean {
+    if (this.sessions.get(session.id) !== session || !this.hasShell(session) || !session.input)
+      return false
+    this.outputs.get(session.id)?.noteInput()
+    return session.input.sendTask(text)
+  }
+
   /**
    * 打开 Shell 会话
    */
@@ -643,64 +687,86 @@ export class SSHService {
     }
 
     const openPromise = new Promise<{ success: boolean; error?: string }>((resolve) => {
-      session.client.shell(
-        {
-          cols,
-          rows,
-          term: 'xterm-256color',
-          modes: {
-            OPOST: 1,
-            ONLCR: 1
+      const pty: PseudoTtyOptions = {
+        cols,
+        rows,
+        term: 'xterm-256color',
+        modes: { OPOST: 1, ONLCR: 1 }
+      }
+      const attach: ClientCallback = (err, stream) => {
+        if (err) {
+          if (this.sessions.get(sessionId) === session) {
+            this.disconnect(sessionId)
           }
-        },
-        (err, stream) => {
-          if (err) {
-            if (this.sessions.get(sessionId) === session) {
-              this.disconnect(sessionId)
-            }
-            resolve({ success: false, error: err.message })
-            return
-          }
-
-          if (this.sessions.get(sessionId) !== session || !session.connected) {
-            stream.close()
-            resolve({ success: false, error: '连接已关闭' })
-            return
-          }
-
-          session.shell = stream
-          const pendingTerminalSize = this.pendingTerminalSizes.get(sessionId)
-          if (pendingTerminalSize) {
-            this.pendingTerminalSizes.delete(sessionId)
-            stream.setWindow(pendingTerminalSize.rows, pendingTerminalSize.cols, 0, 0)
-          }
-          const report = (message: string): void => {
-            this.sendToRenderer(`ssh:inputError:${sessionId}`, message)
-          }
-          session.input = new TerminalInputFlow(stream, report)
-          const output = new TerminalOutputPump(
-            stream,
-            (frame) => {
-              if (!this.sendToRenderer(`ssh:data:${sessionId}`, frame)) this.disconnect(sessionId)
-            },
-            report,
-            () => {
-              if (this.outputs.get(sessionId) !== output) return
-              this.outputs.delete(sessionId)
-              this.sendToRenderer(`ssh:closed:${sessionId}`, null)
-            }
-          )
-          this.outputs.set(sessionId, output)
-          stream.once('close', () => {
-            if (this.sessions.get(sessionId) !== session) return
-            this.finishSession(session)
-            session.client.end()
-          })
-
-          this.notifyShell(session, true)
-          resolve({ success: true })
+          resolve({ success: false, error: err.message })
+          return
         }
-      )
+
+        if (this.sessions.get(sessionId) !== session || !session.connected) {
+          stream.close()
+          resolve({ success: false, error: '连接已关闭' })
+          return
+        }
+
+        session.shell = stream
+        const pendingTerminalSize = this.pendingTerminalSizes.get(sessionId)
+        if (pendingTerminalSize) {
+          this.pendingTerminalSizes.delete(sessionId)
+          stream.setWindow(pendingTerminalSize.rows, pendingTerminalSize.cols, 0, 0)
+        }
+        const report = (message: string): void => {
+          this.sendToRenderer(`ssh:inputError:${sessionId}`, message)
+        }
+        session.input = new TerminalInputFlow(stream, (message) => {
+          session.commands?.inputFailed()
+          report(message)
+        })
+        const output = new TerminalOutputPump(
+          stream,
+          (frame) => {
+            session.commands?.observe(frame.data)
+            if (!this.sendToRenderer(`ssh:data:${sessionId}`, frame)) this.disconnect(sessionId)
+          },
+          report,
+          () => {
+            if (this.outputs.get(sessionId) !== output) return
+            this.outputs.delete(sessionId)
+            this.sendToRenderer(`ssh:closed:${sessionId}`, null)
+          }
+        )
+        this.outputs.set(sessionId, output)
+        stream.once('close', () => {
+          if (this.sessions.get(sessionId) !== session) return
+          this.finishSession(session)
+          session.client.end()
+        })
+
+        this.notifyShell(session, true)
+        resolve({ success: true })
+      }
+
+      const task = session.commands
+      if (!task) {
+        session.client.shell(pty, attach)
+        return
+      }
+      // 只有初始化使用一次带 PTY 的 exec。业务输入和手工操作共用原来的可见 Shell。
+      session.client.exec(task.startupCommand, { pty }, (error, stream) => {
+        if (!error) return attach(undefined, stream)
+        // 服务端禁止 exec 时仍可手工使用。已失效的连接绝不重开通道。
+        task.dispose()
+        session.commands = undefined
+        if (this.sessions.get(sessionId) !== session || !session.connected) {
+          resolve({ success: false, error: '连接已关闭' })
+          return
+        }
+        try {
+          session.client.shell(pty, attach)
+        } catch {
+          this.disconnect(sessionId)
+          resolve({ success: false, error: '打开 Shell 失败' })
+        }
+      })
     }).catch((error: unknown) => {
       if (this.sessions.get(sessionId) === session) this.disconnect(sessionId)
       return { success: false, error: error instanceof Error ? error.message : '打开 Shell 失败' }
@@ -718,9 +784,19 @@ export class SSHService {
   /**
    * 向 Shell 发送数据（用户输入）
    */
-  sendData(sessionId: string, data: string): void {
+  sendData(sessionId: string, data: string, source: 'input' | 'reply' = 'input'): void {
     const session = this.sessions.get(sessionId)
     if (!session?.connected || !session.input || typeof data !== 'string' || !data) return
+    const task = session.commands
+    if (
+      task &&
+      task.state !== 'manual' &&
+      task.state !== 'closed' &&
+      !(source === 'reply' && isTerminalReply(data))
+    ) {
+      task.takeOver()
+      for (const listener of this.taskTakeOverListeners) listener(sessionId)
+    }
     this.outputs.get(sessionId)?.noteInput()
     session.input.send(data)
   }
@@ -745,6 +821,7 @@ export class SSHService {
     this.pendingTerminalSizes.delete(sessionId)
     this.shellOpenPromises.delete(sessionId)
     session.connected = false
+    session.commands?.dispose()
     session.input?.dispose()
     session.shell = null
     const output = this.outputs.get(sessionId)
@@ -788,6 +865,7 @@ export class SSHService {
       this.notifyShell(session, false)
       session.connected = false
       this.sessions.delete(sessionId)
+      session.commands?.dispose()
       session.input?.dispose()
       // 先关闭 SFTP 子系统
       const ext = session as SSHSessionInfoExt

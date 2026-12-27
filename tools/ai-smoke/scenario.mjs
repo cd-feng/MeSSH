@@ -1,9 +1,20 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- 直接由 Node 运行的隔离场景。 */
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 import { startModel } from './model.mjs'
 
 export function call(tool, action, args = {}, expected = 'ok') {
   return { tool, args: { action, ...args }, expected }
+}
+
+export async function waitForState(page, condition) {
+  const until = Date.now() + 15000
+  do {
+    const state = await page.evaluate(() => window.api.ai.getState())
+    if (condition(state)) return state
+    await delay(30)
+  } while (Date.now() < until)
+  assert.fail('等待 AI 状态超时')
 }
 
 /**
@@ -69,20 +80,37 @@ export async function withAssistant({ page }, test) {
     }
     if (accept) await card.locator('.ai-primary').click()
     else await card.getByRole('button', { name: '取消' }).click()
-    await page.waitForFunction(
-      async (id) => (await window.api.ai.getState()).run?.approval?.id !== id,
-      previous
-    )
+    await waitForState(page, (state) => state.run?.approval?.id !== previous)
   }
 
   async function finish() {
-    await page.waitForFunction(async () => !(await window.api.ai.getState()).run)
-    assert.ok(current?.done, '工具执行后模型未给出最终答复')
+    await waitForState(page, (state) => !state.run)
+    if (!current?.done) {
+      const tail = await page.evaluate(async () =>
+        (await window.api.ai.getState()).conversations[0].entries
+          .slice(-4)
+          .map((entry) =>
+            entry.kind === 'step'
+              ? [entry.tool, entry.action, entry.status, entry.exitCode, entry.summary]
+              : entry.role === 'notice'
+                ? entry.text
+                : entry.role
+          )
+      )
+      assert.fail('工具执行后模型未给出最终答复 ' + JSON.stringify(tail))
+    }
     await panel
       .locator('.ai-message-assistant')
       .filter({ hasText: current.answer })
       .last()
       .waitFor()
+    current = undefined
+  }
+
+  async function stopped(text) {
+    await waitForState(page, (state) => !state.run)
+    assert.ok(current && !current.done, '用户接管或停止后不应继续请求模型')
+    await panel.getByText(text).last().waitFor()
     current = undefined
   }
 
@@ -109,7 +137,7 @@ export async function withAssistant({ page }, test) {
       .getByRole('button', { name: 'AI 助手', exact: true })
       .click()
     await panel.waitFor()
-    await test({ send, decide, finish, invoked, panel, card, requests: gateway.requests })
+    await test({ send, decide, finish, stopped, invoked, panel, card, requests: gateway.requests })
     assert.equal(current, undefined)
   } finally {
     await gateway.close()

@@ -4,6 +4,7 @@ import zhCN from 'antd/locale/zh_CN'
 import { AppHeader } from './components/Layout/AppHeader'
 import { AiPanel } from './components/Ai/AiPanel'
 import { attachSession, tabAction } from './components/Ai/tab-actions'
+import { executeTerminalUi, cancelTerminalUi } from './components/Terminal/terminal-observer'
 import { listenForAssistant, useAiStore } from './stores/aiStore'
 import type { AiSection } from '../../shared/ai'
 import { LoginModal } from './components/Connection/LoginModal'
@@ -45,6 +46,11 @@ function AppContent(): JSX.Element {
   useEffect(() => {
     if (role !== 'main' || !window.api?.ai) return
     const dispose = listenForAssistant()
+    const stopObserving = useAiStore.subscribe((state, previous) => {
+      const old = previous.state.run
+      if (old && (state.state.run?.id !== old.id || state.state.run.phase === 'stopping'))
+        cancelTerminalUi(old.id)
+    })
     const off = window.api.ai.onUi(({ id, command }) => {
       const { tabs, activeTabId } = useTerminalStore.getState()
       if (command.type === 'state') {
@@ -86,12 +92,17 @@ function AppContent(): JSX.Element {
             break
         }
         window.api.ai.reply(id, true)
+      } else if (command.type === 'terminal') {
+        void executeTerminalUi(command)
+          .then((value) => window.api.ai.reply(id, value))
+          .catch(() => window.api.ai.reply(id, { ok: false }))
       } else {
         window.api.ai.reply(id, tabAction(command))
       }
     })
     return () => {
       dispose()
+      stopObserving()
       off()
     }
   }, [role, openKeys, openManager, openNew])

@@ -7,6 +7,7 @@ npm run build
 npm run test:desktop
 node tools/ai-smoke/chat.mjs
 npm run test:catalog
+node tools/ai-smoke/terminal.mjs
 ```
 
 验证打包产物时，将参数指向解包目录中的可执行文件。安装向导无需运行。
@@ -15,6 +16,7 @@ npm run test:catalog
 npm run test:desktop -- --executable dist/win-unpacked/MeSSH.exe
 node tools/ai-smoke/chat.mjs --executable dist/win-unpacked/MeSSH.exe
 npm run test:catalog -- --executable dist/win-unpacked/MeSSH.exe
+node tools/ai-smoke/terminal.mjs --executable dist/win-unpacked/MeSSH.exe
 ```
 
 ## 验收范围
@@ -41,6 +43,19 @@ npm run test:catalog -- --executable dist/win-unpacked/MeSSH.exe
 - 在保存成功但用户取消登录后重复请求，必须保持一份配置。等待确认期间由另一个窗口手动更新，旧请求不能覆盖该变更。新对话也不能沿用前一对话的引用。
 
 可以附加 `--screenshots <目录>` 保存创建、同名选择和删除确认界面。各场景使用 `scenario.mjs` 中的 `withAssistant` 和 `call`，检查网关收到的工具声明及实际返回状态。
+
+## 可见终端输入和读屏
+
+`terminal.mjs` 从两个隔离的 SSH 服务取得独立的终端引用，覆盖状态、读取、查找、等待、执行、仅填入和中断。验证实际 xterm 显示、仅分享获准输出、无输出成功、非零退出、拒绝执行、焦点变化、接管、停止、重连和超时不重复提交。可选的 `--screenshots <目录>` 保存命令、读屏和中断确认画面。
+
+Windows 默认使用模拟终端。安装了 WSL Ubuntu 并具备 `/usr/bin/script` 时，可在 PowerShell 使用真实 PTY。
+
+```powershell
+$env:MESSH_TEST_WSL = 'Ubuntu'
+node tools/ai-smoke/terminal.mjs
+```
+
+Linux 检测到 `/usr/bin/script` 时默认使用真实 PTY，其它环境使用模拟协议。真实 PTY 使用临时 HOME、空环境和项目固定启动模板。服务端验证 SSH 请求与本机构造的模板完全一致，只向本机 Bash 发送预先声明的固定测试输入。普通桌面与会话测试继续拒绝 exec，并检查任务终端可回退普通 Shell。
 
 ## 输出与复用
 

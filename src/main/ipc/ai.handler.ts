@@ -24,6 +24,7 @@ import { catalogTools } from '../ai/tools/catalog'
 import { tabTools, connectionBinding } from '../ai/tools/tabs'
 import { connectStored } from '../services/connection-coordinator'
 import { sshService } from '../services/ssh.service'
+import { terminalTools } from '../ai/tools/terminal'
 
 type Owner = () => BrowserWindow | null
 type RequestEvent = IpcMainEvent | IpcMainInvokeEvent
@@ -58,7 +59,10 @@ export function registerAiHandlers(
     const id = randomUUID()
     return new Promise((resolve, reject) => {
       const cancel = (): void => finish()
-      const timer = setTimeout(cancel, 15_000)
+      const timer = setTimeout(
+        cancel,
+        command.type === 'terminal' && command.action === 'wait' ? command.timeoutMs + 3000 : 15_000
+      )
       const finish = (value?: unknown): void => {
         if (!pending.delete(id)) return
         clearTimeout(timer)
@@ -73,6 +77,9 @@ export function registerAiHandlers(
   }
   const { tabs, connect } = tabTools({
     service: sshService,
+    prepare: (id) => sshService.prepareTaskShell(id),
+    reusable: (id) => sshService.commandsFor(id)?.state === 'ready',
+    ready: async (id, signal) => (await sshService.commandsFor(id)?.waitReady({ signal })) ?? false,
     get: (id) => store.getConnectionSummary(id),
     all: () => store.getConnections(),
     login: (expected, sessionId, signal, onStage) => {
@@ -106,9 +113,11 @@ export function registerAiHandlers(
       describe: (name, action) => registry.describe(name, action)
     }),
     ...catalogTools({ store, notify, connect }),
+    ...terminalTools(sshService),
     tabs
   })
   const runs = new AiRunService({
+    releaseTerminal: (id) => sshService.commandsFor(id)?.takeOver(),
     config: () => store.resolveAiConfig(),
     revision: (kind, id) =>
       kind === 'session' ? connectionBinding(store.getConnectionSummary(id)) : undefined,
@@ -119,6 +128,8 @@ export function registerAiHandlers(
     ui,
     audit: (item) => store.saveAiOperation(item)
   })
+  const detach = sshService.onTaskTakeOver((id) => runs.manualInput(id))
+  app.once('will-quit', detach)
   function handle<T extends unknown[]>(channel: string, execute: (...args: T) => unknown): void {
     ipcMain.handle('ai:' + channel, (event, ...args: T) => {
       if (!owns(event, owner)) throw new Error('仅主窗口可以使用助手')

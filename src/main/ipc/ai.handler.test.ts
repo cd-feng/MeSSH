@@ -6,7 +6,7 @@ import type { StoreService } from '../services/store.service'
 type Listener = (event: unknown, ...args: unknown[]) => unknown
 const ipc = vi.hoisted(() => new Map<string, Listener>())
 vi.mock('electron', () => ({
-  app: { getVersion: () => '5.0.2' },
+  app: { getVersion: () => '5.0.2', once: vi.fn() },
   ipcMain: {
     on: (name: string, fn: Listener) => ipc.set(name, fn),
     handle: (name: string, fn: Listener) => ipc.set(name, fn)

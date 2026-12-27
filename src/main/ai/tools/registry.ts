@@ -11,6 +11,9 @@ export interface ActionContext {
   runId: string
   operationId: string
   tabId?: string
+  tabSessionId?: string
+  bindTerminal?: (sessionId: string, tabId: string, label: string) => boolean
+  interrupt?: (action?: () => boolean) => void
   connectionId?: string
   prompt: string
   refs: References
@@ -30,6 +33,8 @@ export interface ActionResult {
   exitCode?: number
   /** 仅用于本机任务记录的详细信息，不回传模型。 */
   detail?: string
+  /** 允许模型在命令运行时等待或请求中断，本地操作记录在收到最终回执时结算。 */
+  completion?: Promise<ActionResult>
 }
 export interface Action {
   title: string
@@ -79,6 +84,10 @@ export const denied = (summary: string): ActionResult => ({
   status: 'denied',
   summary,
   errorCode: 'NOT_AUTHORIZED'
+})
+export const denyTarget = (): ActionResult => ({
+  ...denied('目标不属于本次任务，或终端绑定已变化。请重新选择。'),
+  errorCode: 'BINDING_EXPIRED'
 })
 
 /** 同一个工具共享声明，实际校验必须细到 action。模型不能修改权限、审批状态或跨动作带参。 */
@@ -134,11 +143,14 @@ export class ToolRegistry {
 
   tools(
     mode: AiMode,
-    execute: (name: string, args: Args, id: string) => Promise<string>
+    execute: (name: string, args: Args, id: string) => Promise<string>,
+    analysisOnly = false
   ): PiTool[] {
     return Object.entries(this.groups).flatMap(([name, group]) => {
       const actions = Object.entries(group.actions).filter(
-        ([, action]) => mode !== 'preview' || action.access === 'query'
+        ([, action]) =>
+          action.access === 'query' ||
+          (mode !== 'preview' && (!analysisOnly || action.access === 'read'))
       )
       if (!actions.length) return []
       const fields: Record<string, Args> = { action: choice(...actions.map(([verb]) => verb)) }

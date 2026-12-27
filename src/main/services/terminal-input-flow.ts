@@ -38,6 +38,22 @@ export class TerminalInputFlow {
     if (!this.blocked && !this.next) this.flush()
   }
 
+  /** 任务命令只能整次写入空闲通道，不可排队等待 drain，否则接管后仍可能被发出。 */
+  sendTask(data: string): boolean {
+    if (
+      this.disposed ||
+      this.blocked ||
+      this.next ||
+      this.pending.length ||
+      !data ||
+      Buffer.byteLength(data) > INPUT_BATCH_BYTES ||
+      this.stream.destroyed ||
+      this.stream.writable === false
+    )
+      return false
+    return this.write(data)
+  }
+
   private readonly flush = (): void => {
     this.next = undefined
     this.blocked = false
@@ -46,7 +62,10 @@ export class TerminalInputFlow {
       this.fail()
       return
     }
-    const { data } = this.pending.take(INPUT_BATCH_BYTES)
+    this.write(this.pending.take(INPUT_BATCH_BYTES).data)
+  }
+
+  private write(data: string): boolean {
     try {
       // false 表示本段已进入流的内部缓存，drain 后只能继续写下一段。
       if (this.stream.write(data) === false) {
@@ -55,8 +74,10 @@ export class TerminalInputFlow {
       } else if (this.pending.bytes) {
         this.next = setImmediate(this.flush)
       }
+      return true
     } catch {
       this.fail()
+      return false
     }
   }
 
