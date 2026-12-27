@@ -27,7 +27,7 @@ MeSSH 是一款跨平台 SSH 客户端桌面应用，基于 Electron 44、React 
 - **前端与终端**：React `19`、TypeScript `5.9`、Ant Design `5`、Zustand `5`、`@xterm/xterm` `6`
 - **网络与构建**：`ssh2` `1.17`、`electron-vite` `5`、Vite `7`、Vitest `4`、`electron-builder` `26`
 - **环境要求**：
-  - 开发环境：Node.js `>= 22.12.0`
+  - 开发环境：Node.js `>= 22.19.0`（Pi SDK 要求，推荐 Node 24）
   - 运行系统：macOS `13.0+`；Windows x64 / arm64（不再支持 Win32 ia32）；Linux x64 / arm64（不再支持 Linux armv7l）
 
 ## 快速开始

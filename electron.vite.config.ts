@@ -26,12 +26,21 @@ function windowsBuildTemp(): Plugin {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), windowsBuildTemp()],
     build: {
       // electron-vite 5 的默认版本映射止于 Electron 39。
       target: 'node24',
+      license: { fileName: 'bundled-licenses.md' },
+      // Pi 仅发布 ESM。单独编译用到的适配器和协议，按需加载，避免打入其他厂商的 SDK。
+      lib: {
+        entry: {
+          index: resolve('src/main/index.ts'),
+          'pi-adapter': resolve('src/main/ai/pi-adapter.ts')
+        }
+      },
       rollupOptions: {
-        external: ['ssh2']
+        external: ['ssh2'],
+        output: { entryFileNames: '[name].js', chunkFileNames: 'chunks/[name]-[hash].js' }
       }
     }
   },

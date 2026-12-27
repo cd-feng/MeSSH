@@ -1,6 +1,6 @@
 # 开发、构建、基准与发布手册
 
-> **生效基准**：2026-12-26 · MeSSH `5.0.0` 起 · Electron `44.13.3` · Node.js `>= 22.12.0`
+> **生效基准**：2026-12-27 · MeSSH `5.0.2` 起 · Electron `44.13.3` · Node.js `>= 22.19.0`
 
 ---
 
@@ -8,7 +8,7 @@
 
 ### 1.1 运行与开发要求
 
-- **开发机 Node.js**：`>= 22.12.0`（本机验证版本 Node `24.20.0` / npm `11.19.0`）。
+- **开发机 Node.js**：`>= 22.19.0`（Pi SDK 要求，本机验证版本 Node `24.20.0` / npm `11.19.0`）。
 - **目标桌面系统**：
   - macOS `13.0+`（Electron 44 最低要求，已写入 `electron-builder.yml` 的 `mac.minimumSystemVersion`）；
   - Windows x64 / arm64（不再支持 Win32 ia32）；
