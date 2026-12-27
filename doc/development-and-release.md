@@ -112,9 +112,7 @@ npm run build:linux
 
 ### 4.2 打包关键注意事项（必读）
 
-1. **打包前清理 `dist/` 或确保非默认输出目录不递归打包**：
-   - `electron-builder` 默认自动排除其配置的 `directories.output`（默认 `dist`）。若使用 `-c.directories.output=dist/<子目录>` 覆盖输出目录，而根 `dist/` 下仍有旧版 `.dmg` / `.zip`，`electron-builder` 会把根 `dist/` 的旧文件一并打进新产物的 `app.asar`（已于 2026-12-26 本地预览包核查中实测复现）。
-   - **正确做法**：正式发布前清空 `dist/`；本地临时候选包输出到**工作区外**的临时目录，或使用默认 `dist` 并在 `electron-builder.yml` 保持干净的文件过滤规则。
+1. **排除历史打包产物**。保留 `electron-builder.yml` 中的 `!dist/**`。使用暂存目录时，打包器仅自动排除当前输出目录，需显式排除项目内的历史安装包。发布前检查 `app.asar`，确认不含 `dist/` 及临时安装包。
 2. **macOS 签名、UUID 与网络权限**：
    - `build/macos-main-executable-uuid.cjs` 作为 `afterPack` 钩子，会在签名前将主可执行文件的 Mach-O `LC_UUID` 替换为 MeSSH 专属值（`68484487-AC91-48B8-909D-B7C1F2DFBFD4`），以支持 macOS 15 本地网络隐私授权。
    - `build/entitlements.mac.plist` 必须保留 `com.apple.security.network.client`，`electron-builder.yml` 的 `mac.extendInfo` 必须保持对象映射以写入 `NSLocalNetworkUsageDescription`。
@@ -148,11 +146,19 @@ node -e 'const asar=require("@electron/asar"); const l=asar.listPackage(process.
 
 ---
 
+### 4.4 Windows 打包与验收
+
+Windows 的 `npm run dist`、`npm run build:win` 和 `npm run build:unpack` 通过 `tools/package.mjs` 调用 electron-builder。默认输出目录与用户临时目录同卷时，先在临时目录构建，再用同卷改名将产物放入 `dist/`。这样安装器和主程序不会继承项目目录的低完整性标记。跨卷或显式指定其他输出目录时直接使用打包器的输出路径，请选普通用户可写且无低完整性标记的位置。macOS 与 Linux 使用原有打包流程。
+
+1. 从 `dist/` 直接打开安装器，确认显示欢迎页、安装范围、目标文件夹，以及安装和完成页面。默认选项为仅当前用户安装，所有用户安装需要管理员权限。
+2. 首装和升级均检查目标目录中的主程序、`resources/app.asar`、卸载程序及系统卸载登记。用隔离的用户数据目录确认应用可启动，升级后仍能读取原有数据。验收静默安装时也应检查这些结果。
+3. 验收独立测试包时设置独立的包名、应用 ID 和卸载标识，关闭创建桌面及开始菜单快捷方式。覆盖升级与卸载均使用测试目录。不要用生产包的 `/D=` 参数代替隔离注册信息。
+
 ## 5. 常见排障速查
 
 Windows 上执行 `npm run dist` 时，如果下载 Electron 写入 `.zip.part*` 被拒绝，或解压 `winCodeSign` 时提示无法创建 macOS 符号链接，请先用 `npm ls electron-builder` 核对打包器。项目已锁定 `26.18.0`，用 `npm ci` 恢复锁文件对应的依赖即可。新版直接编辑 Windows 可执行文件的图标和版本资源。无需开启开发者模式或关闭签名、资源编辑。
 
-若项目目录带有 Windows 低完整性标记，`dist/win-unpacked` 下的程序也会继承该标记。验收时可将整个 `win-unpacked` 文件夹复制到普通用户目录，再用独立的 `--user-data-dir` 启动验证。安装包默认生成在 `dist/`，无需提交到 Git。
+旧版安装器可能在复制文件失败后显示“MeSSH 无法关闭”，重试后再提示无法写入卸载程序。检查是否有正在运行的 MeSSH、目标目录是否可写，以及安装程序是否从受限目录运行。新版向导在替换旧文件前检查目标目录，无法写入时会提示路径并返回错误码 5。不要选择忽略文件写入错误。
 
 Windows 上若在 `[vite:esbuild-transpile]` 阶段遇到 `remove ...\Temp\esbuild-...: Access is denied`，请检查项目的 `node_modules/.vite/esbuild` 目录是否可写。渲染进程构建期间，Vite 使用该目录暂存大块代码，避免 esbuild 无法删除 Node 在系统临时目录创建的文件。构建结束后恢复原有的 `TEMP`，无需更改系统权限。
 

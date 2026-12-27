@@ -60,7 +60,11 @@ npm run build
 | `npm run dist`                                    | 构建并按当前平台生成安装包至 `dist/`                        |
 | `npm run build:mac` / `build:win` / `build:linux` | 面向单个目标平台打包                                        |
 
-> 打包前若 `dist/` 存在历史安装包或临时预览目录，请务必先移出或清理，避免被误打入新的 ASAR 归档。详见 [开发、构建与发布手册](doc/development-and-release.md)。
+### Windows 安装
+
+运行 `npm run dist` 后，双击 `dist/messh-<版本>-setup.exe`。安装向导默认仅为当前用户安装。也可以选择为所有用户安装，Windows 会请求管理员授权。随后可浏览或输入安装目录，确认后再安装。请选择专用于 MeSSH 的目录。
+
+如果安装程序提示无法写入，请检查目标目录权限。项目目录受限时，也可将安装包复制到个人下载目录再打开。详见 [Windows 打包与验收](doc/development-and-release.md#44-windows-打包与验收)。
 
 ### 版本与升级
 
