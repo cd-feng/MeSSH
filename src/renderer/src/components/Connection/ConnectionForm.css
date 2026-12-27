@@ -58,8 +58,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 20px;
-  border-top: 1px solid var(--border-color);
-  background: var(--glass-header);
+  border-top: 1px solid var(--glass-seam);
+  background: var(--glass-sheen) var(--glass-header);
 }
 
 .login-note,
@@ -84,8 +84,8 @@
   gap: 3px;
   margin-block: 14px 16px;
   padding: 10px 12px;
-  background: var(--glass-sidebar);
-  border: 1px solid var(--border-color);
+  background: var(--glass-sheen) var(--glass-sidebar);
+  border: 1px solid var(--glass-seam);
   border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
 }

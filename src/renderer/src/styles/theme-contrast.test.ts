@@ -103,6 +103,7 @@ describe.each(THEME_CYCLE)('主题 %s 的对比度', (mode) => {
     const mix = token(name)
       .replace(/\s/g, '')
       .replace('var(--glass-density)', token('--glass-density'))
+      .replace('var(--glass-canvas-density)', token('--glass-canvas-density'))
     const match =
       /^color-mix\(insrgb,var\((--[a-z-]+)\)var\(--glass-solid,(\d+)%\),transparent\)$/.exec(mix)
     if (!match) throw new Error(`无法解析材质: ${name} ${mix}`)
@@ -211,7 +212,8 @@ describe.each(THEME_CYCLE)('主题 %s 的对比度', (mode) => {
   it('底图变化能透过终端，减少透明度时恢复实色并关闭滤镜', () => {
     const black = parseHex(glass('--glass-bed', '#000'))
     const white = parseHex(glass('--glass-bed', '#fff'))
-    expect(white.every((component, i) => component - black[i] >= 25)).toBe(true)
+    expect(white.every((component, i) => component - black[i] >= 56)).toBe(true)
+    expect(token('--glass-scene')).toContain('radial-gradient')
     expect(glass('--glass-bed', '#000', true)).toBe(surface)
     expect(glass('--glass-bed', '#fff', true)).toBe(surface)
     expect(reducedTransparency['--glass-effects']).toBe('none')
@@ -232,6 +234,9 @@ describe.each(THEME_CYCLE)('主题 %s 的对比度', (mode) => {
       tabs,
       status,
       popup,
+      homeCard: highlight(glass('--glass-card', glass('--glass-canvas', backdrop))),
+      titlebar: highlight(bed),
+      toolbar: highlight(glass('--glass-control', highlight(bed))),
       headerHighlight: highlight(header),
       popupHighlight: highlight(popup),
       headerControl: highlight(glass('--glass-control', highlight(header))),
@@ -332,9 +337,9 @@ describe.each(THEME_CYCLE)('主题 %s 的对比度', (mode) => {
     }
   })
 
-  it('品牌渐变上的文字在渐变两端都达到 AA（≥ 4.5:1）', () => {
+  it('品牌渐变和主机密钥变更确认按钮的文字达到 AA（≥ 4.5:1）', () => {
     // 渐变两端分别是 --accent-color 与 --accent-color-2，文字色必须同时压得住两端
-    for (const name of ['--accent-color', '--accent-color-2']) {
+    for (const name of ['--accent-color', '--accent-color-2', '--danger-color']) {
       expect(
         contrastRatio(token('--text-on-accent'), token(name)),
         `--text-on-accent on ${name}`
@@ -433,6 +438,5 @@ describe.each(['light', 'dark'] as const)('标准主题 %s', (mode) => {
     ]) {
       expect(new Set(parseHex(variables[name])).size, name).toBe(1)
     }
-    expect(variables['--glass-scene']).toBe('none')
   })
 })

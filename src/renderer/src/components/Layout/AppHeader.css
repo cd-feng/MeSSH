@@ -1,8 +1,9 @@
 .app-header {
   flex-shrink: 0;
   user-select: none;
-  background: var(--glass-header);
-  border-bottom: 1px solid var(--border-color);
+  background: var(--glass-sheen) var(--glass-bed);
+  border-bottom: 1px solid var(--glass-seam);
+  box-shadow: inset 0 1px var(--glass-rim);
 }
 
 .title-bar {
@@ -46,16 +47,19 @@
   background: var(--border-color);
 }
 .session-tools {
-  gap: 2px;
-  height: 32px;
-  padding: 0 6px;
-  border-top: 1px solid var(--border-color);
-  background: var(--glass-bed);
+  width: fit-content;
+  gap: 3px;
+  height: 34px;
+  margin: 1px 10px 7px;
+  padding: 3px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheen) var(--glass-control);
+  box-shadow: var(--glass-polish), var(--shadow-sm);
 }
 .tool-divider {
   width: 1px;
   height: 14px;
-  background: var(--border-color);
+  background: var(--glass-seam);
   margin: 0 4px;
 }
 .header-btn {
@@ -75,8 +79,9 @@
     color var(--motion-fast);
 }
 .session-tools .header-btn {
-  width: 28px;
-  height: 25px;
+  width: 32px;
+  height: 28px;
+  border-radius: var(--radius-pill);
   font-size: 15px;
   color: var(--text-primary);
 }
@@ -87,7 +92,8 @@
 .session-tools .header-btn:hover,
 .header-actions .header-btn:hover {
   color: var(--accent-color);
-  background: var(--accent-color-dim);
+  background: var(--glass-sheen) var(--active-bg);
+  box-shadow: var(--glass-polish);
 }
 .header-btn:active {
   background: var(--active-bg);

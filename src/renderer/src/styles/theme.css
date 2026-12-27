@@ -16,11 +16,11 @@
   --window-close-text: #ffffff;
   --statusbar-height: 26px;
 
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 18px;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
   --radius-pill: 999px;
 
   --motion-fast: 0.14s ease;
@@ -35,47 +35,79 @@
   --tracking-display: 0.01em;
 }
 
-/* 窗口只铺一次景深和一次衬底。折光留在外缘，中央透出底图或系统材质。 */
+/* 共享景深在窗口底部绘制一次，边缘的弧线、折射带和漫反射均静止。 */
 [data-theme] {
   --glass-scene:
     radial-gradient(
-      ellipse 46% 78% at 112% 35%,
-      transparent 54%,
-      var(--glass-flare) 59%,
-      transparent 71%
+      ellipse 67% 118% at 115% 0%,
+      transparent 57%,
+      var(--glass-flare) 65%,
+      var(--glass-glint) 65.25%,
+      var(--glass-flare) 65.8%,
+      transparent 68%,
+      var(--glass-reflection) 74%,
+      transparent 87%
     ),
     radial-gradient(
-      ellipse 72% 75% at 24% 151%,
-      transparent 83%,
-      var(--glass-reflection) 94%,
-      transparent 100%
+      ellipse 70% 110% at 6% 154%,
+      transparent 79%,
+      var(--glass-light) 86%,
+      var(--glass-glint) 86.35%,
+      var(--glass-light) 86.8%,
+      transparent 90%,
+      var(--glass-reflection) 97%,
+      transparent 110%
     ),
-    radial-gradient(ellipse 42% 64% at 16% 7%, var(--glass-light), transparent 90%),
-    radial-gradient(ellipse 48% 82% at 102% 4%, var(--glass-flare), transparent 84%),
-    radial-gradient(ellipse 71% 65% at 74% 114%, var(--glass-reflection), transparent 92%);
+    radial-gradient(ellipse 72% 90% at 1% -14%, var(--glass-light), transparent 86%),
+    radial-gradient(ellipse 72% 100% at 96% 117%, var(--glass-reflection), transparent 83%),
+    radial-gradient(ellipse 58% 92% at 89% -24%, var(--glass-flare), transparent 77%);
   --glass-bed: color-mix(
     in srgb,
     var(--content-bg) var(--glass-solid, var(--glass-density)),
     transparent
   );
-  --glass-sidebar: color-mix(in srgb, var(--sidebar-bg) var(--glass-solid, 42%), transparent);
-  --glass-header: color-mix(in srgb, var(--header-bg) var(--glass-solid, 28%), transparent);
-  --glass-tabs: color-mix(in srgb, var(--tab-bar-bg) var(--glass-solid, 46%), transparent);
-  --glass-status: color-mix(in srgb, var(--statusbar-bg) var(--glass-solid, 32%), transparent);
-  --glass-control: color-mix(in srgb, var(--input-bg) var(--glass-solid, 60%), transparent);
-  /* 悬浮层的背后可能正有高亮字形或反色块，不能复用侧栏的低遮盖率。 */
-  --glass-popup: color-mix(in srgb, var(--content-bg) var(--glass-solid, 92%), transparent);
-  --glass-scrim: color-mix(in srgb, var(--app-bg) var(--glass-solid, 68%), transparent);
-  --glass-frost: var(--glass-effects, blur(10px) saturate(120%));
+  --glass-canvas-density: 35%;
+  --glass-canvas: color-mix(
+    in srgb,
+    var(--app-bg) var(--glass-solid, var(--glass-canvas-density)),
+    transparent
+  );
+  --glass-sidebar: color-mix(in srgb, var(--sidebar-bg) var(--glass-solid, 28%), transparent);
+  --glass-header: color-mix(in srgb, var(--header-bg) var(--glass-solid, 24%), transparent);
+  --glass-tabs: color-mix(in srgb, var(--tab-bar-bg) var(--glass-solid, 32%), transparent);
+  --glass-status: color-mix(in srgb, var(--statusbar-bg) var(--glass-solid, 26%), transparent);
+  --glass-control: color-mix(in srgb, var(--input-bg) var(--glass-solid, 46%), transparent);
+  --glass-card: color-mix(in srgb, var(--content-bg) var(--glass-solid, 68%), transparent);
+  --glass-popup: color-mix(in srgb, var(--content-bg) var(--glass-solid, 81%), transparent);
+  --glass-scrim: color-mix(in srgb, var(--app-bg) var(--glass-solid, 46%), transparent);
+  --glass-frost: var(--glass-effects, blur(22px) saturate(155%));
+  --glass-lens: var(--glass-effects, blur(7px) saturate(145%) url('#glass-lens'));
   --glass-sheen: var(
     --glass-effects,
-    linear-gradient(158deg, var(--glass-highlight), transparent 46%, var(--glass-highlight) 127%)
+    linear-gradient(
+      155deg,
+      var(--glass-highlight),
+      transparent 46%,
+      transparent 68%,
+      var(--glass-highlight) 116%
+    )
   );
-  --glass-seam: color-mix(in srgb, var(--text-primary) 16%, transparent);
-  --glass-rim: color-mix(in srgb, var(--glass-flare) 44%, transparent);
+  --glass-seam: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  --glass-rim: color-mix(in srgb, var(--glass-glint) 58%, transparent);
   --glass-polish:
-    inset 0 1px 0 var(--glass-rim), inset 0 0 0 1px var(--glass-seam),
-    inset 0 -2px 4px var(--glass-highlight);
+    inset 0 1px 0 var(--glass-glint), inset 1px 0 0 var(--glass-rim),
+    inset -1px -1px 0 var(--glass-seam), inset 0 -2px 5px var(--glass-highlight);
+  --glass-edge: var(
+    --glass-effects,
+    linear-gradient(
+      135deg,
+      var(--glass-glint) 3%,
+      var(--glass-rim) 18%,
+      transparent 43%,
+      var(--glass-seam) 64%,
+      var(--glass-glint) 96%
+    )
+  );
   --brand-gradient: linear-gradient(135deg, var(--accent-color), var(--accent-color-2));
   --accent-color-dim: color-mix(in srgb, var(--accent-color) 9%, transparent);
   --active-bg: color-mix(in srgb, var(--accent-color) 10%, transparent);
@@ -97,13 +129,14 @@
 
 /* 浅色：中性白与浅灰，松绿色强调。 */
 [data-theme='light'] {
-  --glass-density: 90%;
-  --glass-sky: #ffffff;
-  --glass-light: #f8f8f8;
-  --glass-flare: #f0f0f0;
-  --glass-reflection: #ededed;
-  --glass-scene: none;
-  --glass-highlight: rgb(255 255 255 / 14%);
+  --glass-density: 75%;
+  --glass-canvas-density: 52%;
+  --glass-sky: #e3e3e3;
+  --glass-light: rgb(121 235 212 / 57%);
+  --glass-flare: rgb(104 173 246 / 54%);
+  --glass-reflection: rgb(118 161 201 / 58%);
+  --glass-glint: rgb(255 255 255 / 92%);
+  --glass-highlight: rgb(255 255 255 / 38%);
   --app-bg: #f4f4f4;
   --header-bg: #f8f8f8;
   --sidebar-bg: #f0f0f0;
@@ -113,11 +146,11 @@
   --input-bg: #ffffff;
   --kbd-bg: #f0f0f0;
 
-  --text-primary: #202020;
-  --text-secondary: #585858;
+  --text-primary: #181818;
+  --text-secondary: #414141;
   --text-tertiary: #888888;
-  --accent-color: #00664b;
-  --accent-color-strong: #00513b;
+  --accent-color: #004a39;
+  --accent-color-strong: #00362b;
   --accent-color-2: #154f43;
   --text-on-accent: #ffffff;
 
@@ -129,33 +162,33 @@
   --shadow-md: 0 4px 14px rgb(0 0 0 / 7%);
   --shadow-lg: 0 16px 40px rgb(0 0 0 / 15%);
 
-  --success-color: #14643c;
-  --danger-color: #af253a;
-  --warning-color: #805000;
+  --success-color: #0a4b30;
+  --danger-color: #90142a;
+  --warning-color: #623900;
 }
 
 /* 深色：中性炭黑与石墨灰，薄荷绿色强调。 */
 [data-theme='dark'] {
-  --glass-density: 90%;
-  --glass-sky: #1c1c1c;
-  --glass-light: #202020;
-  --glass-flare: #252525;
-  --glass-reflection: #181818;
-  --glass-scene: none;
-  --glass-highlight: rgb(255 255 255 / 2%);
-  --app-bg: #141414;
+  --glass-density: 76%;
+  --glass-sky: #101010;
+  --glass-light: rgb(34 201 158 / 56%);
+  --glass-flare: rgb(115 162 190 / 42%);
+  --glass-reflection: rgb(42 109 137 / 69%);
+  --glass-glint: rgb(230 255 252 / 42%);
+  --glass-highlight: rgb(255 255 255 / 4%);
+  --app-bg: #090909;
   --header-bg: #202020;
   --sidebar-bg: #252525;
-  --content-bg: #1c1c1c;
-  --tab-bar-bg: #181818;
+  --content-bg: #151515;
+  --tab-bar-bg: #101010;
   --statusbar-bg: #202020;
   --input-bg: #2c2c2c;
   --kbd-bg: #252525;
 
-  --text-primary: #eeeeee;
-  --text-secondary: #b5b5b5;
+  --text-primary: #fafafa;
+  --text-secondary: #dedede;
   --text-tertiary: #898989;
-  --accent-color: #75deb3;
+  --accent-color: #85f4c5;
   --accent-color-strong: #95efc9;
   --accent-color-2: #93e0bf;
   --text-on-accent: #101010;
@@ -168,19 +201,20 @@
   --shadow-md: 0 4px 14px rgb(0 0 0 / 25%);
   --shadow-lg: 0 16px 40px rgb(0 0 0 / 44%);
 
-  --success-color: #86d9a5;
-  --danger-color: #ff9b9b;
-  --warning-color: #f4c778;
+  --success-color: #96efba;
+  --danger-color: #ffbaba;
+  --warning-color: #ffdc97;
 }
 
 /* 赛博朋克：紫黑玻璃，电光青与品红折射只落在边缘。 */
 [data-theme='cyberpunk'] {
-  --glass-density: 79%;
-  --glass-sky: #18033d;
-  --glass-light: #00ffe8;
-  --glass-flare: #bc79ff;
-  --glass-reflection: #ff189c;
-  --glass-highlight: rgb(164 225 255 / 9%);
+  --glass-density: 76%;
+  --glass-sky: #1a0844;
+  --glass-light: rgb(0 237 231 / 74%);
+  --glass-flare: rgb(146 89 255 / 70%);
+  --glass-reflection: rgb(251 12 162 / 68%);
+  --glass-glint: rgb(184 248 255 / 64%);
+  --glass-highlight: rgb(174 211 255 / 7%);
   --app-bg: #070411;
   --header-bg: #1c1337;
   --sidebar-bg: #1b1336;
@@ -192,7 +226,7 @@
 
   /* 文字：带紫调的浅色 */
   --text-primary: #f5f2ff;
-  --text-secondary: #d7c9f9;
+  --text-secondary: #e0d5ff;
   --text-tertiary: #6f6890;
   /* 展示型文字：等宽 + 加宽字距（霓虹的“科技感”来源；CJK 回落到 UI 中文字体保持可读） */
   --font-display:
@@ -203,7 +237,7 @@
   /* 强调色：霓虹青主色 + 品红副色 */
   --accent-color: #4bffe5;
   --accent-color-strong: #9ffff2;
-  --accent-color-2: #ff85da;
+  --accent-color-2: #ffa2e6;
   /* 霓虹青/品红渐变上用紫黑字，白字在青段几乎不可读 */
   --text-on-accent: #070411;
 
@@ -223,46 +257,43 @@
 
   /* 语义状态色（延续霓虹配色） */
   --success-color: #4fffd4;
-  --danger-color: #ff90b3;
+  --danger-color: #ffb3cf;
   --warning-color: #ffe184;
 }
 
-/* 晨曦玫瑰：暖瓷、玫瑰与淡紫。 */
-[data-theme='rose-pine-dawn'] {
-  --glass-density: 84%;
-  --glass-sky: #ff9e8f;
-  --glass-light: #ffb088;
-  --glass-flare: #bd8af7;
-  --glass-reflection: #ed6488;
-  --glass-highlight: rgb(255 251 249 / 52%);
-  --app-bg: #f3dce0;
-  --header-bg: #fff8f6;
-  --sidebar-bg: #f9e5e6;
-  --content-bg: #fff0eb;
-  --tab-bar-bg: #f4dce0;
-  --statusbar-bg: #f9e5e6;
-  --input-bg: #fff8f6;
-  --kbd-bg: #e9dfd9;
-
-  --text-primary: #32223e;
-  --text-secondary: #534050;
-  --text-tertiary: #998a98;
-
-  --accent-color: #802142;
-  --accent-color-strong: #621730;
-  --accent-color-2: #245571;
+/* 樱花粉：透明的粉晶底、樱花色折光和深莓色文字。 */
+[data-theme='sakura'] {
+  --glass-density: 77%;
+  --glass-canvas-density: 55%;
+  --glass-sky: #ffd2e9;
+  --glass-light: rgb(255 90 169 / 78%);
+  --glass-flare: rgb(247 118 193 / 78%);
+  --glass-reflection: rgb(254 44 134 / 76%);
+  --glass-glint: rgb(255 249 255 / 96%);
+  --glass-highlight: rgb(255 245 252 / 40%);
+  --app-bg: #ffd5eb;
+  --header-bg: #fff1f9;
+  --sidebar-bg: #ffe0f1;
+  --content-bg: #fff0f8;
+  --tab-bar-bg: #ffd2e9;
+  --statusbar-bg: #ffe3f2;
+  --input-bg: #fff6fc;
+  --kbd-bg: #ffdcec;
+  --text-primary: #360d29;
+  --text-secondary: #5c2548;
+  --text-tertiary: #ab688e;
+  --accent-color: #920049;
+  --accent-color-strong: #700033;
+  --accent-color-2: #ae125d;
   --text-on-accent: #ffffff;
-
-  --border-color: #e1bac4;
-  --border-color-strong: #b38498;
-
-  --scrollbar-thumb: rgba(103, 94, 117, 0.22);
-  --scrollbar-thumb-hover: rgba(103, 94, 117, 0.36);
-  --shadow-sm: 0 1px 2px rgba(92, 65, 74, 0.07);
-  --shadow-md: 0 4px 12px rgba(92, 65, 74, 0.11);
-  --shadow-lg: 0 16px 40px rgba(92, 65, 74, 0.17);
-
-  --success-color: #114c3e;
-  --danger-color: #951f34;
-  --warning-color: #733c14;
+  --border-color: #eab4d0;
+  --border-color-strong: #ca759f;
+  --scrollbar-thumb: rgb(127 11 77 / 22%);
+  --scrollbar-thumb-hover: rgb(127 11 77 / 36%);
+  --shadow-sm: 0 2px 5px rgb(148 11 75 / 9%);
+  --shadow-md: 0 7px 18px rgb(143 3 83 / 13%);
+  --shadow-lg: 0 20px 48px rgb(107 0 49 / 20%);
+  --success-color: #064431;
+  --danger-color: #920c2b;
+  --warning-color: #6b3008;
 }

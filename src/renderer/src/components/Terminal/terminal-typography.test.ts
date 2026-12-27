@@ -76,16 +76,11 @@ describe('终端主题字体动态更新', () => {
     const terminal = new Terminal()
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onApplied = vi.fn()
-    applyTerminalTypography(
-      terminal,
-      THEME_PALETTES['rose-pine-dawn'].terminalTypography,
-      onApplied,
-      {
-        load: async () => {
-          throw new Error('字体资源加载失败')
-        }
+    applyTerminalTypography(terminal, THEME_PALETTES.sakura.terminalTypography, onApplied, {
+      load: async () => {
+        throw new Error('字体资源加载失败')
       }
-    )
+    })
     await vi.waitFor(() => expect(onApplied).toHaveBeenCalledOnce())
     expect(terminal.options.fontFamily).toMatch(/monospace$/)
     expect(warning).toHaveBeenCalledOnce()

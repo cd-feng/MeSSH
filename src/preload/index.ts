@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { GpuStatus } from '../shared/gpu'
 import type {
@@ -160,18 +161,7 @@ const api = {
     },
 
     // 主机密钥需要用户确认（首次连接某主机，或密钥与 known_hosts 不一致）
-    onHostKeyPrompt: (
-      callback: (data: {
-        requestId: string
-        host: string
-        port: number
-        keyType: string
-        fingerprint: string
-        status: 'unknown' | 'changed'
-        previousFingerprint?: string
-        knownHostsPath: string
-      }) => void
-    ): (() => void) => {
+    onHostKeyPrompt: (callback: (data: HostKeyPromptPayload) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, data: Parameters<typeof callback>[0]): void =>
         callback(data)
       ipcRenderer.on('ssh:hostKeyPrompt', listener)

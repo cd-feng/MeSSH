@@ -79,7 +79,7 @@ export interface KeyInfo {
 }
 
 /** 主题循环和设置页展示共用此顺序。 */
-export const THEME_CYCLE = ['light', 'dark', 'cyberpunk', 'rose-pine-dawn'] as const
+export const THEME_CYCLE = ['light', 'dark', 'cyberpunk', 'sakura'] as const
 export type ThemeMode = (typeof THEME_CYCLE)[number]
 
 export function isThemeMode(value: unknown): value is ThemeMode {

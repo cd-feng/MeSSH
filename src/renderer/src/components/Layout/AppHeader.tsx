@@ -52,7 +52,7 @@ const THEME_ICONS: Record<ThemeMode, JSX.Element> = {
   light: <SunOutlined />,
   dark: <MoonOutlined />,
   cyberpunk: <ThunderboltOutlined />,
-  'rose-pine-dawn': <HeartOutlined />
+  sakura: <HeartOutlined />
 }
 
 export function AppHeader({

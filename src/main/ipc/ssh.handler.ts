@@ -44,11 +44,13 @@ export function registerSSHHandlers(
           keepaliveInterval
         })
         if (!result.success) return { ...result, cancelled: result.error === CANCEL_LOGIN }
-        let warning: string | undefined
+        let warning = result.warning
         try {
           auth.save()
         } catch {
-          warning = '已连接，但登录信息未能保存。请检查会话和系统密钥库。'
+          warning = [warning, '已连接，但登录信息未能保存。请检查会话和系统密钥库。']
+            .filter(Boolean)
+            .join(' ')
         }
         try {
           storeService.updateLastConnected(connectionId)

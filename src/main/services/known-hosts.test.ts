@@ -167,7 +167,9 @@ describe('lookupHostKey', () => {
     const entries = parseKnownHosts(`github.com ssh-rsa ${matching}`)
 
     expect(lookupHostKey(entries, 'github.com', 22, 'ssh-ed25519', OTHER_KEY_BASE64)).toEqual({
-      status: 'unknown'
+      status: 'unknown',
+      previousKeyType: 'ssh-rsa',
+      previousKeyBase64: matching
     })
   })
 
@@ -228,6 +230,20 @@ describe('lookupHostKey', () => {
 })
 
 describe('upsertKnownHostsEntry', () => {
+  it('重置信任时保留通配符覆盖的其它主机、排除规则和特殊标记', () => {
+    const kept = [
+      '@cert-authority *.example ssh-ed25519 CA',
+      '@revoked elsewhere.example ssh-ed25519 REVOKED',
+      '!one.example,*.example ssh-ed25519 SKIP'
+    ]
+    const content = [...kept, '*.example ssh-ed25519 OLD'].join('\n')
+    const updated = upsertKnownHostsEntry(content, 'one.example', 22, 'ssh-ed25519', 'NEW')
+    expect(updated).toContain(kept.join('\n'))
+    const entries = parseKnownHosts(updated)
+    expect(lookupHostKey(entries, 'one.example', 22, 'ssh-ed25519', 'OLD').status).toBe('changed')
+    expect(lookupHostKey(entries, 'two.example', 22, 'ssh-ed25519', 'OLD').status).toBe('match')
+  })
+
   it('全新主机追加一行', () => {
     const result = upsertKnownHostsEntry('', 'new.example.com', 22, 'ssh-ed25519', 'KEYA')
 
@@ -349,5 +365,16 @@ describe('known_hosts 读写', () => {
     const leftovers = (await fs.readdir(directory)).filter((name) => name.includes('.tmp'))
 
     expect(leftovers).toEqual([])
+  })
+
+  it('并行确认不同主机时保留两份信任', async () => {
+    const path = join(directory, 'two-windows')
+    await Promise.all([
+      trustHostKey(path, 'first.example', 22, 'ssh-ed25519', 'FIRST'),
+      trustHostKey(path, 'second.example', 22, 'ssh-ed25519', 'SECOND')
+    ])
+    const content = await readKnownHosts(path)
+    expect(content).toContain('first.example ssh-ed25519 FIRST')
+    expect(content).toContain('second.example ssh-ed25519 SECOND')
   })
 })

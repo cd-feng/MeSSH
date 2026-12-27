@@ -123,4 +123,16 @@ describe('ssh:connect handler', () => {
       expect.objectContaining({ message: 'disk full' })
     )
   })
+
+  it('使用已存凭据时仍传递主机密钥的保存警告', async () => {
+    sshServiceMock.connect.mockImplementation(async ({ login }) => {
+      await login(['password'], false)
+      return { success: true, warning: '未能保存主机密钥' }
+    })
+    // 登录阶段使用已存凭据，无需再次询问或写入。
+    await expect(handlers.get('ssh:connect')?.({}, request)).resolves.toEqual({
+      success: true,
+      warning: '未能保存主机密钥'
+    })
+  })
 })

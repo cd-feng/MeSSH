@@ -32,7 +32,7 @@ describe('主题与偏好共用 SQLite 设置', () => {
     expect(getSystem).not.toHaveBeenCalled()
     expect(useThemeStore.getState().mode).toBe('cyberpunk')
     await useThemeStore.getState().cycleMode()
-    expect(saveSettings).toHaveBeenCalledExactlyOnceWith({ theme: 'rose-pine-dawn' })
+    expect(saveSettings).toHaveBeenCalledExactlyOnceWith({ theme: 'sakura' })
     expect(useSettingsStore.getState().settings.windowWidth).toBe(1320)
   })
 

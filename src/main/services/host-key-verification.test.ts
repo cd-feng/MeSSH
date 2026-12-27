@@ -160,6 +160,48 @@ describe('verifyHostKey', () => {
     expect(await readKnownHosts(knownHostsPath)).toBe(original)
   })
 
+  it('同一地址新增密钥类型时，带上已有指纹并保留旧类型', async () => {
+    const original = `${HOST} ssh-rsa ${GITHUB_KEY_BASE64}\n`
+    await writeKnownHosts(knownHostsPath, original)
+    const result = await verifyHostKey({
+      knownHostsPath,
+      host: HOST,
+      port: PORT,
+      hostKey: Buffer.from(OTHER_KEY_BASE64, 'base64'),
+      askUser: async (prompt) => {
+        expect(prompt).toMatchObject({
+          status: 'unknown',
+          previousKeyType: 'ssh-rsa',
+          previousFingerprint: GITHUB_FINGERPRINT
+        })
+        return 'accept'
+      }
+    })
+    expect(result.permitted).toBe(true)
+    expect(await readKnownHosts(knownHostsPath)).toBe(
+      original + `${HOST} ssh-ed25519 ${OTHER_KEY_BASE64}\n`
+    )
+  })
+
+  it.each(['@revoked ', ''])(
+    '核对期间其它窗口已更新记录，不覆盖或静默放行（%s）',
+    async (marker) => {
+      const latest = `${marker}${HOST} ssh-ed25519 ${GITHUB_KEY_BASE64}\n`
+      const outcome = await verifyHostKey({
+        knownHostsPath,
+        host: HOST,
+        port: PORT,
+        hostKey: Buffer.from(OTHER_KEY_BASE64, 'base64'),
+        askUser: async () => {
+          await writeKnownHosts(knownHostsPath, latest)
+          return 'accept'
+        }
+      })
+      expect(outcome.permitted).toBe(false)
+      expect(await readKnownHosts(knownHostsPath)).toBe(latest)
+    }
+  )
+
   it('@revoked 直接拒绝，不给用户"接受"的机会（不询问）', async () => {
     await writeKnownHosts(knownHostsPath, `@revoked ${HOST} ssh-ed25519 ${GITHUB_KEY_BASE64}\n`)
     const askUser = vi.fn(neverAsk)

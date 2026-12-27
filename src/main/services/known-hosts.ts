@@ -37,7 +37,9 @@ export interface KnownHostsEntry {
 
 export interface HostKeyLookup {
   status: HostKeyStatus
-  /** `changed` 时给出已记录的旧密钥（base64），用于向用户展示前后对比 */
+  /** 该地址仅有其它算法的密钥时，提示用户核对新增类型，不能将其当作首次连接。 */
+  previousKeyType?: string
+  /** 已记录的主机公钥（base64），仅用于计算对比指纹。 */
   previousKeyBase64?: string
 }
 
@@ -204,9 +206,8 @@ export function lookupHostKey(
   keyBase64: string
 ): HostKeyLookup {
   const hostToken = formatKnownHostsHost(host, port)
-  const relevant = entries.filter(
-    (entry) => entryMatchesHost(entry, hostToken) && (!keyType || entry.keyType === keyType)
-  )
+  const atAddress = entries.filter((entry) => entryMatchesHost(entry, hostToken))
+  const relevant = atAddress.filter((entry) => !keyType || entry.keyType === keyType)
 
   if (relevant.some((entry) => entry.marker === 'revoked')) {
     return { status: 'revoked' }
@@ -224,7 +225,10 @@ export function lookupHostKey(
     return { status: 'changed', previousKeyBase64: previous.keyBase64 }
   }
 
-  return { status: 'unknown' }
+  const other = atAddress.find((entry) => !entry.marker)
+  return other
+    ? { status: 'unknown', previousKeyType: other.keyType, previousKeyBase64: other.keyBase64 }
+    : { status: 'unknown' }
 }
 
 /**
@@ -233,21 +237,21 @@ export function lookupHostKey(
  * 一条记录可以同时信任多个主机（`a.com,b.com`）。直接删整行会连带丢掉其它主机的信任，
  * 所以这里只摘掉命中的那一个模式，其余原样保留。
  */
-function stripHostFromLine(raw: string, hostToken: string): string | null {
-  const fields = raw.trim().split(/\s+/)
-  const markerOffset = fields[0]?.startsWith('@') ? 1 : 0
-  const hostField = fields[markerOffset]
-  if (!hostField) return raw
+function stripHostFromLine(entry: KnownHostsEntry, hostToken: string): string | null {
+  // 通配符还可能保护其它主机。只为本次变更的主机增加排除项。
+  const remaining = entry.hostPatterns.filter(
+    (pattern) =>
+      pattern.startsWith('!') || /[*?]/.test(pattern) || !hostPatternMatches(pattern, hostToken)
+  )
+  if (
+    remaining.some((pattern) => !pattern.startsWith('!') && hostPatternMatches(pattern, hostToken))
+  ) {
+    remaining.unshift('!' + hostToken)
+  }
 
-  const remaining = hostField
-    .split(',')
-    .filter((pattern) => pattern && !hostPatternMatches(pattern.replace(/^!/, ''), hostToken))
+  if (!remaining.some((pattern) => !pattern.startsWith('!'))) return null
 
-  if (remaining.length === 0) return null
-
-  const rebuilt = [...fields]
-  rebuilt[markerOffset] = remaining.join(',')
-  return rebuilt.join(' ')
+  return entry.raw.replace(/\S+/, () => remaining.join(','))
 }
 
 /**
@@ -270,28 +274,18 @@ export function upsertKnownHostsEntry(
 
   for (const rawLine of content.split('\n')) {
     const raw = rawLine.replace(/\r$/, '')
-    const trimmed = raw.trim()
-    if (!trimmed || trimmed.startsWith('#')) {
+    const [entry] = parseKnownHosts(raw)
+    if (
+      !entry ||
+      entry.marker ||
+      (keyType && entry.keyType !== keyType) ||
+      !entryMatchesHost(entry, hostToken)
+    ) {
       kept.push(raw)
       continue
     }
 
-    const fields = trimmed.split(/\s+/)
-    const markerOffset = fields[0]?.startsWith('@') ? 1 : 0
-    const entryKeyType = fields[markerOffset + 1]
-    const hostField = fields[markerOffset] ?? ''
-
-    const touchesHost = hostField
-      .split(',')
-      .filter(Boolean)
-      .some((pattern) => hostPatternMatches(pattern.replace(/^!/, ''), hostToken))
-
-    if (!touchesHost || (keyType && entryKeyType !== keyType)) {
-      kept.push(raw)
-      continue
-    }
-
-    const stripped = stripHostFromLine(raw, hostToken)
+    const stripped = stripHostFromLine(entry, hostToken)
     if (stripped !== null) kept.push(stripped)
   }
 
@@ -342,14 +336,36 @@ export async function writeKnownHosts(filePath: string, content: string): Promis
   }
 }
 
-/** 读取 → 合并 → 原子写回，供"接受并保存"使用 */
+// 终端和文件窗口共用同一个文件。串行化读取、合并和替换，避免同时确认时丢掉一方。
+let trustWrite = Promise.resolve()
+
+/** 写入前复核最新记录，以免覆盖弹窗展示后新增的吊销标记或其它窗口的信任决定。 */
 export async function trustHostKey(
   filePath: string,
   host: string,
   port: number,
   keyType: string,
-  keyBase64: string
-): Promise<void> {
-  const content = await readKnownHosts(filePath)
-  await writeKnownHosts(filePath, upsertKnownHostsEntry(content, host, port, keyType, keyBase64))
+  keyBase64: string,
+  expected?: HostKeyLookup
+): Promise<'saved' | 'revoked' | 'conflict'> {
+  const write = trustWrite.then(async () => {
+    const content = await readKnownHosts(filePath)
+    const latest = lookupHostKey(parseKnownHosts(content), host, port, keyType, keyBase64)
+    if (latest.status === 'revoked') return 'revoked'
+    if (latest.status === 'match') return 'saved'
+    if (
+      expected &&
+      latest.status === 'changed' &&
+      latest.previousKeyBase64 !== expected.previousKeyBase64
+    ) {
+      return 'conflict'
+    }
+    await writeKnownHosts(filePath, upsertKnownHostsEntry(content, host, port, keyType, keyBase64))
+    return 'saved'
+  })
+  trustWrite = write.then(
+    () => undefined,
+    () => undefined
+  )
+  return write
 }

@@ -11,7 +11,7 @@
   height: 100%;
   min-width: 0;
   border-left: 1px solid var(--glass-seam);
-  background: var(--glass-sidebar);
+  background: var(--glass-sheen) var(--glass-sidebar);
   box-shadow:
     inset 1px 0 var(--glass-highlight),
     inset -1px 0 var(--glass-rim);
@@ -149,7 +149,8 @@
   top: 0;
   z-index: 2;
   border-bottom: 1px solid var(--glass-seam);
-  background: var(--glass-sheen) var(--sidebar-bg);
+  background: var(--glass-sheen) var(--glass-popup);
+  backdrop-filter: var(--glass-frost);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;

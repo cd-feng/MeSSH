@@ -237,12 +237,10 @@ export class StoreService {
     const row = this.db.prepare('SELECT * FROM settings WHERE id = 1').get()
     if (!row) return null
     // 旧配色按明暗回退。下次保存设置会写入现行主题 ID。
-    const theme =
-      row.theme === 'solarized-light'
-        ? 'light'
-        : ['dracula', 'gruvbox', 'nord'].includes(String(row.theme))
-          ? 'dark'
-          : row.theme
+    let theme = row.theme
+    if (theme === 'rose-pine-dawn') theme = 'sakura'
+    else if (theme === 'solarized-light') theme = 'light'
+    else if (['dracula', 'gruvbox', 'nord'].includes(String(theme))) theme = 'dark'
     return {
       fontSize: row.font_size as number,
       scrollback: row.scrollback as number,

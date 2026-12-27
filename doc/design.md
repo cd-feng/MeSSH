@@ -17,7 +17,7 @@ MeSSH 是面向运维和开发者的跨平台 SSH 桌面客户端（macOS / Wind
 - **GPU 硬件优先渲染**：仅活动且可见的终端挂载 WebGL2，主进程与渲染进程协同判定硬件状态，上下文丢失自动恢复与降级提示。
 - **退出保护**：主进程统一拦截关窗与应用退出，按实时连接数弹出原生异步确认框，取消零断连，确认后单次清理。
 - **SFTP 文件管理**：终端右侧停靠分栏、拖拽调宽、登录主目录定位、目录浏览、多文件上传、单文件下载、新建目录与删除确认。
-- **两套中性主题与两套玻璃主题**：`light`、`dark`、`cyberpunk`、`rose-pine-dawn`，支持系统原生材质、减弱透明度自动回退与三套内置等宽字体随主题切换。
+- **四套液态玻璃主题**：`light`、`dark`、`cyberpunk`、`sakura`，支持系统原生材质、减弱透明度自动回退与三套内置等宽字体随主题切换。
 
 ### 当前未纳入范围
 
@@ -213,11 +213,11 @@ MeSSH/
 - 首次打开经主进程 `realpath('.')` 与 `sftp-home.ts` 落至登录用户主目录（异常回退 `/`），会话内再次打开恢复上次路径，主动关闭清除缓存并单独断开 SFTP 子系统。
 - `sftp:list` 使用请求序号拒绝过期响应；`getSftp` 复用 pending Promise 并在 session 失效时关闭迟到 Channel；上传文件名经 `sftp-path.ts` 跨平台取 basename。
 
-### 4.6 两套中性主题与两套玻璃主题
+### 4.6 四套液态玻璃主题
 
 - 主题选择保存在 `settings.theme`。四套主题共用三套内置等宽字体（详见 [主题系统文档](theme-system.md)）。
 - **系统层**：`src/main/index.ts` 的 `configureWindowMaterial` 在 macOS 启用 `setVibrancy('under-window')`、Windows 11（Build `>= 22621`）启用 `setBackgroundMaterial('acrylic')` 并将窗口底色设为 `#00000000`，不全平台强开 `transparent: true`；监听 `nativeTheme` 在开启“减弱透明度”或“高对比度”时即时撤除系统材质并通知渲染进程切回实色。
-- **渲染层**：浅色和深色使用中性底色隔开桌面壁纸，其余主题共用一层景深底图与玻璃衬底（`theme.css`）；`getTerminalTheme(mode)` 返回稳定引用的透明背景色板（`${background}00`）供 `allowTransparency: true` 下的 xterm 使用，避免 DOM 与 WebGL 重复染色；反色、选区、ANSI 16 色与字形保持实色清晰。
+- **渲染层**：四套主题共用透明窗口、静态景深和分区玻璃衬底（`theme.css`）。首页的折射滤镜只采样卡片背后的图像。`getTerminalTheme(mode)` 返回稳定引用的透明背景色板（`${background}00`）供 `allowTransparency: true` 下的 xterm 使用，避免 DOM 与 WebGL 重复染色；反色、选区、ANSI 16 色与字形保持实色清晰。
 
 ---
 
@@ -230,7 +230,9 @@ MeSSH/
 - 阻止 renderer 自行导航（`will-navigate`）；仅允许 `http:` / `https:` 外链通过 `shell.openExternal` 打开。
 - **SSH 主机密钥验证（`known-hosts.ts` + `host-key-verification.ts` + `HostKeyPromptModal`）**：
   - 兼容标准 `~/.ssh/known_hosts`（明文、`[host]:port`、`|1|salt|hmac` 哈希条目、通配符 `*`/`?`/`!`、`@revoked` 与 `@cert-authority`）。
-  - 已匹配静默放行；`@revoked` 直接拒绝；未知主机与同算法密钥变更必须弹窗确认（首次默认聚焦“接受并保存”，变更默认聚焦“拒绝”）；`90 秒`超时或读取失败均按失败关闭处理（绝不静默信任）；写入使用临时文件原子替换并保持既有权限，同算法覆盖、多主机行仅摘除目标主机。
+  - 已匹配时直接连接。遇到 `@revoked` 或等待用户确认超过 90 秒时拒绝连接。读取失败时按未知主机询问。首次连接默认聚焦「信任并连接」，同地址密钥变更或新增类型时显示两份指纹并默认聚焦「拒绝」。
+  - 确认后只替换同地址、端口及算法的旧记录。新类型单独保存，多主机行和通配符保留其它主机的信任。终端和文件窗口依次写入，写入前重新检查吊销和冲突，最后用临时文件原子替换。如果无法落盘，本次连接仍遵循用户的决定，并告知下次需要重新确认。
+  - 用户核对指纹期间，远端关闭连接不会撤销确认。用户确认且保存成功后，主进程最多重新握手一次，并按最新记录重新验证密钥。主动取消、拒绝或超时均不会触发重试。
 - 密钥列表只查询公开信息。密码、私钥和私钥口令由系统 `safeStorage` 加密后写入。新建 SQLite 文件时在支持 POSIX 权限的平台请求 `0o600`。
 
 ### 5.2 已知安全边界与技术债务

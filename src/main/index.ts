@@ -32,6 +32,8 @@ const filesService = new SSHService()
 let managerWindow: BrowserWindow | null = null
 let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
+const macVibrancy = process.platform === 'darwin'
+const windowsAcrylic = process.platform === 'win32' && Number(release().split('.')[2]) >= 22621
 
 const exitConfirmation = createExitConfirmation({
   getConnectionCount: () => sshService.getConnectionCount() + filesService.getConnectionCount(),
@@ -44,8 +46,6 @@ const exitConfirmation = createExitConfirmation({
 
 /** 使用系统合成的窗口背景，避免透明窗导致的边缘缩放、最大化和阴影问题。 */
 function configureWindowMaterial(win: BrowserWindow): void {
-  const mac = process.platform === 'darwin'
-  const acrylic = process.platform === 'win32' && Number(release().split('.')[2]) >= 22621
   let native = false
   let reduced = false
   const publish = (): void => {
@@ -53,11 +53,11 @@ function configureWindowMaterial(win: BrowserWindow): void {
   }
   const update = (): void => {
     reduced = nativeTheme.prefersReducedTransparency || nativeTheme.shouldUseHighContrastColors
-    const enable = !reduced && (mac || acrylic)
+    const enable = !reduced && (macVibrancy || windowsAcrylic)
     if (enable !== native) {
       try {
-        if (mac) win.setVibrancy(enable ? 'under-window' : null)
-        if (acrylic) win.setBackgroundMaterial(enable ? 'acrylic' : 'none')
+        if (macVibrancy) win.setVibrancy(enable ? 'under-window' : null)
+        if (windowsAcrylic) win.setBackgroundMaterial(enable ? 'acrylic' : 'none')
         if (enable) win.setBackgroundColor('#00000000')
         native = enable
       } catch (error) {
@@ -144,6 +144,8 @@ function createAppWindow(
     minWidth: Math.min(minimum.width, bounds.width),
     minHeight: Math.min(minimum.height, bounds.height),
     show: false,
+    // 从首帧就为系统材质保留透明背景，仍使用普通的可缩放窗口。
+    ...((macVibrancy || windowsAcrylic) && { backgroundColor: '#00000000' }),
     autoHideMenuBar: true,
     ...(isMac
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 12, y: 8 } }

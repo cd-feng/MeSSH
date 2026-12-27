@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160" preserveAspectRatio="none">
+  <!-- R and G store horizontal and vertical sample offsets. 128 leaves the centre still. -->
+  <defs>
+    <linearGradient id="x">
+      <stop stop-color="#ff0000"/>
+      <stop offset=".025" stop-color="#a00000"/>
+      <stop offset=".065" stop-color="#800000"/>
+      <stop offset=".935" stop-color="#800000"/>
+      <stop offset=".975" stop-color="#600000"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+    <linearGradient id="y" x2="0" y2="1">
+      <stop stop-color="#00ff00"/>
+      <stop offset=".05" stop-color="#00a000"/>
+      <stop offset=".13" stop-color="#008000"/>
+      <stop offset=".87" stop-color="#008000"/>
+      <stop offset=".95" stop-color="#006000"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#x)" d="M0 0h320v160H0z"/>
+  <path fill="url(#y)" d="M0 0h320v160H0z" style="mix-blend-mode:screen"/>
+</svg>

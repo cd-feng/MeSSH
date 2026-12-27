@@ -279,7 +279,8 @@ describe('SQLite 配置存储', () => {
     ['nord', 'dark'],
     ['gruvbox', 'dark'],
     ['dracula', 'dark'],
-    ['solarized-light', 'light']
+    ['solarized-light', 'light'],
+    ['rose-pine-dawn', 'sakura']
   ])('旧主题 %s 自动回退至 %s 且其余设置不变', (old, expected) => {
     store.updateSettings({ fontSize: 16 })
     store.close()

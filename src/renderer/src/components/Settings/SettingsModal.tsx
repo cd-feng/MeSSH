@@ -61,7 +61,7 @@ const THEME_ICONS: Record<ThemeMode, JSX.Element> = {
   light: <SunOutlined />,
   dark: <MoonOutlined />,
   cyberpunk: <ThunderboltOutlined />,
-  'rose-pine-dawn': <HeartOutlined />
+  sakura: <HeartOutlined />
 }
 
 /** 两处预览都沿用实际的终端字体和 ANSI 色，玻璃则从各自的 data-theme 继承。 */

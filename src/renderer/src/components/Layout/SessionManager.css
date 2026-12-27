@@ -34,10 +34,10 @@
   text-align: center;
 }
 .manager-footer {
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--glass-seam);
   color: var(--text-secondary);
   font-size: 12px;
-  background: var(--glass-header);
+  background: var(--glass-sheen) var(--glass-header);
   padding-block: 9px;
 }
 .manager-footer > span:first-child {
@@ -76,11 +76,12 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--content-bg);
+  background: var(--glass-sheen) var(--glass-popup);
+  backdrop-filter: var(--glass-frost);
   color: var(--text-secondary);
   font-weight: 500;
   height: 30px;
-  border-block: 1px solid var(--border-color);
+  border-block: 1px solid var(--glass-seam);
 }
 .session-table thead th:first-child {
   padding-left: 14px;
@@ -129,7 +130,7 @@
   cursor: pointer;
 }
 .session-table .connection-item td {
-  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+  border-bottom: 1px solid var(--glass-seam);
 }
 .connection-item:hover,
 .session-group:hover {

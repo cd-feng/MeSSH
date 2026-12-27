@@ -1,3 +1,4 @@
+import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { GpuStatus } from '../shared/gpu'
 import type {
@@ -50,21 +51,6 @@ interface ClipboardAPI {
   writeText: (text: string) => Promise<void>
 }
 
-/** 主机密钥确认弹窗的展示信息（与主进程 HostKeyPromptPayload 保持一致） */
-interface HostKeyPromptData {
-  requestId: string
-  host: string
-  port: number
-  keyType: string
-  /** `SHA256:` 开头的指纹，与 `ssh-keygen -lf` 输出一致 */
-  fingerprint: string
-  /** unknown = 首次见到该主机；changed = 密钥与 known_hosts 记录不一致 */
-  status: 'unknown' | 'changed'
-  /** changed 时给出已记录的旧指纹，用于前后对比 */
-  previousFingerprint?: string
-  knownHostsPath: string
-}
-
 interface SSHAPI {
   onLoginPrompt: (callback: (data: LoginPrompt) => void) => () => void
   onLoginClosed: (callback: (id: string) => void) => () => void
@@ -85,7 +71,7 @@ interface SSHAPI {
   onClosed: (sessionId: string, callback: () => void) => () => void
   onError: (sessionId: string, callback: (error: string) => void) => () => void
   /** 主进程需要用户确认主机密钥时触发 */
-  onHostKeyPrompt: (callback: (data: HostKeyPromptData) => void) => () => void
+  onHostKeyPrompt: (callback: (data: HostKeyPromptPayload) => void) => () => void
   /** 某个待确认请求被取消（连接中止或超时），渲染进程应关闭对应弹窗 */
   onHostKeyPromptClosed: (callback: (requestId: string) => void) => () => void
   /** 回应对主机密钥的处理决定 */

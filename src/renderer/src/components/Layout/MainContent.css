@@ -7,7 +7,6 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  background: transparent;
   overflow: hidden;
 }
 
@@ -19,7 +18,7 @@
   height: 32px;
   padding: 0 8px;
   border-bottom: 1px solid var(--glass-seam);
-  background: var(--glass-tabs);
+  background: var(--glass-sheen) var(--glass-tabs);
   box-shadow: inset 0 1px var(--glass-highlight);
   flex-shrink: 0;
 }
@@ -43,7 +42,7 @@
   flex-shrink: 0;
   height: 26px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   color: var(--text-secondary);
   font-size: 12px;
   white-space: nowrap;
@@ -94,10 +93,7 @@
 .tab-active:hover {
   background: var(--glass-sheen) var(--glass-control);
   color: var(--text-primary) !important;
-  box-shadow:
-    inset 0 2px 0 0 var(--accent-color),
-    var(--glass-polish),
-    var(--shadow-sm);
+  box-shadow: var(--glass-polish), var(--shadow-sm);
 }
 
 .tab-icon {
@@ -202,7 +198,7 @@
   height: var(--statusbar-height);
   padding: 0 10px;
   border-top: 1px solid var(--glass-seam);
-  background: var(--glass-status);
+  background: var(--glass-sheen) var(--glass-status);
   box-shadow:
     inset 0 1px var(--glass-highlight),
     inset 0 -1px var(--glass-rim);

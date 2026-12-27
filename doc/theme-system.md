@@ -1,6 +1,6 @@
 # MeSSH 主题系统与液态玻璃设计
 
-> **生效基准**：2026-12-26（两套中性主题与两套玻璃主题 + 三套内置等宽字体 + 82 条主题与预览回归测试）
+> **生效基准** 2026-12-27，四套液态玻璃主题和三套内置等宽字体。
 >
 > 对应源码：`src/renderer/src/styles/theme.css`、`src/renderer/src/styles/theme-palettes.ts`、`src/renderer/src/styles/index.css`、`src/main/index.ts`（`configureWindowMaterial`）、`src/renderer/src/App.tsx`、`TerminalView.tsx`、`SettingsModal.tsx`。  
 > 静态材质方向参考图见 [terminal-glass-concepts.png](terminal-glass-concepts.png)。
@@ -9,22 +9,22 @@
 
 ## 1. 四套主题总览与循环顺序
 
-标题栏单击按以下固定顺序循环，并将选择写入 SQLite 的 `settings.theme`。设置页提供两列主题卡片和即时预览，取消或关闭会还原，点击保存才写库。未保存主题时，启动会跟随系统深浅色映射到 `light` / `dark`。旧版北欧极地、德古拉和复古暖棕回退到深色，日光回退到浅色。已打开的新建、编辑、会话管理和文件窗口会跟随主窗口已保存的主题。
+标题栏单击按以下固定顺序循环，并将选择写入 SQLite 的 `settings.theme`。设置页提供两列主题卡片和即时预览，取消或关闭会还原，点击保存才写库。未保存主题时，启动会跟随系统深浅色映射到 `light` / `dark`。原来选择晨曦玫瑰（`rose-pine-dawn`）的用户会自动切换到樱花粉。旧版北欧极地、德古拉和复古暖棕回退到深色，日光回退到浅色。已打开的新建、编辑、会话管理和文件窗口会跟随主窗口已保存的主题。
 
-| 顺序 | ID               | 名称     | 模式 | 实色基色（`--content-bg`） | 玻璃遮盖率（`--glass-density`） | 主强调色（`--accent-color`） | 终端字体 / 字重 / 行高      | 材质定位                                 |
-| ---- | ---------------- | -------- | ---- | -------------------------- | ------------------------------- | ---------------------------- | --------------------------- | ---------------------------------------- |
-| 1    | `light`          | 浅色模式 | 浅色 | `#ffffff`                  | `90%`                           | `#00664b`                    | JetBrains Mono / 400 / 1.10 | 中性白与浅灰，松绿色强调                 |
-| 2    | `dark`           | 深色模式 | 深色 | `#1c1c1c`                  | `90%`                           | `#75deb3`                    | JetBrains Mono / 450 / 1.10 | 炭黑与石墨灰，薄荷绿色强调               |
-| 3    | `cyberpunk`      | 赛博朋克 | 深色 | `#0e0822`                  | `79%`                           | `#4bffe5`                    | Fira Code / 500 / 1.10      | 紫黑玻璃、青与品红边缘霓虹；等宽展示标题 |
-| 4    | `rose-pine-dawn` | 晨曦玫瑰 | 浅色 | `#fff0eb`                  | `84%`                           | `#802142`                    | IBM Plex Mono / 400 / 1.25  | 暖瓷玻璃、玫瑰与淡紫                     |
+| 顺序 | ID          | 名称     | 模式 | 实色基色（`--content-bg`） | 玻璃遮盖率（`--glass-density`） | 主强调色（`--accent-color`） | 终端字体 / 字重 / 行高      | 材质定位                         |
+| ---- | ----------- | -------- | ---- | -------------------------- | ------------------------------- | ---------------------------- | --------------------------- | -------------------------------- |
+| 1    | `light`     | 浅色模式 | 浅色 | `#ffffff`                  | `75%`                           | `#004a39`                    | JetBrains Mono / 400 / 1.10 | 银白玻璃与冰蓝、薄荷色折光       |
+| 2    | `dark`      | 深色模式 | 深色 | `#151515`                  | `76%`                           | `#85f4c5`                    | JetBrains Mono / 450 / 1.10 | 石墨灰玻璃与青绿色折光           |
+| 3    | `cyberpunk` | 赛博朋克 | 深色 | `#0e0822`                  | `76%`                           | `#4bffe5`                    | Fira Code / 500 / 1.10      | 紫黑玻璃、电光青与品红           |
+| 4    | `sakura`    | 樱花粉   | 浅色 | `#fff0f8`                  | `77%`                           | `#920049`                    | IBM Plex Mono / 400 / 1.25  | 粉晶玻璃、樱花色折光与莓红色光标 |
 
-> 以上经典风格均已按透光合成后的高对比度门槛重新校色，不宣称逐色复刻外部原始色板。
+> 表中的遮盖率指工作区衬底。实际透光效果还受操作系统材质、窗口焦点和背景颜色影响。
 
 ---
 
 ## 2. 液态玻璃三层架构
 
-为兼顾透光观感、文字清晰度与高吞吐下的渲染性能，玻璃系统采用「系统层 → 单层共享衬底 → 实色字形层」三层分离设计：
+为兼顾透光观感、文字清晰度与高吞吐下的渲染性能，玻璃系统采用「系统层 → 分区衬底 → 实色字形层」三层分离设计：
 
 ### 2.1 系统材质层（主进程 `configureWindowMaterial`）
 
@@ -35,11 +35,9 @@
 
 ### 2.2 共享玻璃衬底层（`theme.css` + `index.css`）
 
-- 浅色与深色模式保留中性底色并关闭彩色渐变，防止桌面色彩影响终端。其余两套主题在 `#root` 绘制景深，原生材质生效时透出系统衬底。全窗共用 `.app-layout` 上的 `--glass-bed`。
-- 各面板从语义基色按固定比例派生：
-  - 主衬底 `--glass-bed`（按各主题 `--glass-density` 79%–90%）
-  - 分组面板 `--glass-sidebar`（42%）、标题栏 `--glass-header`（28%）、标签栏 `--glass-tabs`（46%）、状态栏 `--glass-status`（32%）、控件 `--glass-control`（60%）
-  - 悬浮浮层 `--glass-popup`（92%，确保背后有高亮字形或反色块时仍清晰）与遮罩 `--glass-scrim`（68%）
+- 四套主题在原生材质生效时都让桌面透过窗口。`#root::before` 绘制静态折光带，系统不支持时由 `--glass-sky` 提供底色。
+- 终端和管理窗口各自只铺一次 `--glass-bed`。首页背景遮盖率为 35% 至 55%，卡片单独使用 68% 的阅读衬底。顶部按钮组、活动标签和浮层使用内侧高光与渐变边缘表现厚度。
+- 首页卡片通过 `glass-displacement.svg` 的红、绿通道分别控制横向和纵向采样，在边缘折射背景，保持中间区域稳定。指针高光仅更新鼠标所在卡片。减弱动态效果会关闭跟随，减弱透明度会停用背景滤镜。
 - 悬浮工具栏（`.terminal-toolbar`）收敛为单层静态玻璃胶囊，无逐按钮常驻模糊；仅在打开搜索条或重连遮罩等局部静态浮层上使用一次 `backdrop-filter`。
 
 ### 2.3 终端文字层（`theme-palettes.ts` + `terminal-options.ts`）
@@ -69,7 +67,7 @@ src/renderer/src/styles/theme-palettes.ts ← JS 侧唯一来源（THEME_PALETTE
 3. **按钮主色文字隔离**：深色主题强调色较亮时，通过 AntD `components.Button.primaryColor` 同步 `--text-on-accent`，**禁止**覆写全局 `colorTextLightSolid`，否则暗色 Tooltip 会变成深底深字。
 4. **`--text-tertiary` 仅作装饰**：不承载必须读到的信息；小号说明统一使用 `--text-secondary`。
 5. **展示字体范围**：仅 `cyberpunk` 将 `--font-display` 覆盖为等宽字体栈并加宽 `--tracking-display`（用于品牌与面板标题）；正文、列表与标签标题一律保持 `--font-sans`。
-6. **紧凑布局**采用 30px 标题栏、32px 工具栏与 26px 终端状态栏。界面字号与用户设置的终端字号独立。
+6. **紧凑布局**采用 30px 标题栏、34px 工具栏与 26px 终端状态栏。界面字号与用户设置的终端字号独立。
 7. **新增主题清单**：必须同步扩展 `ThemeMode`、`THEME_CYCLE`、`THEME_LABELS`、`theme.css`、`THEME_PALETTES` 以及 `AppHeader` / `SettingsModal` 图标映射；AntD 与全部测试均自动从 `THEME_CYCLE` 派生。
 
 ---
@@ -80,7 +78,7 @@ src/renderer/src/styles/theme-palettes.ts ← JS 侧唯一来源（THEME_PALETTE
 
 - **JetBrains Mono**（`light`、`dark`）
 - **Fira Code**（`cyberpunk`；仅用字形，不强制编程连字）
-- **IBM Plex Mono**（`rose-pine-dawn`）
+- **IBM Plex Mono**（`sakura`）
 
 `applyTerminalTypography` 等待常规与粗体（`700`）字体加载完成后才更新 xterm 配置并触发单帧 `fit()`；Effect 清理会取消迟到回调，防止快速切换主题时旧字体覆盖新主题。切换主题与字体始终保留当前终端实例、SSH 会话与滚屏历史。
 

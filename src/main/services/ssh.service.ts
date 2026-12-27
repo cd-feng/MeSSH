@@ -7,6 +7,8 @@ import type { AnyAuthMethod, AuthenticationType } from 'ssh2'
 import type { BrowserWindow } from 'electron'
 import { createConnection, Socket } from 'net'
 import { randomUUID } from 'node:crypto'
+import type { HostKeyDecision, HostKeyPromptPayload } from '../../shared/host-key'
+import type { ConnectResult } from '../../shared/store'
 import {
   describeLocalNetworkFailure,
   isLikelyLocalNetworkHost,
@@ -16,7 +18,7 @@ import { TerminalInputFlow } from './terminal-input-flow'
 import { TerminalOutputPump } from './terminal-output-pump'
 import { SFTP_FALLBACK_PATH, resolveSftpHomePath } from '../ipc/sftp-home'
 import { resolveKnownHostsPath } from './known-hosts'
-import { verifyHostKey as verifyHostKeyDecision } from './host-key-verification'
+import { verifyHostKey, type VerifyHostKeyOutcome } from './host-key-verification'
 
 export interface SftpFileItem {
   name: string
@@ -46,11 +48,6 @@ interface SSHConnectionAttempt {
   socket?: Socket
   client?: Client
   cancelled: boolean
-  /** 本次尝试因主机密钥被拒绝而中止，用于把 ssh2 的英文错误换成可读文案 */
-  hostKeyRejected?: boolean
-  hostKeyRejectReason?: string
-  /** 用户接受了密钥但写入 known_hosts 失败；连接仍继续，仅记录原因 */
-  hostKeySaveError?: string
 }
 
 /** 等待用户确认主机密钥的请求 */
@@ -60,21 +57,7 @@ interface PendingHostKeyPrompt {
   settle: (decision: HostKeyDecision) => void
 }
 
-export type HostKeyDecision = 'accept' | 'reject'
-
-/** 渲染进程需要展示的主机密钥确认信息 */
-export interface HostKeyPromptPayload {
-  requestId: string
-  host: string
-  port: number
-  keyType: string
-  /** `SHA256:` 开头的指纹，与 `ssh-keygen -lf` 输出一致 */
-  fingerprint: string
-  status: 'unknown' | 'changed'
-  /** `changed` 时给出已记录的旧指纹，用于前后对比 */
-  previousFingerprint?: string
-  knownHostsPath: string
-}
+export type { HostKeyDecision, HostKeyPromptPayload } from '../../shared/host-key'
 
 /**
  * 主机密钥确认的等待上限。
@@ -106,6 +89,8 @@ export interface SSHConnectParams {
 }
 
 export class SSHService {
+  constructor(private readonly knownHostsPath = resolveKnownHostsPath()) {}
+
   private sessions: Map<string, SSHSessionInfo> = new Map()
   private mainWindow: BrowserWindow | null = null
   /** 远端关闭后网络资源立即释放，尚未送完的屏幕输出仍按原会话接收 ACK。 */
@@ -233,48 +218,6 @@ export class SSHService {
     pending.settle(decision === 'accept' ? 'accept' : 'reject')
   }
 
-  /**
-   * 校验服务端主机密钥。
-   *
-   * 决策逻辑（已知/未知/变更/吊销与写回 known_hosts）在 `host-key-verification.ts`；
-   * 这里只把「询问用户」接到 IPC 上，再把结论映射回 ssh2 的 verify 回调。
-   * 命中已知条目时没有任何额外交互或 IPC 往返，日常连接零开销。
-   */
-  private async verifyHostKey(context: {
-    sessionId: string
-    attempt: SSHConnectionAttempt
-    host: string
-    port: number
-    hostKey: Buffer
-    verify: (permitted: boolean) => void
-  }): Promise<void> {
-    const { sessionId, attempt, host, port, hostKey, verify } = context
-
-    const outcome = await verifyHostKeyDecision({
-      knownHostsPath: resolveKnownHostsPath(),
-      host,
-      port,
-      hostKey,
-      askUser: (prompt) => this.requestHostKeyDecision({ sessionId, ...prompt }),
-      warn: (message) => console.warn(`[MeSSH] ${message}`)
-    })
-
-    if (!outcome.permitted) {
-      attempt.hostKeyRejected = true
-      attempt.hostKeyRejectReason = outcome.reason
-      console.warn(`[MeSSH] ${outcome.reason}`)
-    } else if (outcome.saveError) {
-      attempt.hostKeySaveError = outcome.saveError
-    }
-
-    // 尝试已被取消或已被新连接替换：明确拒绝，让 ssh2 结束握手而不是挂住
-    if (attempt.cancelled || this.connectionAttempts.get(sessionId) !== attempt) {
-      verify(false)
-      return
-    }
-    verify(outcome.permitted)
-  }
-
   /** 把确认请求发给渲染进程并等待回应；超时或尝试取消都按"拒绝"结算 */
   private requestHostKeyDecision(
     input: Omit<HostKeyPromptPayload, 'requestId'> & { sessionId: string }
@@ -303,17 +246,25 @@ export class SSHService {
       }, HOST_KEY_PROMPT_TIMEOUT_MS)
 
       this.pendingHostKeyPrompts.set(requestId, { sessionId, timer, settle })
-      this.sendToRenderer('ssh:hostKeyPrompt', {
+      const sent = this.sendToRenderer('ssh:hostKeyPrompt', {
         ...payload,
         requestId
       } satisfies HostKeyPromptPayload)
+      if (!sent) settle('reject')
     })
   }
 
   /**
    * 创建 SSH 连接
    */
-  async connect(params: SSHConnectParams): Promise<{ success: boolean; error?: string }> {
+  connect(params: SSHConnectParams): Promise<ConnectResult> {
+    return this.connectOnce(params, () => this.connectOnce(params))
+  }
+
+  private async connectOnce(
+    params: SSHConnectParams,
+    retryAfterTrust?: () => Promise<ConnectResult>
+  ): Promise<ConnectResult> {
     const {
       sessionId,
       host,
@@ -402,10 +353,11 @@ export class SSHService {
       attempt.client = client
       let settled = false
 
-      const settle = (result: { success: boolean; error?: string }): void => {
+      const settle = (result: ConnectResult | Promise<ConnectResult>): void => {
         if (settled) return
         settled = true
         login = undefined
+        retryAfterTrust = undefined
         if (this.connectionAttempts.get(sessionId) === attempt) {
           this.dismissHostKeyPrompts(sessionId)
           this.connectionAttempts.delete(sessionId)
@@ -413,8 +365,64 @@ export class SSHService {
         resolve(result)
       }
 
-      const getPreReadyError = (fallback: string): string =>
-        attempt.cancelled ? '连接已取消' : fallback
+      let checkingKey = false
+      let closedDuringCheck: string | undefined
+      let rejection: string | undefined
+      let warning: string | undefined
+      const ownsAttempt = (): boolean =>
+        !attempt.cancelled && this.connectionAttempts.get(sessionId) === attempt
+      const failBeforeReady = (error: string): void => {
+        if (settled) return
+        // 服务器的登录等待期可能比确认框短。保留正在核对的指纹，不能在这里撤掉弹窗。
+        if (checkingKey && ownsAttempt()) {
+          closedDuringCheck ??= error
+          return
+        }
+        settle({ success: false, error: attempt.cancelled ? '连接已取消' : (rejection ?? error) })
+      }
+
+      const checkHostKey = async (
+        hostKey: Buffer,
+        verify: (permitted: boolean) => void
+      ): Promise<void> => {
+        checkingKey = true
+        let prompted = false
+        // 首次握手由连接尝试持有，已连接后的密钥重协商由当前 client 持有。
+        const isCurrent = (): boolean =>
+          ownsAttempt() || this.sessions.get(sessionId)?.client === client
+        const outcome: VerifyHostKeyOutcome = await verifyHostKey({
+          knownHostsPath: this.knownHostsPath,
+          host,
+          port,
+          hostKey,
+          askUser: (prompt) => {
+            if (!isCurrent()) return Promise.resolve('reject')
+            prompted = true
+            return this.requestHostKeyDecision({ sessionId, ...prompt })
+          },
+          warn: (message) => console.warn('[MeSSH] ' + message)
+        }).catch(() => ({ permitted: false, reason: '主机密钥验证失败，连接已中止' }))
+        checkingKey = false
+        if (!isCurrent()) {
+          failBeforeReady('连接已取消')
+          return
+        }
+        if (!outcome.permitted) rejection = outcome.reason ?? '主机密钥未通过验证'
+        if (outcome.saveError) warning = '未能保存主机密钥，下次连接时需要再次核对指纹。'
+        if (!closedDuringCheck) {
+          verify(outcome.permitted)
+          return
+        }
+
+        socket.destroy()
+        if (retryAfterTrust && prompted && outcome.permitted && !outcome.saveError) {
+          // 只在确认并写入后重连一次。新握手仍须核对 known_hosts，不能复用上次的裁决。
+          this.connectionAttempts.delete(sessionId)
+          settle(retryAfterTrust())
+        } else {
+          failBeforeReady(warning ?? closedDuringCheck)
+        }
+      }
 
       const connectConfig: ConnectConfig = {
         // 通过预创建的 socket 连接，实现 TCP keepalive + SSH keepalive 双层保活
@@ -429,14 +437,7 @@ export class SSHService {
         // 主机密钥校验：命中 known_hosts 直接放行，未知或已变更才询问用户。
         // 返回 undefined 表示异步校验，由 verify 回调给出结论。
         hostVerifier: (hostKey: Buffer, verify: (permitted: boolean) => void): void => {
-          void this.verifyHostKey({
-            sessionId,
-            attempt,
-            host,
-            port,
-            hostKey,
-            verify
-          })
+          void checkHostKey(hostKey, verify)
         }
       }
 
@@ -487,15 +488,13 @@ export class SSHService {
         }
         sessionInfo.connected = true
         this.sessions.set(sessionId, sessionInfo)
-        settle({ success: true })
+        settle(warning ? { success: true, warning } : { success: true })
       })
 
       client.on('error', (err) => {
         // 用户拒绝或密钥被吊销时，ssh2 只给出 "Host denied (verification failed)"，
         // 这里换成能说明原因的中文文案。
-        const message = attempt.hostKeyRejected
-          ? (attempt.hostKeyRejectReason ?? '主机密钥未通过验证，连接已中止')
-          : err.message
+        const message = rejection ?? err.message
 
         if (!attempt.cancelled) {
           console.error(`SSH 连接错误 [${sessionId}]:`, err.message)
@@ -504,7 +503,7 @@ export class SSHService {
           this.sendToRenderer(`ssh:error:${sessionId}`, message)
         }
         if (!sessionInfo.connected) {
-          settle({ success: false, error: getPreReadyError(message) })
+          failBeforeReady(message)
         }
       })
 
@@ -514,19 +513,13 @@ export class SSHService {
           return
         }
         if (!sessionInfo.connected) {
-          settle({
-            success: false,
-            error: getPreReadyError('SSH 连接在握手完成前关闭')
-          })
+          failBeforeReady('SSH 连接在握手完成前关闭')
         }
       })
 
       client.on('end', () => {
         if (!sessionInfo.connected) {
-          settle({
-            success: false,
-            error: getPreReadyError('SSH 连接在握手完成前结束')
-          })
+          failBeforeReady('SSH 连接在握手完成前结束')
           return
         }
         sessionInfo.connected = false
@@ -659,6 +652,7 @@ export class SSHService {
 
   private finishSession(session: SSHSessionInfo): void {
     const sessionId = session.id
+    this.dismissHostKeyPrompts(sessionId)
     this.sessions.delete(sessionId)
     this.pendingTerminalSizes.delete(sessionId)
     this.shellOpenPromises.delete(sessionId)
@@ -690,6 +684,7 @@ export class SSHService {
    */
   disconnect(sessionId: string): void {
     this.cancelConnectionAttempt(sessionId)
+    this.dismissHostKeyPrompts(sessionId)
     this.pendingTerminalSizes.delete(sessionId)
     this.shellOpenPromises.delete(sessionId)
     this.outputs.get(sessionId)?.dispose()

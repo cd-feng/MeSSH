@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type CSSProperties, type JSX } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type JSX,
+  type PointerEvent
+} from 'react'
 import {
   ArrowRightOutlined,
   ClockCircleOutlined,
@@ -15,6 +22,16 @@ interface HomeProps {
   onNew: () => void
   onOpen: () => void
   onConnect: (id: string) => void
+}
+
+/** 光斑只更新鼠标所在卡片，避免整窗跟踪或触发 React 重绘。 */
+function lightCard(event: PointerEvent<HTMLElement>): void {
+  if (event.pointerType !== 'mouse') return
+  const { left, top } = event.currentTarget.getBoundingClientRect()
+  event.currentTarget.style.setProperty(
+    '--light-at',
+    `${Math.round(event.clientX - left)}px ${Math.round(event.clientY - top)}px`
+  )
 }
 
 function EmptyArtwork(): JSX.Element {
@@ -100,32 +117,36 @@ export function SessionHome({ onNew, onOpen, onConnect }: HomeProps): JSX.Elemen
   if (loadState === 'error')
     return (
       <main className="session-home home-empty">
-        <h1>无法读取会话</h1>
-        <p>请检查本地数据库是否可用。</p>
-        <div className="home-actions">
-          <button type="button" onClick={() => void refreshConnections()}>
-            重新加载
-          </button>
-        </div>
+        <section className="home-welcome" onPointerMove={lightCard}>
+          <h1>无法读取会话</h1>
+          <p>请检查本地数据库是否可用。</p>
+          <div className="home-actions">
+            <button type="button" onClick={() => void refreshConnections()}>
+              重新加载
+            </button>
+          </div>
+        </section>
       </main>
     )
   if (loadState === 'pending') return <main className="main-content" aria-busy="true" />
   if (!sessions.length) {
     return (
       <main className="session-home home-empty">
-        <EmptyArtwork />
-        <h1>暂无最近会话</h1>
-        <p>连接成功后，单击这里的会话卡片即可再次登录。</p>
-        <div className="home-actions">
-          <button type="button" className="home-primary" onClick={() => onNew()}>
-            <PlusOutlined />
-            新建会话
-          </button>
-          <button type="button" onClick={onOpen}>
-            <FolderOpenOutlined />
-            打开会话
-          </button>
-        </div>
+        <section className="home-welcome" onPointerMove={lightCard}>
+          <EmptyArtwork />
+          <h1>暂无最近会话</h1>
+          <p>连接成功后，单击这里的会话卡片即可再次登录。</p>
+          <div className="home-actions">
+            <button type="button" className="home-primary" onClick={() => onNew()}>
+              <PlusOutlined />
+              新建会话
+            </button>
+            <button type="button" onClick={onOpen}>
+              <FolderOpenOutlined />
+              打开会话
+            </button>
+          </div>
+        </section>
       </main>
     )
   }
@@ -147,6 +168,7 @@ export function SessionHome({ onNew, onOpen, onConnect }: HomeProps): JSX.Elemen
                 key={session.id}
                 type="button"
                 className="recent-card"
+                onPointerMove={lightCard}
                 aria-label={'连接 ' + session.name + '，' + address}
                 title={session.name + ' · ' + address}
                 onClick={() => onConnect(session.id)}

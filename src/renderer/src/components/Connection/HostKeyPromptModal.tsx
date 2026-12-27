@@ -4,32 +4,19 @@
  * `ssh2` 在握手阶段回调主进程，主进程发现「首次见到该主机」或「密钥与 known_hosts 不一致」时
  * 通过 IPC 请求用户裁决，本组件负责展示与回应。
  *
- * 两种情形的默认焦点不同，这是刻意的：
- * - `unknown`（首次连接）：默认聚焦「接受并保存」，因为这是首次连接的常规动作；
- * - `changed`（密钥变更）：默认聚焦「拒绝」，因为密钥变更正是中间人攻击的典型特征，
- *   不能让用户顺手回车就放行。
+ * 首次连接默认聚焦「信任并连接」。已有记录时，无论更换密钥还是新增类型都聚焦「拒绝」。
  *
- * 多个连接同时发起时按队列逐个确认；连接中止或超时由主进程发 closed 事件关闭对应弹窗。
+ * 多个连接同时发起时按队列逐个确认，主动取消或超时由主进程通知关闭对应弹窗。
  */
 import { MovableModal } from '../Layout/movable-modal'
 import { useEffect, useState, type JSX } from 'react'
 import { Modal } from 'antd'
 import { SafetyOutlined, WarningOutlined } from '@ant-design/icons'
+import type { HostKeyPromptPayload } from '../../../../shared/host-key'
 import './HostKeyPromptModal.css'
 
-interface HostKeyPromptData {
-  requestId: string
-  host: string
-  port: number
-  keyType: string
-  fingerprint: string
-  status: 'unknown' | 'changed'
-  previousFingerprint?: string
-  knownHostsPath: string
-}
-
 export function HostKeyPromptModal(): JSX.Element | null {
-  const [queue, setQueue] = useState<HostKeyPromptData[]>([])
+  const [queue, setQueue] = useState<HostKeyPromptPayload[]>([])
 
   useEffect(() => {
     const disposePrompt = window.api?.ssh?.onHostKeyPrompt?.((data) => {
@@ -56,29 +43,35 @@ export function HostKeyPromptModal(): JSX.Element | null {
   }
 
   const isChanged = current.status === 'changed'
-  const target = `${current.host}:${current.port}`
+  const newType = !!current.previousKeyType
+  const knownAddress = isChanged || newType
+  const target = `${current.host.includes(':') ? '[' + current.host + ']' : current.host}:${current.port}`
 
   return (
     <Modal
+      key={current.requestId}
+      centered
+      zIndex={1200}
+      className="hostkey-modal"
       modalRender={MovableModal}
       open
       title={
         <span className="hostkey-title">
-          {isChanged ? (
+          {knownAddress ? (
             <WarningOutlined className="hostkey-title-icon-danger" />
           ) : (
             <SafetyOutlined />
           )}
-          {isChanged ? '主机密钥已变更' : '确认主机密钥'}
+          {isChanged ? '主机密钥已变更' : newType ? '主机提供了新的密钥类型' : '确认主机密钥'}
         </span>
       }
-      width={520}
+      width={552}
       onCancel={() => respond('reject')}
       onOk={() => respond('accept')}
-      okText={isChanged ? '接受并更新' : '接受并保存'}
+      okText={isChanged ? '重新信任并连接' : '信任并连接'}
       cancelText="拒绝"
-      okButtonProps={{ danger: isChanged, autoFocus: !isChanged }}
-      cancelButtonProps={{ autoFocus: isChanged }}
+      okButtonProps={{ danger: knownAddress, autoFocus: !knownAddress }}
+      cancelButtonProps={{ autoFocus: knownAddress }}
       maskClosable={false}
       destroyOnHidden
       getContainer={document.body}
@@ -87,9 +80,13 @@ export function HostKeyPromptModal(): JSX.Element | null {
         <p className="hostkey-summary">
           {isChanged ? (
             <>
-              服务器 <code className="hostkey-target">{target}</code> 提供的密钥与本地记录
-              <strong>不一致</strong>
-              。这可能是因为服务器重装或更换了密钥，也可能是有人正在拦截你的连接。
+              <code className="hostkey-target">{target}</code> 的主机密钥与上次不同。
+              服务器重装或更换密钥后可能出现这种情况，也可能有人在冒充服务器。
+            </>
+          ) : newType ? (
+            <>
+              <code className="hostkey-target">{target}</code> 此次使用的密钥类型与已保存的不同。
+              请核实服务器是否重装或启用了新的密钥类型。
             </>
           ) : (
             <>
@@ -100,51 +97,33 @@ export function HostKeyPromptModal(): JSX.Element | null {
         </p>
 
         <dl className="hostkey-details">
-          <div className="hostkey-row">
-            <dt>密钥类型</dt>
-            <dd>
-              <code>{current.keyType || '未知'}</code>
-            </dd>
-          </div>
-
-          {isChanged ? (
-            <>
-              <div className="hostkey-row">
-                <dt>本地记录</dt>
-                <dd>
-                  <code className="hostkey-fingerprint hostkey-fingerprint-old">
-                    {current.previousFingerprint ?? '（无法解析）'}
-                  </code>
-                </dd>
-              </div>
-              <div className="hostkey-row">
-                <dt>服务器提供</dt>
-                <dd>
-                  <code className="hostkey-fingerprint hostkey-fingerprint-new">
-                    {current.fingerprint}
-                  </code>
-                </dd>
-              </div>
-            </>
-          ) : (
+          {knownAddress && (
             <div className="hostkey-row">
-              <dt>指纹</dt>
+              <dt>本地记录 · {current.previousKeyType || current.keyType}</dt>
               <dd>
-                <code className="hostkey-fingerprint">{current.fingerprint}</code>
+                <code className="hostkey-fingerprint">{current.previousFingerprint}</code>
               </dd>
             </div>
           )}
+          <div className="hostkey-row">
+            <dt>当前指纹 · {current.keyType || '未知'}</dt>
+            <dd>
+              <code className="hostkey-fingerprint">{current.fingerprint}</code>
+            </dd>
+          </div>
         </dl>
 
-        {isChanged && (
+        {knownAddress && (
           <p className="hostkey-warning">
-            如果你无法解释这次变更，请选择「拒绝」。接受后本地旧记录会被这条新密钥覆盖。
+            请通过服务器控制台或管理员核对当前指纹。无法确认时，请选择「拒绝」。
           </p>
         )}
 
         <p className="hostkey-hint">
-          {isChanged ? '更新后写入' : '接受后写入'} <code>{current.knownHostsPath}</code>
-          ，与系统 <code>ssh</code> 共用同一份信任记录。
+          {isChanged
+            ? '确认后将替换该地址和端口下同类型的旧密钥。'
+            : '确认后将保存新密钥，保留其他类型的记录。'}
+          系统 SSH 共用 <code>{current.knownHostsPath}</code>。
         </p>
       </div>
     </Modal>

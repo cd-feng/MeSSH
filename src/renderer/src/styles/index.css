@@ -56,14 +56,27 @@ a:hover {
   color: var(--accent-color-strong);
 }
 
-/* 仅在系统材质生效时撤掉实色底图，保留边缘折光。底图与衬底都不参与终端滚动。 */
+/* 底图仅用于不支持系统材质的窗口。曲面光带绘制在独立层，不随终端内容滚动。 */
 #root {
-  background: var(--glass-effects, var(--glass-scene)) var(--glass-sky);
+  background-color: var(--glass-sky);
+  isolation: isolate;
 }
 
-/* 两套标准主题以中性底隔开桌面壁纸，避免原生材质带入色偏。 */
-:root[data-native-material='true']:not([data-theme='light'], [data-theme='dark']) #root {
+#root::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--glass-effects, var(--glass-scene));
+}
+
+:root[data-native-material='true'] #root {
   background-color: transparent;
+}
+
+:root[data-native-material='true'] #root::before {
+  opacity: 0.68;
 }
 
 /* 主题切换时字形和衬底同步生效，避免深浅色过渡途中出现短暂的同色字。 */
@@ -73,6 +86,14 @@ a:hover {
   width: 100%;
   height: 100%;
   overflow: hidden;
+}
+
+/* 每块工作区只铺一次阅读衬底。首页由各自的玻璃卡片承载文字。 */
+.main-content,
+.session-editor,
+.session-manager,
+.file-workspace,
+.file-connecting {
   background: var(--glass-bed);
 }
 
@@ -85,10 +106,60 @@ a:hover {
 /* AntD 的弹窗通过 Portal 挂到 body，必须独立于主窗口衬底。 */
 .ant-modal .ant-modal-content,
 .ant-dropdown .ant-dropdown-menu,
-.ant-popover .ant-popover-inner {
+.ant-popover .ant-popover-inner,
+.ant-select-dropdown.ant-select-dropdown,
+.ant-message .ant-message-notice-content {
   background: var(--glass-sheen) var(--glass-popup);
   box-shadow: var(--glass-polish), var(--shadow-lg);
   backdrop-filter: var(--glass-frost);
+  color: var(--text-primary);
+}
+
+.ant-modal-root .ant-modal-mask {
+  background: var(--glass-scrim);
+}
+
+.ant-modal .ant-modal-content {
+  border-radius: var(--radius-xl);
+}
+
+.ant-modal .ant-modal-content,
+.theme-card,
+.recent-grid .recent-card,
+.home-welcome,
+.session-tools {
+  position: relative;
+}
+
+/* 折射边缘独立于内容与点击区，保留组件本身的焦点环。 */
+.ant-modal .ant-modal-content::before,
+.theme-card::before,
+.recent-grid .recent-card::before,
+.home-welcome::before,
+.session-tools::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  background: var(--glass-edge);
+  mask:
+    linear-gradient(currentColor 0 0) content-box,
+    linear-gradient(currentColor 0 0);
+  mask-composite: exclude;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+:is(.ant-app, .ant-modal)
+  :is(
+    .ant-input-outlined,
+    .ant-input-number-outlined,
+    .ant-select-outlined .ant-select-selector
+  ):not(:focus-within, :hover),
+:is(.ant-app, .ant-modal) .ant-btn-default:not(:disabled):not(:hover) {
+  background-color: var(--glass-control);
+  border-color: var(--glass-seam);
+  box-shadow: inset 0 1px 1px var(--glass-highlight);
 }
 
 .ant-modal .ant-modal-header {

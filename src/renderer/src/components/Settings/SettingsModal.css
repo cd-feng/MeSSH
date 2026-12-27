@@ -41,7 +41,7 @@
   width: 208px;
   padding: 12px 10px;
   border-right: 1px solid var(--glass-seam);
-  background: var(--glass-sidebar);
+  background: var(--glass-sheen) var(--glass-sidebar);
   box-shadow: inset -1px 0 var(--glass-highlight);
   overflow-y: auto;
 }
@@ -243,8 +243,9 @@
 }
 
 .theme-card-preview {
-  height: 54px;
-  padding: 6px;
+  height: 62px;
+  padding: 8px;
+  box-shadow: var(--glass-polish);
 }
 
 .theme-card-meta {
@@ -286,7 +287,7 @@
   align-content: center;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  background: var(--glass-bed);
+  background: var(--glass-sheen) var(--glass-bed);
   box-shadow: var(--glass-polish), var(--shadow-sm);
   white-space: nowrap;
 }

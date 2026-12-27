@@ -10,7 +10,7 @@ export const THEME_LABELS: Record<ThemeMode, string> = {
   light: '浅色模式',
   dark: '深色模式',
   cyberpunk: '赛博朋克',
-  'rose-pine-dawn': '晨曦玫瑰'
+  sakura: '樱花粉'
 }
 
 interface ThemeState {

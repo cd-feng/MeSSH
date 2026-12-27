@@ -3,7 +3,7 @@
   overflow: auto;
   min-width: 0;
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--app-bg) 65%, transparent);
+  background: var(--glass-canvas);
   user-select: none;
 }
 .session-home h1 {
@@ -31,7 +31,18 @@
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  padding: 0 20px clamp(30px, 10vh, 110px);
+  padding: 16px 20px clamp(30px, 9vh, 94px);
+}
+.home-welcome {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  width: min(422px, 100%);
+  padding: clamp(16px, 4vh, 36px) 18px clamp(24px, 5vh, 44px);
+  border-radius: calc(var(--radius-xl) + 8px);
+  background: var(--glass-sheen) var(--glass-card);
+  backdrop-filter: var(--glass-lens);
+  box-shadow: var(--glass-polish), var(--shadow-lg);
 }
 .home-artwork {
   width: 234px;
@@ -56,15 +67,15 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 32px;
+  height: 36px;
   min-width: 108px;
   padding: 0 14px;
-  border: 1px solid var(--border-color);
-  background: var(--content-bg);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-seam);
+  background: var(--glass-sheen) var(--glass-control);
+  border-radius: var(--radius-pill);
   font-size: 13px;
   font-weight: 500;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--glass-polish), var(--shadow-sm);
 }
 .home-actions button:hover {
   border-color: var(--accent-color);
@@ -73,7 +84,10 @@
 .home-actions .home-primary {
   color: var(--text-on-accent);
   border-color: var(--accent-color);
-  background: var(--accent-color);
+  background: var(--brand-gradient);
+  box-shadow:
+    inset 0 1px var(--glass-rim),
+    var(--shadow-sm);
 }
 .home-actions .home-primary:hover {
   color: var(--text-on-accent);
@@ -94,6 +108,9 @@
   justify-content: space-between;
   margin-bottom: 14px;
 }
+.session-home:not(.home-empty) {
+  background: linear-gradient(to bottom, var(--glass-card), transparent 160px) var(--glass-canvas);
+}
 .recent-heading button {
   font-size: 12px;
   color: var(--text-secondary);
@@ -109,7 +126,7 @@
 .recent-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 .recent-grid .recent-card {
   display: grid;
@@ -117,16 +134,46 @@
   align-items: center;
   column-gap: 10px;
   row-gap: 2px;
-  padding: 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-  background: var(--glass-bed);
-  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--glass-sheen) var(--glass-card);
+  backdrop-filter: var(--glass-lens);
+  box-shadow: var(--glass-polish), var(--shadow-md);
   text-align: left;
 }
 .recent-grid .recent-card:hover {
-  border-color: color-mix(in srgb, var(--accent-color) 65%, var(--border-color));
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--glass-polish), var(--shadow-lg);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .recent-card,
+  .home-welcome {
+    /* 在卡片本身解析坐标，否则继承的渐变会一直使用根节点的默认位置。 */
+    --glass-glow: var(
+      --glass-effects,
+      radial-gradient(168px circle at var(--light-at, 50% 0%), var(--glass-glint), transparent 100%)
+    );
+  }
+  .recent-grid .recent-card:hover::before,
+  .home-welcome:hover::before {
+    padding: 1.5px;
+    background-image: var(--glass-glow), var(--glass-edge);
+  }
+  .recent-card::after,
+  .home-welcome::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--glass-glow);
+    opacity: 0;
+    transition: opacity var(--motion-base);
+  }
+  .recent-card:hover::after,
+  .home-welcome:hover::after {
+    opacity: 0.1;
+  }
 }
 .session-emblem {
   display: grid;
@@ -162,7 +209,7 @@
   grid-column: 1/-1;
   margin-top: 9px;
   padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+  border-top: 1px solid var(--glass-seam);
   gap: 7px;
   color: var(--text-secondary);
   font-size: 11px;

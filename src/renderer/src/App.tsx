@@ -18,6 +18,7 @@ import { useTerminalStore } from './stores/terminalStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { refreshConnections, useConnectionStore } from './stores/connectionStore'
 import { shouldPreventRendererReload } from './components/Terminal/terminal-shortcuts'
+import displacement from './assets/glass-displacement.svg?inline'
 import './styles/index.css'
 
 function AppContent(): JSX.Element {
@@ -174,6 +175,34 @@ function AppContent(): JSX.Element {
 
   return (
     <div className="app-layout">
+      {/* 仅折射面板背后的图像，不对文字、图标或终端画布做滤镜处理。 */}
+      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
+        <defs>
+          <filter
+            id="glass-lens"
+            x="0"
+            y="0"
+            width="100%"
+            height="100%"
+            colorInterpolationFilters="sRGB"
+          >
+            <feImage
+              href={displacement}
+              width="100%"
+              height="100%"
+              preserveAspectRatio="none"
+              result="lens"
+            />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="lens"
+              scale="32"
+              xChannelSelector="R"
+              yChannelSelector="G"
+            />
+          </filter>
+        </defs>
+      </svg>
       <AppHeader
         title={title}
         main={role === 'main'}

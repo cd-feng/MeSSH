@@ -25,21 +25,8 @@ import {
   trustHostKey,
   type HostKeyLookup
 } from './known-hosts'
-
-/** 呈现给用户的确认信息 */
-export interface HostKeyPromptInfo {
-  host: string
-  port: number
-  keyType: string
-  /** `SHA256:` 开头的指纹，与 `ssh-keygen -lf` 一致 */
-  fingerprint: string
-  status: 'unknown' | 'changed'
-  /** `changed` 时给出已记录的旧指纹 */
-  previousFingerprint?: string
-  knownHostsPath: string
-}
-
-export type HostKeyDecision = 'accept' | 'reject'
+import type { HostKeyDecision, HostKeyPromptInfo } from '../../shared/host-key'
+export type { HostKeyDecision, HostKeyPromptInfo } from '../../shared/host-key'
 
 export interface VerifyHostKeyInput {
   /** 允许注入，便于测试使用临时文件 */
@@ -94,6 +81,7 @@ export async function verifyHostKey(input: VerifyHostKeyInput): Promise<VerifyHo
     keyType,
     fingerprint,
     status: lookup.status,
+    previousKeyType: lookup.previousKeyType,
     previousFingerprint: lookup.previousKeyBase64
       ? fingerprintSha256(lookup.previousKeyBase64)
       : undefined,
@@ -105,7 +93,13 @@ export async function verifyHostKey(input: VerifyHostKeyInput): Promise<VerifyHo
   }
 
   try {
-    await trustHostKey(knownHostsPath, host, port, keyType, keyBase64)
+    const result = await trustHostKey(knownHostsPath, host, port, keyType, keyBase64, lookup)
+    if (result === 'revoked') {
+      return { permitted: false, reason: `${host} 的主机密钥已被标记为 @revoked，拒绝连接` }
+    }
+    if (result === 'conflict') {
+      return { permitted: false, reason: '核对期间本地记录已变更，请重新连接并核对指纹。' }
+    }
   } catch (err) {
     const saveError = (err as Error).message
     warn?.(`写入 known_hosts 失败，本次仍按用户选择放行：${saveError}`)
