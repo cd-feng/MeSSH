@@ -1,4 +1,21 @@
 import { randomUUID } from 'node:crypto'
+import { open } from 'node:fs/promises'
+
+/** 仅在实际上传前由本机检查文件头，避免无扩展名或改名的私钥被作为普通附件传走。 */
+export async function canTransferAttachment(path: string, size: number): Promise<boolean> {
+  const file = await open(path, 'r')
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile() || stat.size !== size) return false
+    const header = Buffer.alloc(4096)
+    const { bytesRead } = await file.read(header, 0, header.length, 0)
+    return !/-----\s*BEGIN [^-]*PRIVATE KEY\s*-----|PuTTY-User-Key-File-\d+:|BEGIN SSH2 ENCRYPTED PRIVATE KEY/i.test(
+      header.toString('latin1', 0, bytesRead)
+    )
+  } finally {
+    await file.close()
+  }
+}
 
 export type TransferOutcome = 'ok' | 'failed' | 'partial' | 'cancelled' | 'unknown'
 export interface Transfer {

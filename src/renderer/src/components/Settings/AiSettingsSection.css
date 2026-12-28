@@ -1,6 +1,6 @@
 /* 适配 AI 配置区高度；900×600 窗口仍可看到保存、取消和待确认项。 */
 .settings-layout:has(.ai-settings) {
-  height: clamp(320px, calc(100vh - 190px), 460px);
+  height: clamp(320px, calc(100vh - 190px), 530px);
 }
 .settings-content:has(.ai-settings) {
   padding: 18px 22px;
@@ -76,6 +76,37 @@
 }
 .ai-settings-commands .ant-btn-link {
   height: 28px;
+}
+.ai-settings-retries .ant-input-number {
+  width: 72px;
+  flex-shrink: 0;
+}
+.ai-settings-retries > span,
+.ai-settings-hint {
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+.ai-settings-hint {
+  margin: -5px 0 0 78px;
+}
+.ai-query-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.ai-query-option code {
+  flex: 0 0 68px;
+  font-family: 'MeSSH JetBrains Mono', var(--font-mono);
+  color: var(--accent-color);
+}
+.ai-query-popup.ant-select-dropdown .ant-select-item-option-selected {
+  background: var(--active-bg);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.ai-query-popup.ant-select-dropdown .ant-select-item-option-active {
+  background: var(--hover-bg);
 }
 .ai-settings-warning,
 .ai-settings-result {

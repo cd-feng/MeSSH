@@ -3,6 +3,7 @@ import {
   AI_MODES,
   AI_REASONING,
   DEFAULT_AI_CONFIG,
+  isStreamRetryCount,
   type AiAttachmentView,
   type AiAuditEntry,
   type AiConfig,
@@ -15,7 +16,12 @@ import {
 } from '../../shared/ai'
 import { normalizePiBaseUrl } from '../ai/pi-adapter'
 import { DEFAULT_PROTOCOL, isAiProtocol, sameApiKeyScope } from '../../shared/ai-protocol'
-import { DEFAULT_AI_CONFIRM_COMMANDS, normalizeConfirmCommands } from '../../shared/ai-commands'
+import {
+  DEFAULT_AI_CONFIRM_COMMANDS,
+  DEFAULT_AI_READ_ONLY_COMMANDS,
+  normalizeConfirmCommands,
+  normalizeReadOnlyCommands
+} from '../../shared/ai-commands'
 import { transaction } from './store-database'
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000
@@ -142,6 +148,16 @@ function parseStoredConfirmCommands(value: unknown): string[] {
   return [...DEFAULT_AI_CONFIRM_COMMANDS]
 }
 
+/** 配置损坏时不自动扩大只读权限。新库和旧库新增列的默认值由建表语句提供。 */
+function storedReadOnlyCommands(value: SQLOutputValue): AiConfig['readOnlyCommands'] {
+  try {
+    if (typeof value === 'string') return normalizeReadOnlyCommands(JSON.parse(value)) ?? []
+  } catch {
+    console.warn('[AI] 只读命令列表无法解析，已停用终端查询命令')
+  }
+  return []
+}
+
 /** 逐个挑选字段，尤其不能把 UI 的 apiKey、hasKey 或 revision 带入配置返回值。 */
 function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boolean): AiConfig {
   if (!input || !Number.isSafeInteger(input.revision) || input.revision !== saved.revision) {
@@ -155,6 +171,14 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
       ? [...saved.confirmCommands]
       : normalizeConfirmCommands(input.confirmCommands)
   if (!confirmCommands) throw new Error('受限命令格式无效，请仅填写命令名称')
+  const readOnlyCommands =
+    input.readOnlyCommands === undefined
+      ? [...saved.readOnlyCommands]
+      : normalizeReadOnlyCommands(input.readOnlyCommands)
+  if (!readOnlyCommands) throw new Error('只读命令列表无效')
+  const streamRetries =
+    input.streamRetries === undefined ? saved.streamRetries : input.streamRetries
+  if (!isStreamRetryCount(streamRetries)) throw new Error('自动重试次数无效')
   if (
     typeof enabled !== 'boolean' ||
     typeof allowInsecureHttp !== 'boolean' ||
@@ -211,6 +235,8 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
     reasoning,
     mode,
     confirmCommands,
+    readOnlyCommands,
+    streamRetries,
     auth,
     allowInsecureHttp
   }
@@ -232,12 +258,18 @@ export class AiStore {
     const row = this.db
       .prepare(
         `
-      SELECT enabled, protocol, base_url, model, reasoning, mode, confirm_commands, auth, allow_insecure_http,
+      SELECT enabled, protocol, base_url, model, reasoning, mode, confirm_commands, read_only_commands,
+        stream_retries, auth, allow_insecure_http,
         api_key IS NOT NULL AS has_key, revision FROM ai_config WHERE id=1
     `
       )
       .get()
-    if (!row) return { ...DEFAULT_AI_CONFIG, confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS] }
+    if (!row)
+      return {
+        ...DEFAULT_AI_CONFIG,
+        confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS],
+        readOnlyCommands: [...DEFAULT_AI_READ_ONLY_COMMANDS]
+      }
     if (!isAiProtocol(row.protocol)) throw new Error('不支持此 AI 接口协议')
     return {
       protocol: row.protocol,
@@ -247,6 +279,8 @@ export class AiStore {
       reasoning: row.reasoning as AiConfig['reasoning'],
       mode: normalizeStoredMode(row.mode),
       confirmCommands: parseStoredConfirmCommands(row.confirm_commands),
+      readOnlyCommands: storedReadOnlyCommands(row.read_only_commands),
+      streamRetries: isStreamRetryCount(row.stream_retries) ? row.stream_retries : 0,
       auth: row.auth as AiConfig['auth'],
       allowInsecureHttp: Boolean(row.allow_insecure_http),
       hasKey: Boolean(row.has_key),
@@ -302,11 +336,13 @@ export class AiStore {
         .prepare(
           `
         INSERT INTO ai_config
-          (id,enabled,protocol,base_url,model,reasoning,mode,confirm_commands,auth,allow_insecure_http,api_key,revision)
-        VALUES (1,?,?,?,?,?,?,?,?,?,?,?)
+          (id,enabled,protocol,base_url,model,reasoning,mode,confirm_commands,read_only_commands,
+           stream_retries,auth,allow_insecure_http,api_key,revision)
+        VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
           enabled=excluded.enabled,protocol=excluded.protocol,base_url=excluded.base_url,model=excluded.model,
           reasoning=excluded.reasoning,mode=excluded.mode,confirm_commands=excluded.confirm_commands,auth=excluded.auth,
+          read_only_commands=excluded.read_only_commands,stream_retries=excluded.stream_retries,
           allow_insecure_http=excluded.allow_insecure_http,
           api_key=CASE WHEN ? THEN ai_config.api_key ELSE excluded.api_key END,
           revision=excluded.revision
@@ -320,6 +356,8 @@ export class AiStore {
           config.reasoning,
           config.mode,
           JSON.stringify(config.confirmCommands),
+          JSON.stringify(config.readOnlyCommands),
+          config.streamRetries,
           config.auth,
           Number(config.allowInsecureHttp),
           encrypted,

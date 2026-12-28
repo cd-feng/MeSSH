@@ -1,6 +1,15 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentTool, ThinkingLevel } from '@earendil-works/pi-agent-core'
-import type { Context, Message, Model, Tool } from '@earendil-works/pi-ai'
+import type {
+  AssistantMessageEvent,
+  AssistantMessageEventStream,
+  Context,
+  Message,
+  Model,
+  Tool
+} from '@earendil-works/pi-ai'
+import { DEFAULT_STREAM_RETRIES, isStreamRetryCount } from '../../shared/ai'
 import { aiEndpoint, DEFAULT_PROTOCOL, type AiProtocol } from '../../shared/ai-protocol'
 import {
   authHeaders,
@@ -18,6 +27,7 @@ export interface PiConfig {
   apiKey?: string
   reasoning?: 'default' | ThinkingLevel
   allowInsecureHttp?: boolean
+  streamRetries?: number
 }
 
 export interface PiTool {
@@ -60,11 +70,12 @@ export interface PiRunOptions {
   showTool?: (name: string) => boolean
   onText?: (delta: string) => void
   onThinking?: (update: ThinkingUpdate) => void
+  onRetry?: (attempt: number, limit: number) => void
   beforeTurn?: (signal: AbortSignal) => Promise<void>
   signal?: AbortSignal
   maxTurns?: number
   maxToolCalls?: number
-  /** 每次模型请求的时间上限，不包含等待用户或工具执行的时间。 */
+  /** 每次模型请求的静默超时，不包含等待用户或工具执行的时间。 */
   timeoutMs?: number
 }
 
@@ -94,13 +105,17 @@ const messages = {
   LIMIT: '本次任务达到调用上限，已停止执行',
   RESPONSE: '模型未返回完整的流式响应，请检查接口协议',
   NETWORK: '无法连接 AI 服务，请检查接口地址和网络',
+  INTERRUPTED: '模型响应流中断，请检查网络或模型服务',
   REDIRECT: 'AI 接口重定向已阻止，请直接填写最终服务地址',
   REQUEST: '模型服务拒绝了请求，请检查模型 ID 和接口兼容性'
 }
 
 export class PiError extends Error {
-  constructor(readonly code: keyof typeof messages) {
-    super(messages[code])
+  constructor(
+    readonly code: keyof typeof messages,
+    retries = 0
+  ) {
+    super(retries ? `已重试 ${retries} 次，${messages[code]}` : messages[code])
     this.name = code === 'ABORTED' ? 'AbortError' : 'PiError'
   }
 }
@@ -322,17 +337,116 @@ function transcript(options: PiRunOptions, model: Model<AiProtocol>): Message[] 
   })
 }
 
+/** 区分连接中断和模型主动拒绝、参数错误、内容截断等不可重试的响应。 */
+function streamFailure(status: number | undefined, detail = ''): PiError {
+  if (status === undefined) return new PiError('CONFIG')
+  if (status === 0 || [408, 500, 502, 503, 504].includes(status)) return new PiError('NETWORK')
+  if (status < 200 || status >= 300) return responseError(status, detail)
+  if (
+    /stream ended (?:before|without)|network_error|network error|connection (?:error|closed|reset|lost)|socket hang up|other side closed|terminated|premature close|unexpected (?:eof|end of stream)|fetch failed|ECONNRESET|ETIMEDOUT|UND_ERR_(?:SOCKET|BODY_TIMEOUT)/i.test(
+      detail
+    )
+  )
+    return new PiError('INTERRUPTED')
+  return new PiError('RESPONSE')
+}
+
+type StartStream = (signal: AbortSignal, send: typeof fetch) => AssistantMessageEventStream
+
+/** 每次尝试独占超时、流式脱敏和思考块状态，失败的工具参数永远不交给 Agent。 */
+async function readAttempt(
+  options: PiRunOptions,
+  model: Model<AiProtocol>,
+  signal: AbortSignal,
+  start: StartStream
+): Promise<Extract<AssistantMessageEvent, { type: 'done' }>> {
+  const { apiKey } = options.config
+  const write = textStream(apiKey, options.onText)
+  const thinkingStreams = new Map<number, ReturnType<typeof textStream>>()
+  const timeoutMs = options.timeoutMs ?? 120_000
+  const idle = new AbortController()
+  const timer = timeoutMs > 0 ? setTimeout(() => idle.abort(), timeoutMs) : undefined
+  const combined = AbortSignal.any([signal, idle.signal])
+  let status: number | undefined
+  try {
+    const stream = start(combined, async (url, init) => {
+      // 只发送协议指定的请求头，避免 SDK 引入环境身份或把密钥转发到重定向目标。
+      const request = new Request(url, init)
+      const destination = buildApiRequest(
+        new URL(request.url),
+        model.api,
+        model.baseUrl,
+        model.id,
+        apiKey,
+        request.headers
+      )
+      if (!destination || request.method !== 'POST') throw new PiError('CONFIG')
+      const body = await request.arrayBuffer()
+      status = 0
+      const response = await fetch(destination.url, {
+        method: 'POST',
+        body,
+        signal: AbortSignal.any([request.signal, combined]),
+        headers: destination.headers,
+        redirect: 'manual'
+      })
+      status = response.status
+      return response
+    })
+    for await (const part of stream) {
+      if (signal.aborted) throw new PiError('ABORTED')
+      if (idle.signal.aborted) throw new PiError('TIMEOUT')
+      timer?.refresh()
+      if (part.type === 'error') throw streamFailure(status, part.error.errorMessage)
+      if (part.type === 'done') {
+        if (part.reason === 'length') throw new PiError('RESPONSE')
+        write('', true)
+        return part
+      }
+      if (part.type === 'text_delta') {
+        write(part.delta)
+      } else if (
+        options.onThinking &&
+        (part.type === 'thinking_delta' || part.type === 'thinking_end')
+      ) {
+        const index = part.contentIndex
+        const block = part.partial.content[index]
+        const visible = block?.type === 'thinking' && !block.redacted
+        if (part.type === 'thinking_end') {
+          thinkingStreams.delete(index)
+          const content = visible && typeof part.content === 'string' ? part.content : ''
+          options.onThinking({ index, content: redact(content, apiKey) })
+        } else if (visible && typeof part.delta === 'string' && part.delta) {
+          let writer = thinkingStreams.get(index)
+          if (!writer) {
+            writer = textStream(apiKey, (delta) => options.onThinking?.({ index, delta }))
+            thinkingStreams.set(index, writer)
+          }
+          writer(part.delta)
+        }
+      }
+    }
+    throw new PiError('INTERRUPTED')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   if (options.signal?.aborted) throw new PiError('ABORTED')
   // 本轮的地址、模型和鉴权一起快照。等待本机交互期间修改配置不应影响正在运行的请求。
   const config = { ...options.config }
-  const { tools = [], maxTurns = 100, maxToolCalls = 200, timeoutMs = 0 } = options
+  const { tools = [], maxTurns = 100, maxToolCalls = 200 } = options
+  const limit = config.streamRetries ?? DEFAULT_STREAM_RETRIES
+  if (!isStreamRetryCount(limit)) throw new PiError('CONFIG')
   const model = await makeModel(config)
-  const [{ Agent }, { createModels, createProvider }, api] = await Promise.all([
-    import('@earendil-works/pi-agent-core'),
-    import('@earendil-works/pi-ai/models'),
-    protocolStreams(model.api)
-  ])
+  const [{ Agent }, { createModels, createProvider }, { createAssistantMessageEventStream }, api] =
+    await Promise.all([
+      import('@earendil-works/pi-agent-core'),
+      import('@earendil-works/pi-ai/models'),
+      import('@earendil-works/pi-ai/utils/event-stream'),
+      protocolStreams(model.api)
+    ])
   if (options.signal?.aborted) throw new PiError('ABORTED')
   const models = createModels()
   // SDK 需要非空占位符。真实鉴权只在下方 fetch 注入，不读取 provider 环境变量。
@@ -349,24 +463,8 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   )
   let turns = 0
   let toolCalls = 0
-  let status = 0
-  let idleAbort: AbortController | undefined
-  let idleTimer: NodeJS.Timeout | undefined
   let failure: PiError | undefined
-  const clearIdle = (): void => {
-    if (idleTimer) clearTimeout(idleTimer)
-    idleTimer = undefined
-  }
-  const touchIdle = (): void => {
-    if (!timeoutMs || timeoutMs <= 0 || !idleAbort || idleAbort.signal.aborted) return
-    clearIdle()
-    const current = idleAbort
-    idleTimer = setTimeout(() => current.abort(), timeoutMs)
-  }
   const seen = new Set<string>()
-  const write = textStream(config.apiKey, options.onText)
-  // 各块独立过滤跨片段的 API Key，签名、加密载荷和已遮蔽的内容不传给界面。
-  const thinkingStreams = new Map<number, ReturnType<typeof textStream>>()
   const agentTools: AgentTool[] = tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
@@ -396,49 +494,42 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     streamFn: async (current, context, opts) => {
       if (++turns > maxTurns) throw (failure = new PiError('LIMIT'))
       const signal = opts?.signal ?? new AbortController().signal
-      await options.beforeTurn?.(signal)
-      thinkingStreams.clear()
-      signal.throwIfAborted()
-      clearIdle()
-      idleAbort = timeoutMs > 0 ? new AbortController() : undefined
-      touchIdle()
-      status = 0
-      return models.streamSimple(current, modelContext(context, tools), {
-        ...opts,
-        signal: idleAbort ? AbortSignal.any([idleAbort.signal, signal]) : signal,
-        maxRetries: 0,
-        env: {
-          AZURE_OPENAI_BASE_URL: model.baseUrl,
-          AZURE_OPENAI_API_VERSION: 'v1',
-          AZURE_OPENAI_DEPLOYMENT_NAME_MAP: ' '
-        },
-        cacheRetention: 'none',
-        // 旧版 Claude 默认的 medium 与 high 都可能被 8192 上限截为 7168。
-        thinkingBudgets: model.api === 'anthropic-messages' ? { medium: 4096 } : undefined,
-        onPayload: (payload) => preparePayload(payload, config.apiKey, options.showTool),
-        fetch: async (url, init) => {
-          // 仅发送显式选择的请求头，避免兼容 SDK 引入全局组织、项目或密钥。
-          const request = new Request(url, init)
-          const destination = buildApiRequest(
-            new URL(request.url),
-            model.api,
-            model.baseUrl,
-            model.id,
-            config.apiKey,
-            request.headers
-          )
-          if (!destination || request.method !== 'POST') throw (failure = new PiError('CONFIG'))
-          const response = await fetch(destination.url, {
-            method: 'POST',
-            body: await request.arrayBuffer(),
-            signal: request.signal,
-            headers: destination.headers,
-            redirect: 'manual'
-          })
-          status = response.status
-          return response
+      const snapshot = modelContext(context, tools)
+      const start: StartStream = (requestSignal, send) =>
+        models.streamSimple(current, snapshot, {
+          ...opts,
+          signal: requestSignal,
+          maxRetries: 0,
+          env: {
+            AZURE_OPENAI_BASE_URL: model.baseUrl,
+            AZURE_OPENAI_API_VERSION: 'v1',
+            AZURE_OPENAI_DEPLOYMENT_NAME_MAP: ' '
+          },
+          cacheRetention: 'none',
+          // 旧版 Claude 默认的 medium 与 high 都可能被 8192 上限截为 7168。
+          thinkingBudgets: model.api === 'anthropic-messages' ? { medium: 4096 } : undefined,
+          onPayload: (payload) => preparePayload(payload, config.apiKey, options.showTool),
+          fetch: send
+        })
+      // 只重试当前模型轮次，保留前面已经执行的工具结果。界面实时接收增量，
+      // Agent 只接收一次完整响应，避免部分工具调用进入执行队列。
+      for (let attempt = 0; ; attempt++) {
+        await options.beforeTurn?.(signal)
+        signal.throwIfAborted()
+        try {
+          const done = await readAttempt({ ...options, config }, model, signal, start)
+          const result = createAssistantMessageEventStream()
+          result.push(done)
+          return result
+        } catch (error) {
+          if (signal.aborted || options.signal?.aborted) throw new PiError('ABORTED')
+          const issue = error instanceof PiError ? error : new PiError('RESPONSE')
+          if (!['NETWORK', 'INTERRUPTED', 'TIMEOUT'].includes(issue.code) || attempt >= limit)
+            throw (failure = new PiError(issue.code, attempt))
+          options.onRetry?.(attempt + 1, limit)
+          await delay(Math.min(1000 * 2 ** attempt, 8000), undefined, { signal })
         }
-      })
+      }
     },
     beforeToolCall: async ({ toolCall, args }) => {
       // Pi 会自动转换类型，需确保下游看到的是完整、未经转换的参数。
@@ -457,42 +548,10 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   const abort = (): void => agent.abort()
   const unsubscribe = agent.subscribe((event) => {
     if (options.signal?.aborted || failure) return
-    if (event.type === 'message_start') touchIdle()
-    if (event.type === 'message_update') {
-      touchIdle()
-      const part = event.assistantMessageEvent
-      if (part.type === 'text_delta') {
-        write(part.delta)
-      } else if (
-        options.onThinking &&
-        (part.type === 'thinking_delta' || part.type === 'thinking_end')
-      ) {
-        const index = part.contentIndex
-        const block = part.partial.content[index]
-        const visible = block?.type === 'thinking' && !block.redacted
-        if (part.type === 'thinking_end') {
-          thinkingStreams.delete(index)
-          const content = visible && typeof part.content === 'string' ? part.content : ''
-          options.onThinking({ index, content: redact(content, config.apiKey) })
-        } else if (visible && typeof part.delta === 'string' && part.delta) {
-          let stream = thinkingStreams.get(index)
-          if (!stream) {
-            stream = textStream(config.apiKey, (delta) => options.onThinking?.({ index, delta }))
-            thinkingStreams.set(index, stream)
-          }
-          stream(part.delta)
-        }
-      }
-    }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
-      const timedOut = idleAbort?.signal.aborted === true
-      clearIdle()
-      idleAbort = undefined
       const msg = event.message
-      if (timedOut) failure = new PiError('TIMEOUT')
-      else if (msg.stopReason === 'error' || msg.stopReason === 'aborted') {
-        failure = status === 200 ? new PiError('RESPONSE') : responseError(status, msg.errorMessage)
-      } else if (msg.stopReason === 'length') failure = new PiError('RESPONSE')
+      if (msg.stopReason === 'error' || msg.stopReason === 'aborted' || msg.stopReason === 'length')
+        failure = new PiError('RESPONSE')
       for (const call of msg.content) {
         if (call.type !== 'toolCall') continue
         if (++toolCalls > maxToolCalls) failure = new PiError('LIMIT')
@@ -506,7 +565,6 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
         seen.add(call.id)
       }
       if (failure) agent.abort()
-      else write('', true)
     }
     if (event.type === 'tool_execution_end' && event.isError) {
       failure = new PiError('TOOLS')
@@ -525,7 +583,6 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     if (!text.trim()) throw new PiError('RESPONSE')
     return { text: redact(text, config.apiKey), turns, toolCalls }
   } finally {
-    clearIdle()
     unsubscribe()
     options.signal?.removeEventListener('abort', abort)
   }

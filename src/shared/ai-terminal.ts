@@ -82,6 +82,7 @@ export interface AiTerminalUiResult {
   viewportLine?: number
   sensitive?: boolean
   inputRequired?: boolean
+  atShellPrompt?: boolean
   gpu?: string
   network?: { scope: 'application'; rxSpeed: number; txSpeed: number }
 }

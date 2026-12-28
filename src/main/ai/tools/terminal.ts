@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AiApproval, AiTab } from '../../../shared/ai'
 import type { AiTerminalUiCommand, AiTerminalUiResult } from '../../../shared/ai-terminal'
-import { matchRestrictedCommands } from '../../../shared/ai-commands'
+import { reviewTerminalCommand } from '../../../shared/ai-commands'
 import type { ConnectionSummary, ConnectResult } from '../../../shared/store'
 import type { SSHService } from '../../services/ssh.service'
 import {
@@ -10,9 +10,17 @@ import {
   type TerminalCommandOptions,
   type TerminalCommandResult
 } from '../../services/terminal-commands'
-import { cleanText, MAX_SHARED_BYTES, redactSecrets, shareText } from '../privacy'
+import {
+  cleanText,
+  MAX_SHARED_BYTES,
+  redactSecrets,
+  referencesCredentialFile,
+  shareText
+} from '../privacy'
+import { readOnlyCommandIssue } from '../read-only-command'
 import {
   choice,
+  denied,
   fail,
   flag,
   integer,
@@ -25,6 +33,17 @@ import {
 } from './registry'
 
 const KEY_NAMES = Object.keys(TERMINAL_KEY_SEQUENCES)
+
+function separateCommand(matched: string[]): ActionResult {
+  const reason = matched.length ? '涉及受限命令 ' + matched.join('、') : '无法可靠核对脚本中的操作'
+  return {
+    status: 'denied',
+    errorCode: 'SEPARATE_COMMAND_REQUIRED',
+    summary:
+      reason +
+      '，整条输入未发送。请拆开查询与操作，受限命令必须使用 terminal.run 单独提交，使用明确的参数并逐条等待用户确认。'
+  }
+}
 
 const purposeField = {
   ...str(240),
@@ -74,7 +93,8 @@ export interface TerminalToolAccess {
     target: ConnectionSummary,
     sessionId: string,
     signal: AbortSignal,
-    progress: (status: string) => void
+    progress: (status: string) => void,
+    suggestedKeyId?: string
   ) => Promise<ConnectResult>
 }
 
@@ -348,7 +368,7 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
 
       run: {
         title: '执行终端命令',
-        access: 'write',
+        access: 'query',
         fields: {
           tabId: str(128),
           command: str(4096),
@@ -358,9 +378,20 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
         required: ['command'],
         run: async (ctx, args) => {
           const command = String(args.command)
-          if (!isTerminalCommand(command) || redactSecrets(command) !== command) {
+          if (
+            !isTerminalCommand(command) ||
+            redactSecrets(command) !== command ||
+            referencesCredentialFile(command)
+          ) {
             return fail('命令格式无效或包含敏感凭据，已拒绝执行。', 'INVALID_ARGUMENT')
           }
+          const readOnly = ctx.mode === 'readonly'
+          if (readOnly) {
+            const issue = readOnlyCommandIssue(command, ctx.readOnlyCommands)
+            if (issue) return denied(issue)
+          }
+          const review = reviewTerminalCommand(command, ctx.confirmCommands)
+          if (review.decision === 'separate') return separateCommand(review.matched)
           const resolved = await resolveTab(ctx, args.tabId, true)
           if ('error' in resolved) return resolved.error
           const { tab } = resolved
@@ -372,9 +403,12 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           if (!tab.active) {
             await ctx.ui({ type: 'activate', tabId: tab.id })
           }
-          const status = await queryTerminalUi(ctx, tab, { action: 'status' })
+          let status = await queryTerminalUi(ctx, tab, { action: 'status' })
           if (!status.ok) return fail('无法确认终端状态，请重新选择目标。', 'BINDING_EXPIRED')
-          if (status.sensitive || status.inputRequired) return runCommand(ctx, tab, label, null)
+          if (status.sensitive || status.inputRequired)
+            return readOnly
+              ? denied('终端正在等待人工输入，只读模式不会向此提示发送命令。')
+              : runCommand(ctx, tab, label, null)
           if (status.buffer === 'alternate') {
             return fail(
               '当前终端正运行全屏交互程序（如 htop/vim/less）。请先用 terminal.read 查看画面，或用 terminal.send 发送退出键（如 q 或 Ctrl+C）。',
@@ -382,23 +416,39 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
               { tabId: tab.id, buffer: 'alternate' }
             )
           }
-          const restricted = matchRestrictedCommands(command, ctx.confirmCommands)
-          if (restricted.length) {
+          const guarded = readOnly || ctx.confirmCommands.length > 0
+          if (guarded && (live.pendingInput || !status.active || !status.atShellPrompt)) {
+            return denied('请先让目标终端回到空闲的 Shell 提示符，不能在已有输入后追加命令。')
+          }
+          if (review.decision === 'confirm') {
             await ctx.ask(
               {
                 kind: 'approve',
                 title: '受限命令确认',
                 description: label,
-                command: commandPreview(command, restricted, args.purpose),
+                command: commandPreview(command, review.matched, args.purpose),
                 confirmText: '确认执行'
               },
               { forceConfirm: true }
             )
             // 确认框打开期间用户可能在终端启动了交互程序，发送前重新核对原会话。
-            const current = await queryTerminalUi(ctx, tab, { action: 'status' })
-            if (!current.ok || !current.active || current.buffer === 'alternate')
+            status = await queryTerminalUi(ctx, tab, { action: 'status' })
+            if (!status.ok || !status.active || status.buffer === 'alternate')
               return fail('终端状态已变化，请重新确认目标。', 'BINDING_EXPIRED')
-            if (current.sensitive || current.inputRequired) return runCommand(ctx, tab, label, null)
+          }
+          if (guarded) {
+            const latest = service.describeSession(tab.sessionId)
+            if (
+              !latest?.shellReady ||
+              latest.pendingInput ||
+              latest.inputRevision !== live.inputRevision ||
+              !status.active ||
+              !status.atShellPrompt ||
+              status.sensitive ||
+              status.inputRequired
+            ) {
+              return denied('核对期间目标终端或输入已变化，命令未发送。请重新检查目标。')
+            }
           }
           return runCommand(
             ctx,
@@ -428,9 +478,15 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           }
           if (hasText) {
             const text = String(args.text)
-            if (!isTerminalCommand(text) || redactSecrets(text) !== text) {
+            if (
+              !isTerminalCommand(text) ||
+              redactSecrets(text) !== text ||
+              referencesCredentialFile(text)
+            ) {
               return fail('文本格式无效或包含敏感凭据，已拒绝发送。', 'INVALID_ARGUMENT')
             }
+            const review = reviewTerminalCommand(text, ctx.confirmCommands)
+            if (review.decision !== 'allow') return separateCommand(review.matched)
           }
           const resolved = await resolveTab(ctx, args.tabId, true)
           if ('error' in resolved) return resolved.error
@@ -449,31 +505,34 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           if ((before.sensitive || before.inputRequired) && !allowOnSensitive) {
             return runCommand(ctx, tab, label, null)
           }
-          if (hasText) {
-            const restricted = matchRestrictedCommands(String(args.text), ctx.confirmCommands)
-            if (restricted.length) {
-              await ctx.ask(
-                {
-                  kind: 'approve',
-                  title: '确认填入命令',
-                  description: label,
-                  command: commandPreview(String(args.text), restricted, args.purpose),
-                  confirmText: '确认填入'
-                },
-                { forceConfirm: true }
+          if (ctx.confirmCommands.length) {
+            // 分次填入和历史补全都可能改变最终提交的命令，不能只校验最后一段文本。
+            const latest = service.describeSession(tab.sessionId)
+            if (
+              !latest?.shellReady ||
+              !before.active ||
+              latest.inputRevision !== live.inputRevision
+            )
+              return denied('目标终端已变化，请重新检查。')
+            if (hasText && (latest.pendingInput || !before.atShellPrompt))
+              return denied(
+                '不能在已有输入或交互程序中拼接命令，请将完整命令通过 terminal.run 单独提交。'
               )
-              const current = await queryTerminalUi(ctx, tab, { action: 'status' })
-              if (!current.ok || !current.active || current.buffer !== before.buffer)
-                return fail('终端状态已变化，请重新确认目标。', 'BINDING_EXPIRED')
-              if (current.sensitive || current.inputRequired)
-                return runCommand(ctx, tab, label, null)
-            }
+            if (
+              hasKey &&
+              before.buffer !== 'alternate' &&
+              ['Enter', 'Ctrl+D', 'Ctrl+R', 'Tab'].includes(String(args.key))
+            )
+              return denied(
+                '不能通过按键提交或补全终端命令，请通过 terminal.run 单独提交完整命令。'
+              )
           }
           const sent = hasKey
             ? service.sendTerminalKey(
                 tab.sessionId,
                 String(args.key),
-                typeof args.repeat === 'number' ? args.repeat : 1
+                typeof args.repeat === 'number' ? args.repeat : 1,
+                before.buffer === 'alternate'
               )
             : service.sendTerminalText(tab.sessionId, String(args.text))
           if (!sent) return fail('发送失败，请检查终端连接状态。', 'INPUT_REJECTED')
@@ -495,6 +554,11 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
         access: 'write',
         fields: {
           connectionId: str(128),
+          keyId: {
+            ...str(128),
+            description:
+              '仅当用户指定密钥时填写 app.list_keys 返回的 ID，在本机登录框预选，需用户确认。'
+          },
           focus: flag
         },
         required: ['connectionId'],
@@ -505,16 +569,19 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           const tabId = randomUUID()
           const label = `${cleanText(target.name || target.host)} · ${formatDestination(target)}`
           ctx.progress('正在建立 SSH 连接', label)
-          const loginResult = await access.login(target, sessionId, ctx.signal, (line) => {
-            if (!ctx.signal.aborted) ctx.progress(line, label)
-          })
+          const loginResult = await access.login(
+            target,
+            sessionId,
+            ctx.signal,
+            (line) => {
+              if (!ctx.signal.aborted) ctx.progress(line, label)
+            },
+            typeof args.keyId === 'string' ? args.keyId : undefined
+          )
           if (!loginResult.success) {
             return loginResult.cancelled
               ? { status: 'cancelled', summary: '已取消连接' }
-              : {
-                  ...fail('SSH 连接未完成，请检查网络或认证信息。', 'LOGIN_FAILED'),
-                  detail: loginResult.error
-                }
+              : fail('SSH 连接未完成，请检查网络或认证信息。', 'LOGIN_FAILED')
           }
           let attached = false
           try {

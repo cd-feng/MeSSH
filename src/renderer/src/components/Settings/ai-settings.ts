@@ -6,9 +6,11 @@ import type {
   AiReasoning
 } from '../../../../shared/ai'
 import { aiEndpoint, sameApiKeyScope } from '../../../../shared/ai-protocol'
+import { isStreamRetryCount, MAX_STREAM_RETRIES } from '../../../../shared/ai'
 import {
   isValidConfirmCommand,
   MAX_CONFIRM_COMMANDS,
+  normalizeReadOnlyCommands,
   normalizeConfirmCommands
 } from '../../../../shared/ai-commands'
 
@@ -29,6 +31,8 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
     reasoning,
     mode,
     confirmCommands,
+    readOnlyCommands,
+    streamRetries,
     allowInsecureHttp,
     revision
   } = saved
@@ -43,6 +47,8 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
       reasoning,
       mode,
       confirmCommands: [...confirmCommands],
+      readOnlyCommands: [...readOnlyCommands],
+      streamRetries,
       allowInsecureHttp,
       revision
     }
@@ -85,19 +91,21 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
 }
 
 export function aiChanged({ saved, value }: AiDraft): boolean {
-  const fields: Exclude<keyof AiConfig, 'confirmCommands'>[] = [
+  const fields: Exclude<keyof AiConfig, 'confirmCommands' | 'readOnlyCommands'>[] = [
     'enabled',
     'protocol',
     'baseUrl',
     'model',
     'reasoning',
     'mode',
+    'streamRetries',
     'auth',
     'allowInsecureHttp'
   ]
   return (
     fields.some((key) => saved[key] !== value[key]) ||
     !sameStringList(saved.confirmCommands, value.confirmCommands) ||
+    !sameStringList(saved.readOnlyCommands, value.readOnlyCommands) ||
     value.apiKey !== undefined
   )
 }
@@ -155,6 +163,9 @@ export function aiIssue(draft: AiDraft, purpose: 'save' | 'test' | 'list'): stri
   if (required && purpose !== 'list' && !change.model) return '请填写模型 ID 或获取模型列表'
   if (required && purpose !== 'list' && draft.levels && !draft.levels.includes(change.reasoning))
     return '所选模型不支持此推理等级，请改用「跟随模型」或选择可用等级'
+  if (!isStreamRetryCount(change.streamRetries))
+    return `自动重试次数应为 0 到 ${MAX_STREAM_RETRIES} 之间的整数`
+  if (!normalizeReadOnlyCommands(change.readOnlyCommands)) return '请选择支持的只读命令'
   if (
     draft.value.confirmCommands.length > MAX_CONFIRM_COMMANDS ||
     draft.value.confirmCommands.some((cmd) => !isValidConfirmCommand(cmd))

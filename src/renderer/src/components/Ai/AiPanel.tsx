@@ -54,7 +54,7 @@ import './AiPanel.css'
 
 const MODES: Record<AiMode, string> = { readonly: '只读', full: '完全控制' }
 const MODE_DESC: Record<AiMode, string> = {
-  readonly: '仅查询与读屏，禁止命令与修改',
+  readonly: '允许查询、读屏和设置中选定的只读命令',
   full: '自主执行操作，受限命令需确认'
 }
 const REASONING_LABELS: Record<AiReasoning, string> = {
@@ -894,11 +894,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             {run && (
               <div className="ai-running">
                 <span role="status">
-                  {run.phase === 'working' && run.terminalInput
-                    ? null
-                    : run.phase === 'thinking' && run.thinkingId
-                      ? '正在思考'
-                      : phases[run.phase]}
+                  {run.phase === 'thinking' && run.retry
+                    ? `连接中断，正在重试 ${run.retry.attempt}/${run.retry.limit}`
+                    : run.phase === 'working' && run.terminalInput
+                      ? null
+                      : run.phase === 'thinking' && run.thinkingId
+                        ? '正在思考'
+                        : phases[run.phase]}
                 </span>
                 {run.tabId && (
                   <button

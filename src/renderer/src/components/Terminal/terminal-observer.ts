@@ -4,6 +4,7 @@ import { isTerminalInputPrompt } from '../../../../shared/terminal-replies'
 import { TerminalLocal, type LocalClipboard } from './terminal-local'
 import {
   MAX_BYTES,
+  atShellPrompt,
   clipText,
   error,
   excerpt,
@@ -377,6 +378,7 @@ class TerminalObserver {
         ...state,
         status: 'connected',
         sensitive,
+        atShellPrompt: atShellPrompt(buffer),
         inputRequired: buffer.type === 'normal' && sensitiveLine(buffer, isTerminalInputPrompt),
         buffer: buffer.type,
         cols: terminal.cols,

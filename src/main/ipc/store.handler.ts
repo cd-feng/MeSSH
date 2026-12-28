@@ -24,7 +24,8 @@ import {
 export function registerStoreHandlers(
   storeService: StoreService,
   notify: (change: StoreChange) => void,
-  manager: () => BrowserWindow | null
+  manager: () => BrowserWindow | null,
+  editingId: (window: BrowserWindow) => string | undefined
 ): void {
   function requireManager(event: IpcMainInvokeEvent): void {
     const win = manager()
@@ -53,8 +54,18 @@ export function registerStoreHandlers(
     return storeService.getConnections()
   })
 
-  // 获取单个连接
-  ipcMain.handle('store:getConnection', (_event, id: string): StoredConnection | undefined => {
+  // 只有编辑该条会话的独立窗口需要登录字段，主窗口和 AI 面板均无此权限。
+  ipcMain.handle('store:getConnection', (event, id: string): StoredConnection | undefined => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !owner ||
+      !event.senderFrame ||
+      event.senderFrame !== event.sender.mainFrame ||
+      typeof id !== 'string' ||
+      !id ||
+      editingId(owner) !== id
+    )
+      throw new Error('当前窗口无权读取该会话的登录信息')
     return storeService.getConnection(id)
   })
 

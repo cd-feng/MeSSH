@@ -47,6 +47,8 @@ interface SessionTarget {
 export interface SessionDescription extends SessionTarget {
   connected: boolean
   shellReady: boolean
+  inputRevision: number
+  pendingInput: boolean
 }
 
 export interface SSHSessionInfo {
@@ -58,6 +60,8 @@ export interface SSHSessionInfo {
   target: SessionTarget
   owner?: symbol
   activeCommand?: VisibleTerminalRunner
+  inputRevision?: number
+  pendingInput?: boolean
 }
 
 // 扩展接口：挂载 SFTP 对象
@@ -592,7 +596,9 @@ export class SSHService {
     return {
       ...session.target,
       connected: session.connected,
-      shellReady: this.hasShell(session)
+      shellReady: this.hasShell(session),
+      inputRevision: session.inputRevision ?? 0,
+      pendingInput: !!session.pendingInput
     }
   }
 
@@ -724,17 +730,21 @@ export class SSHService {
       !isTerminalCommand(text)
     )
       return false
-    return this.writeTask(session, text)
+    if (!this.writeTask(session, text)) return false
+    session.pendingInput = true
+    return true
   }
 
   /** 向可见终端发送按键或控制序列（如 Ctrl+C、q、Enter、方向键等）。 */
-  sendTerminalKey(sessionId: string, key: string, repeat = 1): boolean {
+  sendTerminalKey(sessionId: string, key: string, repeat = 1, alternate = false): boolean {
     const session = this.sessions.get(sessionId)
     if (!session || !this.hasShell(session) || !session.input || session.activeCommand?.active)
       return false
     const seq = resolveTerminalKey(key, repeat)
     if (!seq) return false
-    return this.writeTask(session, seq)
+    if (!this.writeTask(session, seq)) return false
+    session.pendingInput = !alternate && key !== 'Enter' && key !== 'Ctrl+C'
+    return true
   }
 
   private writeTask(session: SSHSessionInfo, text: string): boolean {
@@ -847,6 +857,11 @@ export class SSHService {
     const session = this.sessions.get(sessionId)
     if (!session?.connected || !session.input || typeof data !== 'string' || !data) return
     const manualTask = !(source === 'reply' && isTerminalReply(data))
+    if (manualTask) {
+      // 只保留输入代次和提交状态，防止异步核对期间将查询拼进用户未提交的命令。
+      session.inputRevision = (session.inputRevision ?? 0) + 1
+      session.pendingInput = !data.endsWith('\r') && !data.endsWith('\n') && !data.endsWith('\x03')
+    }
     const command = session.activeCommand
     if (manualTask && command?.active) {
       // 普通字符、退格和粘贴仍走同一条 SSH 输入通路。多行输入和人工中断交还控制权。

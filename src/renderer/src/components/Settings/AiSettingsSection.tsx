@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type JSX } from 'react'
-import { AutoComplete, Button, Checkbox, Input, Select, Switch } from 'antd'
+import { AutoComplete, Button, Checkbox, Input, InputNumber, Select, Switch } from 'antd'
 import {
   ApiOutlined,
   CheckCircleOutlined,
   ReloadOutlined,
   WarningOutlined
 } from '@ant-design/icons'
-import { AI_REASONING, type AiConfigChange, type AiReasoning } from '../../../../shared/ai'
+import {
+  AI_REASONING,
+  MAX_STREAM_RETRIES,
+  type AiConfigChange,
+  type AiReasoning
+} from '../../../../shared/ai'
 import {
   aiChange,
   aiFailure,
@@ -20,7 +25,18 @@ import {
 } from './ai-settings'
 import './AiSettingsSection.css'
 import { AI_PROTOCOLS, PROTOCOL_IDS, type AiProtocol } from '../../../../shared/ai-protocol'
-import { DEFAULT_AI_CONFIRM_COMMANDS } from '../../../../shared/ai-commands'
+import {
+  DEFAULT_AI_CONFIRM_COMMANDS,
+  DEFAULT_AI_READ_ONLY_COMMANDS,
+  READ_ONLY_COMMANDS,
+  type ReadOnlyCommand
+} from '../../../../shared/ai-commands'
+
+const queryOptions = Object.entries(READ_ONLY_COMMANDS).map(([name, description]) => ({
+  value: name,
+  label: name,
+  description
+}))
 
 const LEVELS: Record<AiReasoning, string> = {
   default: '跟随模型',
@@ -129,7 +145,16 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
   const update = (patch: Partial<AiConfigChange>): void => {
     if ('baseUrl' in patch || 'protocol' in patch || 'auth' in patch || 'apiKey' in patch)
       setModels([])
-    if (!('enabled' in patch || 'mode' in patch || 'confirmCommands' in patch)) setNotice(undefined)
+    if (
+      !(
+        'enabled' in patch ||
+        'mode' in patch ||
+        'confirmCommands' in patch ||
+        'readOnlyCommands' in patch ||
+        'streamRetries' in patch
+      )
+    )
+      setNotice(undefined)
     onChange(editAiDraft(draft, patch))
   }
 
@@ -371,6 +396,58 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
             </Button>
           </div>
         )}
+        <div className="ai-settings-line ai-settings-retries">
+          <label htmlFor="settings-ai-retries">自动重试</label>
+          <InputNumber
+            id="settings-ai-retries"
+            aria-label="自动重试次数"
+            min={0}
+            max={MAX_STREAM_RETRIES}
+            precision={0}
+            value={value.streamRetries}
+            onChange={(count) => update({ streamRetries: count ?? 0 })}
+            disabled={!!pending}
+          />
+          <span>次。断流时自动重试，可设为 0–{MAX_STREAM_RETRIES} 次，0 表示关闭。</span>
+        </div>
+        <div className="ai-settings-line ai-settings-commands">
+          <label htmlFor="settings-ai-read-only">只读命令</label>
+          <Select<ReadOnlyCommand[], (typeof queryOptions)[number]>
+            id="settings-ai-read-only"
+            aria-label="只读命令"
+            mode="multiple"
+            classNames={{ popup: { root: 'ai-query-popup' } }}
+            showSearch
+            allowClear
+            maxTagCount="responsive"
+            maxTagPlaceholder={(hidden) => `+${hidden.length}`}
+            placeholder="不允许运行终端命令"
+            options={queryOptions}
+            virtual={false}
+            filterOption={(input, option) =>
+              !!option && (option.label + option.description).includes(input.toLowerCase())
+            }
+            optionRender={({ data }) => (
+              <span className="ai-query-option">
+                <code>{data.label}</code>
+                {data.description}
+              </span>
+            )}
+            value={value.readOnlyCommands}
+            disabled={!!pending}
+            onChange={(readOnlyCommands) => update({ readOnlyCommands })}
+          />
+          <Button
+            type="link"
+            disabled={!!pending}
+            onClick={() => update({ readOnlyCommands: [...DEFAULT_AI_READ_ONLY_COMMANDS] })}
+          >
+            恢复默认
+          </Button>
+        </div>
+        <p className="ai-settings-hint">
+          每次可在已连接终端运行一条所选命令。清空后禁用只读命令。查询结果会发送给模型。
+        </p>
         <div className="ai-settings-line ai-settings-commands">
           <label htmlFor="settings-ai-confirm-commands">受限命令</label>
           <Select<string[]>
@@ -399,6 +476,9 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
             恢复默认
           </Button>
         </div>
+        <p className="ai-settings-hint">
+          受限命令须单独提交、逐条确认。脚本或组合命令包含受限操作时，整条输入会被拦截。
+        </p>
       </div>
       <div className="ai-settings-test">
         {pending ? (

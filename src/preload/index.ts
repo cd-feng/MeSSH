@@ -218,8 +218,6 @@ const api = {
     onChanged: (callback: (change: StoreChange) => void): (() => void) =>
       subscribe('store:changed', callback),
     getConnections: (): Promise<ConnectionSummary[]> => ipcRenderer.invoke('store:getConnections'),
-    getConnection: (id: string): Promise<StoredConnection | undefined> =>
-      ipcRenderer.invoke('store:getConnection', id),
     saveConnection: (conn: StoredConnection): Promise<void> =>
       ipcRenderer.invoke('store:saveConnection', conn),
     saveConnectionOrder: (items: ConnectionPosition[]): Promise<void> =>
@@ -332,7 +330,10 @@ const exposed =
             }),
             onChanged: api.store.onChanged,
             getConnections: api.store.getConnections,
-            getConnection: api.store.getConnection,
+            ...(role === 'editor' && {
+              getConnection: (id: string): Promise<StoredConnection | undefined> =>
+                ipcRenderer.invoke('store:getConnection', id)
+            }),
             saveConnection: api.store.saveConnection,
             deleteConnection: api.store.deleteConnection,
             saveConnectionOrder: api.store.saveConnectionOrder,

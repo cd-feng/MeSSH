@@ -33,6 +33,14 @@ export function sensitiveLine(buffer: IBuffer, matches = isSensitivePrompt): boo
   return matches(text) || matches(prefix + visible)
 }
 
+/** 只读查询要求光标位于普通 Shell 提示符末尾，不把交互解释器的 > 当成空闲终端。 */
+export function atShellPrompt(buffer: IBuffer): boolean {
+  if (buffer.type !== 'normal') return false
+  const row = buffer.getLine(buffer.baseY + buffer.cursorY)
+  if (!row || row.translateToString(true, buffer.cursorX).trim()) return false
+  return /[$#%❯➜λ»]$/u.test(row.translateToString(true, 0, buffer.cursorX).trimEnd())
+}
+
 /** 每次只取预算内的完整 Unicode 码点。尾部读取优先返回最近内容。 */
 export function clipText(text: string, bytes: number, tail = false): string {
   if (utf8ByteLength(text) <= bytes) return text

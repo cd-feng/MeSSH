@@ -10,7 +10,8 @@ export const CANCEL_LOGIN = '已取消登录'
 export async function prepareLogin(
   connection: StoredConnection,
   store: LoginStore,
-  ask: AskLogin
+  ask: AskLogin,
+  suggestedKeyId?: string
 ): Promise<{
   username: string
   login: (methods: AuthenticationType[], partial: boolean) => Promise<AnyAuthMethod>
@@ -26,6 +27,7 @@ export async function prepareLogin(
       port,
       username: '',
       rememberUsername: false,
+      oneTime: !!suggestedKeyId,
       methods: []
     })
     username = identity.username?.trim()
@@ -42,7 +44,14 @@ export async function prepareLogin(
     if (!methods.length) throw new Error('服务器未提供密码或公钥登录方式')
     const previous = submitted
     submitted = true
-    if (!previous && connection.username && methods.includes(connection.authType)) {
+    if (suggestedKeyId && !previous && !methods.includes('key'))
+      throw new Error('服务器不支持所选的密钥登录方式')
+    if (
+      !suggestedKeyId &&
+      !previous &&
+      connection.username &&
+      methods.includes(connection.authType)
+    ) {
       if (connection.authType === 'password' && connection.password)
         return { type: 'password', username, password: connection.password }
       if (connection.authType === 'key' && keyId) {
@@ -68,8 +77,9 @@ export async function prepareLogin(
       username,
       rememberUsername,
       methods,
-      keyId: answer?.keyId ?? keyId,
-      hint
+      keyId: answer?.keyId ?? suggestedKeyId ?? keyId,
+      oneTime: !!suggestedKeyId,
+      hint: hint ?? (suggestedKeyId ? '请核对主机和 AI 预选的密钥，仅本次有效。' : undefined)
     })
     if (!choice.method || !methods.includes(choice.method)) throw new Error('所选认证方式不可用')
     rememberUsername = choice.rememberUsername === true
@@ -89,6 +99,7 @@ export async function prepareLogin(
   }
 
   function save(): void {
+    if (suggestedKeyId) return
     if (!answer && (connection.username || !rememberUsername)) return
     if (!rememberUsername && !connection.username && !connection.keyId && !connection.password)
       return

@@ -1,9 +1,10 @@
-import { statSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { posix } from 'node:path'
 import type { AiTab } from '../../../shared/ai'
 import type { AiSftpView } from '../../../shared/ai-sftp'
 import type { SSHService } from '../../services/ssh.service'
-import { cleanText, redactSecrets } from '../privacy'
+import { canTransferAttachment } from '../../services/sftp-transfer'
+import { cleanText, isCredentialPath, redactSecrets } from '../privacy'
 import { listUiTabs } from './terminal'
 import {
   fail,
@@ -183,13 +184,6 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
               'ATTACHMENT_NOT_FOUND'
             )
           }
-          try {
-            if (!statSync(attachment.path).isFile()) {
-              return fail('附加路径不是有效文件，无法上传。', 'INVALID_ATTACHMENT')
-            }
-          } catch {
-            return fail('本机附加文件已不存在或无法读取。', 'ATTACHMENT_UNREADABLE')
-          }
           const resolved = await resolveConnectedTab(ctx, args.tabId)
           if ('error' in resolved) return resolved.error
           const { tab } = resolved
@@ -211,6 +205,19 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
               targetPath = probe.success ? posix.join(normalized, baseName) : normalized
             }
           }
+          await ctx.checkpoint()
+          try {
+            if (
+              realpathSync(attachment.path) !== attachment.path ||
+              isCredentialPath(attachment.path) ||
+              !(await canTransferAttachment(attachment.path, attachment.size))
+            ) {
+              return fail('附件已变化或包含私钥，已阻止上传。', 'INVALID_ATTACHMENT')
+            }
+          } catch {
+            return fail('本机附加文件已不存在或无法读取。', 'ATTACHMENT_UNREADABLE')
+          }
+          ctx.signal.throwIfAborted()
           ctx.progress(`正在上传 ${baseName} → ${targetPath}`, cleanText(tab.title))
           const uploaded = await service.sftpUpload(
             tab.sessionId,

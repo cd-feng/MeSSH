@@ -6,7 +6,7 @@ import {
   type AiSection
 } from '../../../shared/ai'
 import type { AppSettings, KeyInfo, ThemeMode } from '../../../shared/store'
-import { cleanText } from '../privacy'
+import { redactSecrets } from '../privacy'
 import { choice, flag, integer, ok, type Args, type ToolGroup } from './registry'
 
 const THEMES: ThemeMode[] = ['light', 'dark', 'cyberpunk', 'sakura']
@@ -17,7 +17,7 @@ export interface AppToolAccess {
   config: () => AiConfig
   settings: () => AppSettings
   saveSettings: (patch: Partial<AppSettings>) => void
-  keys: () => KeyInfo[]
+  keys: () => Pick<KeyInfo, 'id' | 'name' | 'type' | 'createdAt'>[]
   openManager: () => void
   openFiles: () => void
 }
@@ -36,7 +36,9 @@ export function appTool(access: AppToolAccess): ToolGroup {
             version: access.version,
             platform: access.platform,
             aiMode: cfg.mode,
-            confirmCommands: cfg.confirmCommands
+            confirmCommands: cfg.confirmCommands,
+            readOnlyCommands: cfg.readOnlyCommands,
+            streamRetries: cfg.streamRetries
           })
         }
       },
@@ -91,14 +93,14 @@ export function appTool(access: AppToolAccess): ToolGroup {
       },
 
       list_keys: {
-        title: '查询本机密钥列表',
+        title: '查询本机托管密钥的 ID 和名称等元数据',
         access: 'read',
         run: () => {
           const keys = access.keys()
           return ok(`找到 ${keys.length} 个密钥`, {
             keys: keys.map((k) => ({
               id: k.id,
-              name: cleanText(k.name),
+              name: redactSecrets(k.name),
               type: k.type,
               createdAt: k.createdAt
             }))

@@ -3,9 +3,18 @@ import type { AiApproval, AiMode, AiOutcome, AiUiCommand } from '../../../shared
 import type { PiTool } from '../pi-adapter'
 import type { WindowRole } from '../../../shared/store'
 import type { TerminalInputStage } from '../../../shared/terminal'
+import { DEFAULT_AI_READ_ONLY_COMMANDS, type ReadOnlyCommand } from '../../../shared/ai-commands'
 
 export type Args = Record<string, unknown>
-export type Access = 'read' | 'write'
+export type Access = 'read' | 'query' | 'write'
+
+export function allowsAction(
+  mode: AiMode,
+  access: Access,
+  commands: readonly ReadOnlyCommand[]
+): boolean {
+  return mode === 'full' || access === 'read' || (access === 'query' && commands.length > 0)
+}
 
 export interface AiAttachmentRecord {
   id: string
@@ -17,6 +26,7 @@ export interface AiAttachmentRecord {
 export interface ActionContext {
   mode: AiMode
   confirmCommands: readonly string[]
+  readOnlyCommands: readonly ReadOnlyCommand[]
   signal: AbortSignal
   runId: string
   operationId: string
@@ -153,18 +163,26 @@ export class ToolRegistry {
 
   tools(
     mode: AiMode,
-    execute: (name: string, args: Args, id: string) => Promise<string>
+    execute: (name: string, args: Args, id: string) => Promise<string>,
+    readOnlyCommands: readonly ReadOnlyCommand[] = DEFAULT_AI_READ_ONLY_COMMANDS
   ): PiTool[] {
     const readOnly = mode === 'readonly'
     return Object.entries(this.groups).flatMap(([name, group]) => {
-      const actions = Object.entries(group.actions).filter(
-        ([, action]) => !readOnly || action.access === 'read'
+      const actions = Object.entries(group.actions).filter(([, action]) =>
+        allowsAction(mode, action.access, readOnlyCommands)
       )
       if (!actions.length) return []
       const fields: Record<string, Args> = {
         action: choice(...actions.map(([verb]) => verb))
       }
-      const lines: string[] = [group.description]
+      const lines: string[] = [
+        readOnly && name === 'terminal'
+          ? '查询已连接的终端。' +
+            (readOnlyCommands.length
+              ? `run 只允许一条命令，允许的命令名为 ${readOnlyCommands.join(', ')}。不支持管道、重定向或命令替换。`
+              : '当前已禁用只读命令。')
+          : group.description
+      ]
       for (const [verb, action] of actions) {
         const fieldNames = Object.keys(action.fields ?? {})
         for (const [key, schema] of Object.entries(action.fields ?? {})) {

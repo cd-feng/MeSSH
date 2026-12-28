@@ -14,7 +14,9 @@ function LoginStep({ prompt, onKeys }: { prompt: LoginPrompt; onKeys: () => void
     prompt.keyId && methods.includes('key') ? 'key' : (methods[0] ?? 'password')
   )
   const [rememberUser, setRememberUser] = useState(prompt.rememberUsername)
-  const [remember, setRemember] = useState(!!prompt.keyId && methods.includes('key'))
+  const [remember, setRemember] = useState(
+    !prompt.oneTime && !!prompt.keyId && methods.includes('key')
+  )
   const [rememberPhrase, setRememberPhrase] = useState(false)
   const [form] = Form.useForm()
   const submitted = useRef(false)
@@ -160,40 +162,42 @@ function LoginStep({ prompt, onKeys }: { prompt: LoginPrompt; onKeys: () => void
             )}
           </>
         )}
-        <div className="login-options">
-          <Checkbox
-            checked={rememberUser}
-            onChange={(e) => {
-              setRememberUser(e.target.checked)
-              if (!e.target.checked) {
-                setRemember(false)
-                setRememberPhrase(false)
-              }
-            }}
-          >
-            记住用户名
-          </Checkbox>
-          {!identify && (
+        {!prompt.oneTime && (
+          <div className="login-options">
             <Checkbox
-              checked={remember}
+              checked={rememberUser}
               onChange={(e) => {
-                setRemember(e.target.checked)
-                if (e.target.checked) setRememberUser(true)
-                else setRememberPhrase(false)
+                setRememberUser(e.target.checked)
+                if (!e.target.checked) {
+                  setRemember(false)
+                  setRememberPhrase(false)
+                }
               }}
             >
-              {method === 'password' ? '记住密码' : '记住密钥选择'}
+              记住用户名
             </Checkbox>
-          )}
-          {!identify && method === 'key' && remember && (
-            <Checkbox
-              checked={rememberPhrase}
-              onChange={(e) => setRememberPhrase(e.target.checked)}
-            >
-              记住口令
-            </Checkbox>
-          )}
-        </div>
+            {!identify && (
+              <Checkbox
+                checked={remember}
+                onChange={(e) => {
+                  setRemember(e.target.checked)
+                  if (e.target.checked) setRememberUser(true)
+                  else setRememberPhrase(false)
+                }}
+              >
+                {method === 'password' ? '记住密码' : '记住密钥选择'}
+              </Checkbox>
+            )}
+            {!identify && method === 'key' && remember && (
+              <Checkbox
+                checked={rememberPhrase}
+                onChange={(e) => setRememberPhrase(e.target.checked)}
+              >
+                记住口令
+              </Checkbox>
+            )}
+          </div>
+        )}
       </Form>
     </Modal>
   )

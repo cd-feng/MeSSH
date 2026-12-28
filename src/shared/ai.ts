@@ -1,7 +1,11 @@
 import type { AiTerminalUiCommand } from './ai-terminal'
 import type { TerminalInputStage } from './terminal'
 import { DEFAULT_PROTOCOL, type AiProtocol } from './ai-protocol'
-import { DEFAULT_AI_CONFIRM_COMMANDS } from './ai-commands'
+import {
+  DEFAULT_AI_CONFIRM_COMMANDS,
+  DEFAULT_AI_READ_ONLY_COMMANDS,
+  type ReadOnlyCommand
+} from './ai-commands'
 import type { AiSftpUiCommand } from './ai-sftp'
 import type { AiApplicationUiCommand } from './ai-application'
 
@@ -19,6 +23,16 @@ export const AI_REASONING = [
 export type AiReasoning = (typeof AI_REASONING)[number]
 export const AI_MODES = ['readonly', 'full'] as const
 export type AiMode = (typeof AI_MODES)[number]
+export const DEFAULT_STREAM_RETRIES = 5
+export const MAX_STREAM_RETRIES = 20
+export function isStreamRetryCount(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_STREAM_RETRIES
+  )
+}
 
 export interface AiConfig {
   enabled: boolean
@@ -28,6 +42,8 @@ export interface AiConfig {
   reasoning: AiReasoning
   mode: AiMode
   confirmCommands: string[]
+  readOnlyCommands: ReadOnlyCommand[]
+  streamRetries: number
   auth: 'none' | 'key'
   allowInsecureHttp: boolean
 }
@@ -52,6 +68,8 @@ export const DEFAULT_AI_CONFIG: AiConfigView = {
   reasoning: 'default',
   mode: 'readonly',
   confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS],
+  readOnlyCommands: [...DEFAULT_AI_READ_ONLY_COMMANDS],
+  streamRetries: DEFAULT_STREAM_RETRIES,
   allowInsecureHttp: false,
   hasKey: false,
   revision: 0
@@ -166,6 +184,7 @@ export interface AiRun {
   phase: 'thinking' | 'working' | 'waiting' | 'paused' | 'stopping'
   /** 仅本次运行中正在输出的思考片段自动展开，历史记录不保存展开状态。 */
   thinkingId?: string
+  retry?: { attempt: number; limit: number }
   terminalInput?: { sessionId: string; stage: TerminalInputStage }
   target?: string
   approval?: AiApproval

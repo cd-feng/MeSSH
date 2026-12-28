@@ -13,7 +13,8 @@ export async function selectPrivateKey(owner: BrowserWindow): Promise<string | n
     properties: ['openFile'],
     filters: [
       { name: '所有文件', extensions: ['*'] },
-      { name: 'PEM 文件', extensions: ['pem'] }
+      // Windows 可能预选具体扩展名，只保留通配项让无后缀私钥始终可见。
+      ...(process.platform === 'win32' ? [] : [{ name: 'PEM 文件', extensions: ['pem'] }])
     ]
   })
   return result.canceled ? null : (result.filePaths[0] ?? null)

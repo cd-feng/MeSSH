@@ -2,10 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { DEFAULT_AI_CONFIRM_COMMANDS } from '../../shared/ai-commands'
+import {
+  DEFAULT_AI_CONFIRM_COMMANDS,
+  DEFAULT_AI_READ_ONLY_COMMANDS
+} from '../../shared/ai-commands'
+import { DEFAULT_STREAM_RETRIES, MAX_STREAM_RETRIES } from '../../shared/ai'
 
 export const DATABASE_FILENAME = 'messh.sqlite3'
 const DEFAULT_CONFIRM_COMMANDS_SQL = JSON.stringify(DEFAULT_AI_CONFIRM_COMMANDS)
+const readOnlyColumn = `read_only_commands TEXT NOT NULL DEFAULT '${JSON.stringify(DEFAULT_AI_READ_ONLY_COMMANDS)}'`
+const retriesColumn = `stream_retries INTEGER NOT NULL DEFAULT ${DEFAULT_STREAM_RETRIES}
+  CHECK (stream_retries BETWEEN 0 AND ${MAX_STREAM_RETRIES})`
 
 // 只在空库中初始化，建表、默认分组和版本号一起提交。
 const schema = `
@@ -92,6 +99,8 @@ const aiSchema = `
     reasoning TEXT NOT NULL,
     mode TEXT NOT NULL,
     confirm_commands TEXT NOT NULL DEFAULT '${DEFAULT_CONFIRM_COMMANDS_SQL}',
+    ${readOnlyColumn},
+    ${retriesColumn},
     auth TEXT NOT NULL CHECK (auth IN ('none', 'key')),
     allow_insecure_http INTEGER NOT NULL CHECK (allow_insecure_http IN (0, 1)),
     api_key BLOB,
@@ -170,19 +179,29 @@ export function openStoreDatabase(userData: string): DatabaseSync {
         db.exec(aiSchema)
       })
     } else if (version === 3) {
+      const columns = new Set(
+        db
+          .prepare("PRAGMA table_info('ai_config')")
+          .all()
+          .map((row) => row.name)
+      )
+      if (!columns.has('read_only_commands') || !columns.has('stream_retries')) {
+        transaction(db, () => {
+          if (!columns.has('read_only_commands'))
+            db.exec(`ALTER TABLE ai_config ADD COLUMN ${readOnlyColumn}`)
+          if (!columns.has('stream_retries'))
+            db.exec(`ALTER TABLE ai_config ADD COLUMN ${retriesColumn}`)
+        })
+      }
       // 早期助手预览库仅有 Chat Completions。新增列有默认值，不修改密文或现有偏好。
-      if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_config') WHERE name='protocol'").get()) {
+      if (!columns.has('protocol')) {
         transaction(db, () =>
           db.exec(
             "ALTER TABLE ai_config ADD COLUMN protocol TEXT NOT NULL DEFAULT 'openai-completions'"
           )
         )
       }
-      if (
-        !db
-          .prepare("SELECT 1 FROM pragma_table_info('ai_config') WHERE name='confirm_commands'")
-          .get()
-      ) {
+      if (!columns.has('confirm_commands')) {
         transaction(db, () =>
           db.exec(
             `ALTER TABLE ai_config ADD COLUMN confirm_commands TEXT NOT NULL DEFAULT '${DEFAULT_CONFIRM_COMMANDS_SQL}'`

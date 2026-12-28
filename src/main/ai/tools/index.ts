@@ -35,16 +35,20 @@ export function desktopTools(store: StoreService, desktop: AiDesktop): ToolRegis
       expected: ConnectionSummary,
       sessionId: string,
       signal: AbortSignal,
-      onStage: (line: string) => void
+      onStage: (line: string) => void,
+      suggestedKeyId?: string
     ) => {
       const win = desktop.window(role)
       if (!win || win.isDestroyed()) return Promise.resolve({ success: false, cancelled: true })
+      if (suggestedKeyId && !store.getKeyReferences().some((key) => key.id === suggestedKeyId))
+        return Promise.resolve({ success: false, error: '选择的托管密钥不存在' })
       const { connectionTimeout, keepaliveInterval } = store.getSettings() ?? DEFAULT_SETTINGS
       return connectStored({
         store,
         service,
         sender: win.webContents,
         expected,
+        suggestedKeyId,
         signal,
         onStage,
         notify,
@@ -80,7 +84,7 @@ export function desktopTools(store: StoreService, desktop: AiDesktop): ToolRegis
         store.updateSettings(patch)
         desktop.notify('theme')
       },
-      keys: () => store.getKeys(),
+      keys: () => store.getKeyReferences(),
       openManager: desktop.openManager,
       openFiles: desktop.openFiles
     })

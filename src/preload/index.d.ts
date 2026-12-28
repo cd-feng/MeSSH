@@ -86,6 +86,7 @@ interface StoreAPI {
   saveManagerView: (view: SessionManagerView) => Promise<void>
   onChanged: (callback: (change: StoreChange) => void) => () => void
   getConnections: () => Promise<ConnectionSummary[]>
+  /** 仅编辑器窗口可读取本次编辑的会话。 */
   getConnection: (id: string) => Promise<StoredConnection | undefined>
   saveConnection: (conn: StoredConnection) => Promise<void>
   saveConnectionOrder: (items: ConnectionPosition[]) => Promise<void>

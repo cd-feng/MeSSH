@@ -33,6 +33,7 @@ export interface LoginPrompt {
   username: string
   rememberUsername: boolean
   methods: LoginMethod[]
+  oneTime?: boolean
   keyId?: string
   hint?: string
 }

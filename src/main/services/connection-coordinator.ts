@@ -10,9 +10,12 @@ type ConnectionTarget = Pick<ConnectionSummary, 'host' | 'port' | 'username'> &
 
 export type LoginStore = Pick<
   StoreService,
-  'getConnection' | 'getKeyWithPrivate' | 'updateLastConnected' | 'saveLogin'
-> &
-  Partial<Pick<StoreService, 'getConnectionSummary'>>
+  | 'getConnection'
+  | 'getConnectionSummary'
+  | 'getKeyWithPrivate'
+  | 'updateLastConnected'
+  | 'saveLogin'
+>
 
 export interface StoredLoginRequest {
   service: Pick<SSHService, 'connect' | 'disconnect'>
@@ -22,6 +25,8 @@ export interface StoredLoginRequest {
   notify: () => void
   /** 仅由主进程指定，不能从渲染进程的会话请求中直接展开。 */
   expected?: ConnectionTarget
+  /** 仅由本机登录框预选，不能代替用户确认。 */
+  suggestedKeyId?: string
   signal?: AbortSignal
   onStage?: (text: string) => void
 }
@@ -49,6 +54,7 @@ export async function connectStored({
   request,
   notify,
   expected,
+  suggestedKeyId,
   signal,
   onStage
 }: StoredLoginRequest): Promise<ConnectResult> {
@@ -70,11 +76,7 @@ export async function connectStored({
   const check = (snapshot?: ConnectionSummary): void => {
     if (cancelled || signal?.aborted) throw new Error(CANCEL_LOGIN)
     if (!target) return
-    const current =
-      snapshot ??
-      (store.getConnectionSummary
-        ? store.getConnectionSummary(connectionId)
-        : store.getConnection(connectionId))
+    const current = snapshot ?? store.getConnectionSummary(connectionId)
     if (!current || !sameTarget(target, current))
       throw new Error('会话目标已变化，请重新选择并确认地址和账号')
   }
@@ -82,17 +84,25 @@ export async function connectStored({
   signal?.addEventListener('abort', cancel, { once: true })
   sender.once('destroyed', cancel)
   try {
-    if (store.getConnectionSummary) check()
-    const connection = store.getConnection(connectionId)
+    check()
+    // 临时选用密钥时不加载原会话的密码或私钥口令。
+    const connection = suggestedKeyId
+      ? store.getConnectionSummary(connectionId)
+      : store.getConnection(connectionId)
     if (!connection) return { success: false, error: '会话已删除，请重新选择' }
     check(connection)
-    const auth = await prepareLogin(connection, store, async (prompt) => {
-      onStage?.(prompt.username ? '等待登录验证' : '等待输入用户名')
-      check()
-      const answer = await askLogin(sender, sessionId, prompt, owner)
-      check()
-      return answer
-    })
+    const auth = await prepareLogin(
+      connection,
+      store,
+      async (prompt) => {
+        onStage?.(prompt.username ? '等待登录验证' : '等待输入用户名')
+        check()
+        const answer = await askLogin(sender, sessionId, prompt, owner)
+        check()
+        return answer
+      },
+      suggestedKeyId
+    )
     onStage?.('正在连接服务器')
     check()
     connecting = true
@@ -103,7 +113,7 @@ export async function connectStored({
       onStage,
       host: connection.host,
       port: connection.port,
-      authType: connection.authType,
+      authType: suggestedKeyId ? 'key' : connection.authType,
       username: auth.username,
       timeout,
       keepaliveInterval,

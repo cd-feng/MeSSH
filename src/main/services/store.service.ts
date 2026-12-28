@@ -462,6 +462,19 @@ export class StoreService {
       )
   }
 
+  /** 供 AI 选择托管密钥。查询本身就不包含公私钥、备注或密文。 */
+  getKeyReferences(): Pick<KeyInfo, 'id' | 'name' | 'type' | 'createdAt'>[] {
+    return this.db
+      .prepare('SELECT id, name, type, created_at FROM ssh_keys ORDER BY rowid')
+      .all()
+      .map((row) => ({
+        id: row.id as string,
+        name: row.name as string,
+        type: row.type as KeyInfo['type'],
+        createdAt: row.created_at as number
+      }))
+  }
+
   getKeys(): KeyInfo[] {
     return this.db
       .prepare('SELECT id, name, type, public_key, remark, created_at FROM ssh_keys ORDER BY rowid')
