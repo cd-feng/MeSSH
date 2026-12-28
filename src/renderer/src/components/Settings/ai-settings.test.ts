@@ -67,17 +67,21 @@ describe('AI 设置草稿', () => {
     expect(aiChanged(initial)).toBe(false)
     for (const patch of [
       { model: 'model-2' },
-      { mode: 'auto' },
+      { mode: 'full' },
+      { confirmCommands: ['rm', 'sudo'] },
       { reasoning: 'off' },
       { enabled: false }
     ] as const) {
-      const draft = editAiDraft(initial, patch)
+      const draft = editAiDraft(initial, patch as Partial<typeof initial.value>)
       expect(aiChanged(draft)).toBe(true)
       expect(aiIssue(draft, 'save')).toBeUndefined()
       expect(aiChange(draft)).toMatchObject({ ...patch, revision: 3 })
       expect(aiChange(draft)).not.toHaveProperty('apiKey')
       expect(aiChange(draft)).not.toHaveProperty('hasKey')
     }
+    expect(aiIssue(editAiDraft(initial, { confirmCommands: ['rm -rf'] }), 'save')).toContain(
+      '受限命令'
+    )
     const canonical = editAiDraft(initial, { baseUrl: saved.baseUrl + '/chat/completions/' })
     expect(canKeepKey(canonical)).toBe(true)
     expect(aiIssue(canonical, 'test')).toBeUndefined()
@@ -163,7 +167,8 @@ describe('AI 设置草稿', () => {
     expect(field).toContain('type="password"')
     expect(field).toContain('value=""')
     expect(field).toContain('已设置')
-    for (const label of ['获取模型列表', '测试连接', '清除密钥', '模型 ID', '推理等级', '执行模式'])
+    for (const label of ['获取模型列表', '测试连接', '清除密钥', '模型 ID', '推理等级', '受限命令'])
       expect(html).toContain(label)
+    expect(html).not.toContain('执行模式')
   })
 })

@@ -870,8 +870,10 @@ export function TerminalView({
   ])
 
   useEffect(() => {
-    if (xtermRef.current) {
-      xtermRef.current.options.theme = terminalTheme
+    const terminal = xtermRef.current
+    if (terminal) {
+      terminal.options.theme = terminalTheme
+      terminal.refresh(0, Math.max(0, terminal.rows - 1))
     }
   }, [terminalTheme])
 

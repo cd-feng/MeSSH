@@ -15,9 +15,14 @@ import {
   triggerLocalNetworkPrivacyAlert
 } from './local-network-privacy'
 import { TerminalInputFlow } from './terminal-input-flow'
-import { isTerminalCommand, TerminalCommands } from './terminal-commands'
+import {
+  isTerminalCommand,
+  resolveTerminalKey,
+  VisibleTerminalRunner,
+  type TerminalCommandOptions,
+  type TerminalCommandResult
+} from './terminal-commands'
 import { isSensitivePrompt, isTerminalReply } from '../../shared/terminal-replies'
-import type { TerminalKey } from '../../shared/ai-terminal'
 import { TerminalOutputPump } from './terminal-output-pump'
 import { SFTP_FALLBACK_PATH, resolveSftpHomePath } from '../ipc/sftp-home'
 import { resolveKnownHostsPath } from './known-hosts'
@@ -52,7 +57,7 @@ export interface SSHSessionInfo {
   input?: TerminalInputFlow
   target: SessionTarget
   owner?: symbol
-  commands?: TerminalCommands
+  activeCommand?: VisibleTerminalRunner
 }
 
 // 扩展接口：挂载 SFTP 对象
@@ -537,7 +542,8 @@ export class SSHService {
           console.error(`SSH 连接错误 [${sessionId}]:`, err.message)
         }
         if (this.sessions.get(sessionId) === sessionInfo) {
-          sessionInfo.commands?.dispose()
+          sessionInfo.activeCommand?.dispose()
+          sessionInfo.activeCommand = undefined
           this.sendToRenderer(`ssh:error:${sessionId}`, message)
           this.notifyShell(sessionInfo, false)
         }
@@ -563,7 +569,8 @@ export class SSHService {
         }
         sessionInfo.connected = false
         if (this.sessions.get(sessionId) === sessionInfo) {
-          sessionInfo.commands?.dispose()
+          sessionInfo.activeCommand?.dispose()
+          sessionInfo.activeCommand = undefined
           this.notifyShell(sessionInfo, false)
           this.pendingTerminalSizes.delete(sessionId)
         }
@@ -628,21 +635,78 @@ export class SSHService {
     if (waiters) for (const finish of waiters) finish(ready)
   }
 
-  /** 仅在认证成功且渲染端还未打开 Shell 时标记。不能改造已打开的手动终端。 */
-  prepareTaskShell(sessionId: string): boolean {
+  canRunVisibleCommand(sessionId: string): boolean {
     const session = this.sessions.get(sessionId)
-    if (!session?.connected || session.shell || this.shellOpenPromises.has(sessionId)) return false
-    session.commands ??= new TerminalCommands(
-      (text) => this.writeTask(session, text),
-      isSensitivePrompt
-    )
-    return true
+    return !!session && this.hasShell(session) && !!session.input && !session.activeCommand?.active
   }
 
-  commandsFor(sessionId: string): TerminalCommands | undefined {
+  takeOverTerminal(sessionId: string): void {
     const session = this.sessions.get(sessionId)
-    if (!session || !this.hasShell(session)) return undefined
-    return session.commands
+    if (!session) return
+    session.activeCommand?.takeOver()
+  }
+
+  /**
+   * 直接在当前已连接的原生可见终端 PTY 中发送干净命令，命令与实时输出均完整呈现在终端画面上。
+   * 同一终端一次只运行一条命令；用户键入时仅交还当次运行，不永久锁死后续指令。
+   */
+  runVisibleCommand(
+    sessionId: string,
+    command: string,
+    options: TerminalCommandOptions = {}
+  ): {
+    commandRef: string
+    done: Promise<TerminalCommandResult>
+    interrupt: () => boolean
+  } {
+    const session = this.sessions.get(sessionId)
+    if (!session || !this.hasShell(session) || !session.input) {
+      const commandRef = randomUUID()
+      return {
+        commandRef,
+        done: Promise.resolve({
+          status: 'failed',
+          state: 'rejected',
+          commandRef,
+          output: '',
+          truncated: false,
+          errorCode: 'TERMINAL_NOT_READY'
+        }),
+        interrupt: () => false
+      }
+    }
+    if (session.activeCommand?.active) {
+      const commandRef = randomUUID()
+      return {
+        commandRef,
+        done: Promise.resolve({
+          status: 'failed',
+          state: 'rejected',
+          commandRef,
+          output: '',
+          truncated: false,
+          errorCode: 'TERMINAL_BUSY'
+        }),
+        interrupt: () => false
+      }
+    }
+    const runner = new VisibleTerminalRunner(
+      command,
+      (text) => this.writeTask(session, text),
+      options,
+      isSensitivePrompt
+    )
+    if (runner.active) {
+      session.activeCommand = runner
+      void runner.done.finally(() => {
+        if (session.activeCommand === runner) session.activeCommand = undefined
+      })
+    }
+    return {
+      commandRef: runner.commandRef,
+      done: runner.done,
+      interrupt: () => runner.interrupt()
+    }
   }
 
   onTaskTakeOver(listener: (sessionId: string) => void): () => void {
@@ -650,40 +714,21 @@ export class SSHService {
     return () => this.taskTakeOverListeners.delete(listener)
   }
 
-  /** 只填入已确认的单行文本。提交权交给用户，助手不再自动向这条输入行追加内容。 */
-  typeTaskText(sessionId: string, text: string): boolean {
+  /** 向可见终端写入单行文本（不自动回车），用于预填或交互输入。 */
+  sendTerminalText(sessionId: string, text: string): boolean {
     const session = this.sessions.get(sessionId)
-    if (!session || session.commands?.state !== 'ready' || !isTerminalCommand(text)) return false
-    if (!this.writeTask(session, text)) return false
-    session.commands.takeOver()
-    return true
+    if (!session || !this.hasShell(session) || !session.input || !isTerminalCommand(text))
+      return false
+    return this.writeTask(session, text)
   }
 
-  /** 有限按键只能在干净的任务提示行使用一次，后续编辑及提交交给用户。 */
-  keyTask(sessionId: string, key: TerminalKey, count: number): boolean {
+  /** 向可见终端发送按键或控制序列（如 Ctrl+C、q、Enter、方向键等）。 */
+  sendTerminalKey(sessionId: string, key: string, repeat = 1): boolean {
     const session = this.sessions.get(sessionId)
-    if (
-      !session ||
-      session.commands?.state !== 'ready' ||
-      key === 'Enter' ||
-      !Number.isSafeInteger(count) ||
-      count < 1 ||
-      count > 10
-    )
-      return false
-    const keys: Record<Exclude<TerminalKey, 'Enter'>, string> = {
-      ArrowUp: '\x1b[A',
-      ArrowDown: '\x1b[B',
-      ArrowLeft: '\x1b[D',
-      ArrowRight: '\x1b[C',
-      Tab: '\t',
-      Escape: '\x1b',
-      'Ctrl+R': '\x12'
-    }
-    if (!Object.hasOwn(keys, key) || (count > 1 && !key.startsWith('Arrow'))) return false
-    if (!this.writeTask(session, keys[key].repeat(count))) return false
-    session.commands.takeOver()
-    return true
+    if (!session || !this.hasShell(session) || !session.input) return false
+    const seq = resolveTerminalKey(key, repeat)
+    if (!seq) return false
+    return this.writeTask(session, seq)
   }
 
   private writeTask(session: SSHSessionInfo, text: string): boolean {
@@ -747,13 +792,13 @@ export class SSHService {
           this.sendToRenderer(`ssh:inputError:${sessionId}`, message)
         }
         session.input = new TerminalInputFlow(stream, (message) => {
-          session.commands?.inputFailed()
+          session.activeCommand?.inputFailed()
           report(message)
         })
         const output = new TerminalOutputPump(
           stream,
           (frame) => {
-            session.commands?.observe(frame.data)
+            session.activeCommand?.observe(frame.data)
             if (!this.sendToRenderer(`ssh:data:${sessionId}`, frame)) this.disconnect(sessionId)
           },
           report,
@@ -774,28 +819,7 @@ export class SSHService {
         resolve({ success: true })
       }
 
-      const task = session.commands
-      if (!task) {
-        session.client.shell(pty, attach)
-        return
-      }
-      // 只有初始化使用一次带 PTY 的 exec。业务输入和手工操作共用原来的可见 Shell。
-      session.client.exec(task.startupCommand, { pty }, (error, stream) => {
-        if (!error) return attach(undefined, stream)
-        // 服务端禁止 exec 时仍可手工使用。已失效的连接绝不重开通道。
-        task.dispose()
-        session.commands = undefined
-        if (this.sessions.get(sessionId) !== session || !session.connected) {
-          resolve({ success: false, error: '连接已关闭' })
-          return
-        }
-        try {
-          session.client.shell(pty, attach)
-        } catch {
-          this.disconnect(sessionId)
-          resolve({ success: false, error: '打开 Shell 失败' })
-        }
-      })
+      session.client.shell(pty, attach)
     }).catch((error: unknown) => {
       if (this.sessions.get(sessionId) === session) this.disconnect(sessionId)
       return { success: false, error: error instanceof Error ? error.message : '打开 Shell 失败' }
@@ -816,14 +840,9 @@ export class SSHService {
   sendData(sessionId: string, data: string, source: 'input' | 'reply' = 'input'): void {
     const session = this.sessions.get(sessionId)
     if (!session?.connected || !session.input || typeof data !== 'string' || !data) return
-    const task = session.commands
-    if (
-      task &&
-      task.state !== 'manual' &&
-      task.state !== 'closed' &&
-      !(source === 'reply' && isTerminalReply(data))
-    ) {
-      task.takeOver()
+    const manualTask = !(source === 'reply' && isTerminalReply(data))
+    if (manualTask && session.activeCommand?.active) {
+      session.activeCommand.takeOver()
       for (const listener of this.taskTakeOverListeners) listener(sessionId)
     }
     this.outputs.get(sessionId)?.noteInput()
@@ -844,13 +863,14 @@ export class SSHService {
 
   private finishSession(session: SSHSessionInfo): void {
     const sessionId = session.id
+    session.activeCommand?.dispose()
+    session.activeCommand = undefined
     this.notifyShell(session, false)
     this.dismissHostKeyPrompts(sessionId)
     this.sessions.delete(sessionId)
     this.pendingTerminalSizes.delete(sessionId)
     this.shellOpenPromises.delete(sessionId)
     session.connected = false
-    session.commands?.dispose()
     session.input?.dispose()
     session.shell = null
     const output = this.outputs.get(sessionId)
@@ -894,7 +914,8 @@ export class SSHService {
       this.notifyShell(session, false)
       session.connected = false
       this.sessions.delete(sessionId)
-      session.commands?.dispose()
+      session.activeCommand?.dispose()
+      session.activeCommand = undefined
       session.input?.dispose()
       // 先关闭 SFTP 子系统
       const ext = session as SSHSessionInfoExt

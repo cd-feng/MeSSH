@@ -1,237 +1,258 @@
-import { describe, it, expect, vi } from 'vitest'
-import { DEFAULT_AI_CONFIG, type AiAuditEntry } from '../../shared/ai'
-import { DEFAULT_SETTINGS } from '../../shared/store'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { DEFAULT_AI_CONFIG, type AiConfig, type AiState } from '../../shared/ai'
+import type { PiRunOptions, PiRunResult } from './pi-adapter'
 import { AiRunService } from './run-service'
-import { ToolRegistry } from './tools/registry'
-import { applicationTools } from './tools/application'
-import type { PiRunOptions } from './pi-adapter'
+import { ok, str, ToolRegistry } from './tools/registry'
 
-function setup(handler: (opts: PiRunOptions) => Promise<void>): {
-  service: AiRunService
-  idle: () => Promise<void>
-  tools: ToolRegistry
-  ui: () => Promise<boolean>
-  test: () => Promise<unknown>
-  audit: AiAuditEntry[]
-  config: typeof DEFAULT_AI_CONFIG
-} {
-  const audit: AiAuditEntry[] = []
-  const ui = vi.fn(async () => true)
-  const test = vi.fn(async () => ({ text: true as const, tools: true, reasoning: null }))
-  const config = {
+function makeService(
+  invoke: (options: PiRunOptions) => Promise<PiRunResult>,
+  configPatch: Partial<AiConfig & { apiKey?: string }> = {}
+): { service: AiRunService; states: AiState[]; audits: unknown[] } {
+  const states: AiState[] = []
+  const audits: unknown[] = []
+  const registry = new ToolRegistry({
+    terminal: {
+      description: '终端测试工具',
+      actions: {
+        read: {
+          title: '读取终端内容',
+          access: 'read',
+          run: () => ok('已读取终端内容', { text: 'htop live screen' })
+        },
+        run: {
+          title: '执行终端命令',
+          access: 'write',
+          fields: { command: str(256) },
+          required: ['command'],
+          run: async (ctx, args) => {
+            const command = String(args.command)
+            if (command.startsWith('rm ')) {
+              await ctx.ask(
+                { kind: 'approve', title: '受限命令确认', description: command },
+                { forceConfirm: true }
+              )
+            }
+            return ok('已执行', {
+              command,
+              state: command === 'htop' ? 'interactive' : 'completed'
+            })
+          }
+        }
+      }
+    }
+  })
+
+  const config: AiConfig & { apiKey?: string } = {
     ...DEFAULT_AI_CONFIG,
     enabled: true,
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    model: 'test',
-    apiKey: 'fixture-key'
+    mode: 'full',
+    baseUrl: 'https://example.invalid/v1',
+    model: 'test-model',
+    ...configPatch
   }
-  const tools: ToolRegistry = new ToolRegistry(
-    applicationTools({
-      platform: 'win32',
-      version: '5.0.2',
-      test,
-      config: () => config,
-      settings: () => DEFAULT_SETTINGS,
-      describe: (name, action) => tools.describe(name, action)
-    })
-  )
+
   const service = new AiRunService({
     config: () => config,
-    tools,
-    ui,
-    audit: (entry) => audit.push(entry),
-    publish: () => {},
-    invoke: async (options) => {
-      await handler(options)
-      return { text: '完成', turns: 1, toolCalls: 0 }
-    }
+    tools: registry,
+    publish: (state) => states.push(structuredClone(state)),
+    ui: vi.fn(async () => true),
+    audit: (entry) => audits.push(entry),
+    invoke
   })
-  const idle = (): Promise<void> => vi.waitFor(() => expect(service.state().run).toBeUndefined())
-  return { service, idle, tools, ui, test, audit, config }
-}
-function call(
-  opts: PiRunOptions,
-  tool: string,
-  args: Record<string, unknown>,
-  id = '1'
-): Promise<unknown> {
-  const target = opts.tools!.find((t) => t.name === tool)!
-  return target.execute(args, opts.signal!, id).then((data) => JSON.parse(data))
+
+  return { service, states, audits }
 }
 
-describe('应用助手与任务生命周期', () => {
-  it.each([
-    ['新建一个会话', '本轮没有更改会话'],
-    ['帮我重启 Docker 容器', '本轮没有执行容器重启']
-  ])('没有对应的实际工具调用时，在模型回复后给出本机提示 %s', async (text, note) => {
-    const { service, idle } = setup(async (opts) => {
-      opts.onText?.('已经完成')
-    })
-    service.start({ text })
-    await idle()
-    expect(service.state().conversations[0].entries.at(-1)).toMatchObject({
-      role: 'notice',
-      text: expect.stringContaining(note)
-    })
+describe('AiRunService 重构核心流程', () => {
+  it('只读模式在工具声明与执行层同时硬拦截写操作', async () => {
+    let seenTools: string[] = []
+    let writeResult = ''
+    const { service } = makeService(
+      async (options) => {
+        seenTools = (options.tools ?? []).map((t) =>
+          JSON.stringify((t.parameters.properties as Record<string, unknown>).action)
+        )
+        const terminal = options.tools![0]
+        writeResult = await terminal.execute(
+          { action: 'run', command: 'ls' },
+          options.signal!,
+          'c1'
+        )
+        return { text: '当前为只读模式', turns: 1, toolCalls: 1 }
+      },
+      { mode: 'readonly' }
+    )
+
+    service.start({ text: '执行 ls' })
+    await vi.waitFor(() => expect(service.state().run).toBeUndefined())
+    expect(seenTools).toEqual([JSON.stringify({ type: 'string', enum: ['read'] })])
+    expect(JSON.parse(writeResult)).toMatchObject({ status: 'denied', errorCode: 'NOT_AUTHORIZED' })
   })
-  it('字段混用时只返回对应动作的合法定义，既不执行也不复述模型填写的内容', async () => {
-    const { tools } = setup(async () => {})
-    const rejected = tools.invalidArguments('app', {
-      action: 'state',
-      page: 'sensitive-input'
+
+  it('完全控制下受限命令拒批不会连坐锁死后续只读调用，htop 后读屏正常放行', async () => {
+    const results: unknown[] = []
+    const { service } = makeService(async (options) => {
+      const terminal = options.tools![0]
+      results.push(
+        JSON.parse(
+          await terminal.execute({ action: 'run', command: 'htop' }, options.signal!, 'c1')
+        )
+      )
+      results.push(JSON.parse(await terminal.execute({ action: 'read' }, options.signal!, 'c2')))
+      results.push(
+        JSON.parse(
+          await terminal.execute({ action: 'run', command: 'rm -rf /tmp/x' }, options.signal!, 'c3')
+        )
+      )
+      // 即使上一条受限命令被用户拒绝，后续只读读屏仍应正常放行，不再报错 NOT_AUTHORIZED
+      results.push(JSON.parse(await terminal.execute({ action: 'read' }, options.signal!, 'c4')))
+      return { text: '全部汇报完成', turns: 2, toolCalls: 4 }
     })
-    expect(rejected).toMatchObject({
-      status: 'failed',
-      errorCode: 'INVALID_ARGUMENT',
-      data: { action: 'state', fields: { include: { type: 'array' } } }
-    })
-    expect(JSON.stringify(rejected)).not.toContain('sensitive-input')
-    expect(tools.invalidArguments('app', { action: 'constructor' })).not.toHaveProperty('data')
-    expect(tools.invalidArguments('constructor', { action: 'state' })).not.toHaveProperty('data')
-  })
-  it('按任务裁剪模型工具，查询帮助后才能在该轮发现其它类别', async () => {
-    const shown: boolean[] = []
-    const { service, idle } = setup(async (opts) => {
-      shown.push(opts.showTool!('sftp'), opts.showTool!('docker'))
-      await call(opts, 'app', { action: 'help', tool: 'sftp' })
-      shown.push(opts.showTool!('sftp'))
-    })
-    service.start({ text: '查看已保存的会话' })
-    await idle()
-    service.start({ text: '登录演示机重启 Docker 容器' })
-    await idle()
-    expect(shown).toEqual([false, false, true, false, false, true])
-  })
-  it('未启用、已关闭对话、过长消息及已保存的密钥均不会触发网络请求', () => {
-    const invoke = vi.fn()
-    const { service, config } = setup(invoke)
-    expect(() => service.start({ text: ' fixture-key ' })).toThrow(/API Key/)
-    expect(() => service.start({ text: 'hi', conversationId: '不存在' })).toThrow(/已关闭/)
-    expect(() => service.start({ text: 'x'.repeat(8001) })).toThrow()
-    config.enabled = false
-    expect(() => service.start({ text: 'hi' })).toThrow(/启用/)
-    expect(invoke).not.toHaveBeenCalled()
-  })
-  it('按动作拒绝多余字段、缺少必填项和类型转换', () => {
-    const { tools } = setup(async () => {})
-    expect(tools.lookup('app', { action: 'state', include: ['version'] })).toBeTruthy()
-    for (const args of [
-      { action: 'open' },
-      { action: 'state', page: 'editor' },
-      { action: 'state', approved: true },
-      { action: 'state', include: 'version' },
-      { action: 'state', include: ['unknown'] },
-      { action: 'toString' },
-      { action: 'constructor' },
-      { action: '__proto__' }
-    ])
-      expect(tools.lookup('app', args)).toBeUndefined()
-    expect(tools.lookup('toString', { action: 'state' })).toBeUndefined()
-  })
-  it('预览裁剪工具声明，执行前再次检查动作，不返回 AI 密钥和地址', async () => {
-    const replies: unknown[] = []
-    const { service, idle, ui } = setup(async (opts) => {
-      replies.push(opts.tools)
-      replies.push(await call(opts, 'app', { action: 'open', page: 'editor' }))
-      replies.push(await call(opts, 'settings', { action: 'read', section: 'ai' }, '2'))
-    })
-    service.start({ text: '偏好', mode: 'preview' })
-    await idle()
-    expect(replies[1]).toMatchObject({ status: 'denied' })
-    expect(replies[2]).toMatchObject({ status: 'ok', data: { model: 'test' } })
-    expect(JSON.stringify(replies)).not.toMatch(/fixture-key|127\.0\.0\.1|test_ai/)
-    expect(ui).not.toHaveBeenCalled()
-  })
-  it('新对话不继承先前的上下文，应用动作保持当前窗口绑定', async () => {
-    const history: unknown[] = []
-    const { service, idle, ui } = setup(async (opts) => {
-      history.push(opts.history)
-      await call(opts, 'app', { action: 'open', page: 'manager' })
-      opts.onText?.('已')
-      opts.onText?.('打开')
-    })
-    const id = service.start({ text: '打开会话管理' })
-    await idle()
-    service.start({ conversationId: id, text: '再打开' })
-    await idle()
-    service.start({ text: '新任务' })
-    await idle()
-    expect(history).toEqual([
-      [],
-      [
-        { role: 'user', text: '打开会话管理' },
-        { role: 'step', tool: 'app', action: 'open', status: 'ok' },
-        { role: 'assistant', text: '已打开' }
-      ],
-      []
-    ])
-    expect(ui).toHaveBeenCalledTimes(3)
-    service.forget(id)
-    expect(service.state().conversations).toHaveLength(1)
-  })
-  it('批准绑定请求及任务，只消费一次并保留最少记录', async () => {
-    const { service, idle, test, audit } = setup(async (opts) => {
-      await call(opts, 'settings', { action: 'test_ai' })
-    })
-    const thread = service.start({ text: '测试模型' })
-    expect(() => service.start({ text: '重复' })).toThrow()
-    expect(() => service.forget(thread)).toThrow()
+
+    service.start({ text: '打开 htop 再测试受限确认' })
     await vi.waitFor(() => expect(service.state().run?.approval).toBeDefined())
     const run = service.state().run!
-    const input = { runId: run.id, approvalId: run.approval!.id, accept: true }
-    expect(() => service.decide({ ...input, runId: 'other' })).toThrow()
-    expect(() => service.decide({ ...input, selected: ['no'] })).toThrow()
-    expect(test).not.toHaveBeenCalled()
-    service.decide(input)
-    expect(() => service.decide(input)).toThrow()
-    await idle()
-    expect(test).toHaveBeenCalledOnce()
-    expect(audit.map((entry) => entry.status)).toEqual(['running', 'ok'])
-    expect(audit[0].operationId).toBe(audit[1].operationId)
-    expect(JSON.stringify(audit)).not.toMatch(/fixture-key|测试模型/)
-  })
-  it('拒绝之后同一模型轮次内不能继续执行下一项变更', async () => {
-    const replies: unknown[] = []
-    const { service, idle, test, ui } = setup(async (opts) => {
-      replies.push(await call(opts, 'settings', { action: 'test_ai' }))
-      replies.push(await call(opts, 'app', { action: 'open', page: 'files' }, '2'))
-    })
-    service.start({ text: '检查配置' })
-    await vi.waitFor(() => expect(service.state().run?.approval).toBeTruthy())
-    const run = service.state().run!
     service.decide({ runId: run.id, approvalId: run.approval!.id, accept: false })
-    await idle()
-    expect(replies).toMatchObject([{ status: 'denied' }, { status: 'denied' }])
-    expect(test).not.toHaveBeenCalled()
-    expect(ui).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(service.state().run).toBeUndefined())
+
+    expect(results).toEqual([
+      expect.objectContaining({ status: 'ok', data: { command: 'htop', state: 'interactive' } }),
+      expect.objectContaining({ status: 'ok', data: { text: 'htop live screen' } }),
+      expect.objectContaining({ status: 'denied', errorCode: 'NOT_AUTHORIZED' }),
+      expect.objectContaining({ status: 'ok', data: { text: 'htop live screen' } })
+    ])
   })
-  it.each(['resume', 'cancel', 'takeOver'] as const)(
-    '暂停后 %s 控制下一次工具调用',
-    async (command) => {
-      const { service, idle, ui } = setup(async (opts) => {
-        await Promise.resolve()
-        await call(opts, 'app', { action: 'open', page: 'manager' })
-      })
-      service.start({ text: '打开管理器' })
-      const id = service.state().run!.id
-      service.control(id, 'pause')
-      await new Promise((r) => setImmediate(r))
-      expect(ui).not.toHaveBeenCalled()
-      service.control(id, command)
-      await idle()
-      expect(ui).toHaveBeenCalledTimes(command === 'resume' ? 1 : 0)
-    }
-  )
-  it('窗口重建时撤销待审批和对话，丢弃旧模型回复', async () => {
-    const { service, test } = setup(async (opts) => {
-      await call(opts, 'settings', { action: 'test_ai' })
-      opts.onText?.('迟到回复')
+
+  it('多轮对话保留步骤摘要，并拦截消息中包含的敏感凭据', async () => {
+    let secondHistory: PiRunOptions['history']
+    let calls = 0
+    const { service } = makeService(async (options) => {
+      calls++
+      if (calls === 1) {
+        await options.tools![0].execute({ action: 'run', command: 'htop' }, options.signal!, 'c1')
+        return { text: 'htop 已打开', turns: 1, toolCalls: 1 }
+      }
+      secondHistory = options.history
+      return { text: '收到后续指令', turns: 1, toolCalls: 0 }
     })
-    service.start({ text: '测试' })
-    await vi.waitFor(() => expect(service.state().run?.approval).toBeTruthy())
+
+    expect(() => service.start({ text: 'password: my-secret-password' })).toThrow(/凭据/)
+    const cid = service.start({ text: '打开 htop' })
+    await vi.waitFor(() => expect(service.state().run).toBeUndefined())
+
+    service.start({ conversationId: cid, text: '退出它' })
+    await vi.waitFor(() => expect(service.state().run).toBeUndefined())
+    expect(secondHistory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'step',
+          tool: 'terminal',
+          action: 'run',
+          summary: '已执行'
+        })
+      ])
+    )
+  })
+
+  it('拖拽附加本地文件时校验真实文件、向模型注入 attachmentId，且仅在当前对话内可解析', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'messh-ai-attach-'))
+    const file = join(dir, 'app.conf')
+    writeFileSync(file, 'server_name demo;')
+    try {
+      let seenPrompt = ''
+      const { service } = makeService(async (options) => {
+        seenPrompt = options.prompt
+        return { text: '收到文件', turns: 1, toolCalls: 0 }
+      })
+      expect(() =>
+        service.start({ text: '上传文件夹', attachments: [{ path: dir, name: 'dir' }] })
+      ).toThrow(/文件夹/)
+
+      service.start({ text: '帮我传到 /etc/nginx', attachments: [{ path: file }] })
+      await vi.waitFor(() => expect(service.state().run).toBeUndefined())
+      expect(seenPrompt).toContain('attachmentId=att_')
+      expect(seenPrompt).toContain('app.conf')
+      const userEntry = service.state().conversations[0].entries[0]
+      expect(userEntry.kind === 'message' && userEntry.attachments).toEqual([
+        expect.objectContaining({ name: 'app.conf', size: 17 })
+      ])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('启动时恢复持久化对话，执行过程落盘，reset 保留历史，forget 同步删除', async () => {
+    const persisted = new Map<string, ReturnType<AiRunService['state']>['conversations'][number]>()
+    const existing = {
+      id: 'old-conv',
+      title: '历史排查',
+      updatedAt: 1000,
+      entries: [
+        {
+          kind: 'message' as const,
+          role: 'user' as const,
+          id: 'u1',
+          text: '上次查过什么',
+          at: 1000
+        }
+      ]
+    }
+    persisted.set(existing.id, existing)
+
+    const registry = new ToolRegistry({
+      terminal: {
+        description: '终端测试工具',
+        actions: {
+          read: {
+            title: '读取终端内容',
+            access: 'read',
+            run: () => ok('已读取', { text: 'ok' })
+          }
+        }
+      }
+    })
+    const service = new AiRunService({
+      config: () => ({
+        ...DEFAULT_AI_CONFIG,
+        enabled: true,
+        mode: 'full',
+        baseUrl: 'https://example.invalid/v1',
+        model: 'test-model'
+      }),
+      tools: registry,
+      publish: vi.fn(),
+      ui: vi.fn(async () => true),
+      audit: vi.fn(),
+      loadConversations: () => Array.from(persisted.values()),
+      saveConversation: (conv) => persisted.set(conv.id, structuredClone(conv)),
+      deleteConversation: (id) => persisted.delete(id),
+      clearConversations: () => persisted.clear(),
+      invoke: async (options) => {
+        await options.tools![0].execute({ action: 'read' }, options.signal!, 'c1')
+        return { text: '已保存回答', turns: 1, toolCalls: 1 }
+      }
+    })
+
+    expect(service.state().conversations.map((c) => c.id)).toEqual(['old-conv'])
+    const newId = service.start({ text: '检查当前状态' })
+    await vi.waitFor(() => expect(service.state().run).toBeUndefined())
+    expect(
+      persisted.get(newId)?.entries.some((e) => e.kind === 'message' && e.role === 'assistant')
+    ).toBe(true)
+
+    // 窗口重载或配置变更触发 reset 不应清空已保存的历史对话
     service.reset()
-    await new Promise((r) => setImmediate(r))
-    expect(test).not.toHaveBeenCalled()
-    expect(service.state().conversations).toHaveLength(0)
+    expect(service.state().conversations.map((c) => c.id)).toEqual([newId, 'old-conv'])
+
+    service.forget('old-conv')
+    expect(persisted.has('old-conv')).toBe(false)
+    expect(service.state().conversations.map((c) => c.id)).toEqual([newId])
+
+    service.forgetAll()
+    expect(persisted.size).toBe(0)
+    expect(service.state().conversations).toEqual([])
   })
 })

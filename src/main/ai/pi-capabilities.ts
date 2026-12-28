@@ -14,6 +14,11 @@ export interface PiModelCapabilities {
   compat?: Model<AiProtocol>['compat']
 }
 
+export interface PiModelLimits {
+  contextWindow: number
+  maxTokens: number
+}
+
 // 只引入目录数据。Chat Completions 兼容网关和 Pi Messages 没有唯一对应的厂商目录。
 const catalogs: Partial<Record<AiProtocol, Record<string, Model<AiProtocol>>>> = {
   'openai-responses': OPENAI_MODELS,
@@ -22,6 +27,18 @@ const catalogs: Partial<Record<AiProtocol, Record<string, Model<AiProtocol>>>> =
   'google-generative-ai': GOOGLE_MODELS,
   'google-vertex': GOOGLE_VERTEX_MODELS,
   'mistral-conversations': MISTRAL_MODELS
+}
+
+/** 读取官方目录中登记的上下文与输出上限，未登记的兼容模型由调用方采用高默认上限。 */
+export function getModelLimits(protocol: AiProtocol, id: string): PiModelLimits | undefined {
+  const catalog = catalogs[protocol]
+  if (!catalog) return undefined
+  const google = protocol === 'google-generative-ai' || protocol === 'google-vertex'
+  const key = google ? id.trim().replace(/^models\//, '') : id.trim()
+  if (!Object.hasOwn(catalog, key)) return undefined
+  const model = catalog[key]
+  if (model.api !== protocol) return undefined
+  return { contextWindow: model.contextWindow, maxTokens: model.maxTokens }
 }
 
 /** 只复制推理相关选项。地址、身份、工具协议等仍由用户的网关配置决定。 */

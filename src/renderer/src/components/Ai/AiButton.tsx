@@ -3,7 +3,7 @@ import { Tooltip } from 'antd'
 import { StopOutlined } from '@ant-design/icons'
 import { useAiStore } from '../../stores/aiStore'
 
-export function Sparkle({ size = 17 }: { size?: number }): JSX.Element {
+export function Sparkle({ size = 15 }: { size?: number }): JSX.Element {
   return (
     <svg
       width={size}
@@ -40,7 +40,6 @@ export function AiButton(): JSX.Element {
           onClick={() => show(!open)}
         >
           <Sparkle />
-          <span>AI</span>
           {phase && <i aria-hidden="true" />}
         </button>
       </Tooltip>

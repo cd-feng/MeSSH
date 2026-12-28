@@ -1,351 +1,348 @@
 import { randomUUID } from 'node:crypto'
-import { StringDecoder } from 'node:string_decoder'
 import { stripVTControlCharacters } from 'node:util'
 
-export type TerminalCommandState = 'starting' | 'ready' | 'queued' | 'running' | 'manual' | 'closed'
+const MAX_COMMAND_LENGTH = 4096
+const MAX_OUTPUT_BYTES = 64 * 1024
+const DEFAULT_OUTPUT_BYTES = 32 * 1024
+const DEFAULT_TIMEOUT_MS = 15_000
+const MAX_TIMEOUT_MS = 60_000
+const DEFAULT_SETTLE_MS = 350
+const DEFAULT_INTERACTIVE_SETTLE_MS = 450
+const MAX_INTERACTIVE_WAIT_MS = 1200
+// eslint-disable-next-line no-control-regex
+const OSC_SEQUENCE_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+// eslint-disable-next-line no-control-regex
+const ALTERNATE_SCREEN_RE = /\x1b\[\?(?:\d+;)*(?:1049|1047|47)(?:;\d+)*h/
 
-interface WaitOptions {
-  timeoutMs?: number
-  signal?: AbortSignal
+function stripTerminalEscapes(text: string): string {
+  return stripVTControlCharacters(text.replace(OSC_SEQUENCE_RE, ''))
 }
 
-export interface TerminalCommandOptions extends WaitOptions {
-  /** 仅限制本地观察副本。终端仍收到完整的 SSH 输出。 */
+export const TERMINAL_KEY_SEQUENCES = {
+  Enter: '\r',
+  Escape: '\x1b',
+  Tab: '\t',
+  Space: ' ',
+  Backspace: '\x7f',
+  'Ctrl+C': '\x03',
+  'Ctrl+D': '\x04',
+  'Ctrl+Z': '\x1a',
+  'Ctrl+L': '\x0c',
+  'Ctrl+R': '\x12',
+  'Ctrl+U': '\x15',
+  ArrowUp: '\x1b[A',
+  ArrowDown: '\x1b[B',
+  ArrowRight: '\x1b[C',
+  ArrowLeft: '\x1b[D',
+  PageUp: '\x1b[5~',
+  PageDown: '\x1b[6~',
+  q: 'q'
+} as const
+
+export type TerminalKeyName = keyof typeof TERMINAL_KEY_SEQUENCES
+
+export type TerminalRunState =
+  | 'completed'
+  | 'interactive'
+  | 'waiting_input'
+  | 'running'
+  | 'interrupted'
+  | 'taken_over'
+  | 'closed'
+  | 'rejected'
+
+export interface TerminalCommandOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+  settleMs?: number
+  interactiveSettleMs?: number
   outputLimit?: number
 }
 
 export interface TerminalCommandResult {
-  status: 'ok' | 'failed' | 'cancelled' | 'unknown'
+  status: 'ok' | 'cancelled' | 'failed'
+  state: TerminalRunState
   commandRef: string
-  exitCode?: number
-  /** 本机原始输出。向模型分享前须另外过滤、脱敏并核对读取范围。 */
   output: string
   truncated: boolean
-  errorCode?:
-    | 'INVALID_ARGUMENT'
-    | 'TERMINAL_NOT_READY'
-    | 'TERMINAL_BUSY'
-    | 'INPUT_REJECTED'
-    | 'INPUT_ERROR'
-    | 'COMMAND_FAILED'
-    | 'INTERRUPTED'
-    | 'CANCELLED'
-    | 'TIMEOUT'
-    | 'TAKEN_OVER'
-    | 'USER_INPUT_REQUIRED'
-    | 'INVALID_BOUNDARY'
-    | 'CONNECTION_CLOSED'
+  errorCode?: string
 }
 
-type Failure = NonNullable<TerminalCommandResult['errorCode']>
-
-const MAX_OUTPUT = 256 * 1024
-const MAX_LINE = 4095
-const MAX_MARKER_LENGTH = 48
-
-/**
- * 专用可见 PTY 仅启动一次交互 Bash。引导程序只有本机生成的 UUID，不插入业务命令。
- * PS0 在回显完成、执行前发出开始标记。PROMPT_COMMAND 在下个提示前采集上一条退出码。
- * 不修改远端配置，标记也不传给下一级 shell。序号用于关联输出，不能充当授权凭据。
- */
-export function bashStartup(id: string): string {
-  if (!/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(id))
-    throw new Error('无效的终端绑定标识')
-  const marker = `\\033]633;M;MeSSH=${id};`
-  const prompt = [
-    '__messh_rc=$?',
-    'if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then',
-    '  set +H',
-    '  if [[ ! -v __messh_n ]]; then',
-    '    export -n PROMPT_COMMAND PS0 PS1 INPUTRC',
-    '    __messh_n=1',
-    `    builtin printf "${marker}ready\\007"`,
-    '  else',
-    `    builtin printf "${marker}end;%d;%d\\007" "$__messh_n" "$__messh_rc"`,
-    '    ((__messh_n+=1))',
-    '  fi',
-    `  builtin printf -v PS0 "${marker}start;%d\\007" "$__messh_n"`,
-    'else',
-    `  builtin printf "${marker}unsupported\\007"`,
-    '  unset PROMPT_COMMAND',
-    'fi'
-  ].join('\n')
-  return `exec env INPUTRC=/dev/null 'PS1=\\u@\\h:\\w\\$ ' 'PROMPT_COMMAND=${prompt}' /bin/bash --noprofile --norc -i`
-}
-
-/** 保留首部，后半段使用环形缓冲。大量输出不会反复复制或保留原帧。 */
-class CommandOutput {
-  private readonly data: Buffer
-  private readonly middle: number
-  private cursor = 0
-  truncated = false
-
-  constructor(limit: number) {
-    this.data = Buffer.alloc(limit)
-    this.middle = Math.floor(limit / 2)
-  }
-
-  append(text: string): void {
-    const bytes = Buffer.from(text)
-    const { data, middle } = this
-    const copied = bytes.copy(data, this.cursor)
-    this.cursor += copied
-    if (copied === bytes.length) return
-    this.truncated = true
-    const from = Math.max(copied, bytes.length - (data.length - middle))
-    this.cursor = middle + bytes.copy(data, middle, from)
-  }
-
-  value(): string {
-    if (!this.truncated) return this.data.toString('utf8', 0, this.cursor)
-    const { data, cursor, middle } = this
-    // 截断点落在码点中间时，两边都丢掉残缺的字节。
-    const head = new StringDecoder('utf8').write(data.subarray(0, middle))
-    const tail = Buffer.concat([data.subarray(cursor), data.subarray(middle, cursor)])
-    const gap = '\n…\n'
-    let start = Buffer.byteLength(gap)
-    if (start >= tail.length) return head
-    while (start < tail.length && (tail[start] & 0xc0) === 0x80) start++
-    return head + gap + tail.toString('utf8', start)
-  }
-}
-
-interface PendingCommand {
-  ref: string
-  output: CommandOutput
-  interrupted: boolean
-  tail: string
-  finish: (result: TerminalCommandResult) => void
-}
-
-function validTimeout(timeoutMs: number): boolean {
-  return Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000
-}
-
-export function isTerminalCommand(command: unknown): command is string {
+/** 校验待发送的单行终端命令或文本，拒绝换行与非法控制字符。 */
+export function isTerminalCommand(value: unknown): value is string {
   return (
-    typeof command === 'string' &&
-    command.trim().length > 0 &&
-    Buffer.byteLength(command) <= MAX_LINE &&
-    command.isWellFormed() &&
-    !/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(command)
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_COMMAND_LENGTH &&
+    !/[\r\n]/.test(value) &&
+    !/(?!\t)[\p{Cc}\p{Bidi_Control}]/u.test(value)
   )
 }
 
+export function resolveTerminalKey(key: string, repeat = 1): string | undefined {
+  if (!Object.hasOwn(TERMINAL_KEY_SEQUENCES, key)) return undefined
+  if (!Number.isSafeInteger(repeat) || repeat < 1 || repeat > 10) return undefined
+  const seq = TERMINAL_KEY_SEQUENCES[key as TerminalKeyName]
+  return seq.repeat(repeat)
+}
+
+/** 判断最后一行未换行内容是否像交互式 Shell/REPL 提示符。 */
+export function looksLikeShellPrompt(line: string): boolean {
+  const trimmedEnd = line.replace(/[ \t]+$/, '')
+  if (!trimmedEnd || trimmedEnd.length > 200) return false
+  // 常见 bash/zsh/sh/fish/root/PowerShell/MySQL/Python/网络设备提示符结尾
+  return /[$#%>\u276f\u279c\u03bb\u00bb]$/.test(trimmedEnd)
+}
+
+/** 清理命令原始输出：去 ANSI、去首行命令回显与末行提示符。 */
+export function cleanCommandOutput(raw: string, command: string): string {
+  if (!raw) return ''
+  const stripped = stripTerminalEscapes(raw).replace(/\r\n/g, '\n')
+  const lines = stripped.split('\n').map((line) => {
+    // 处理仅使用 \r 覆盖同一行的进度输出
+    if (!line.includes('\r')) return line
+    const parts = line.split('\r')
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (parts[i]) return parts[i]
+    }
+    return ''
+  })
+  const trimmedCmd = command.trim()
+  if (lines.length > 0) {
+    const first = lines[0].trim()
+    if (first === trimmedCmd || (trimmedCmd.length > 0 && first.endsWith(trimmedCmd))) {
+      lines.shift()
+    }
+  }
+  if (lines.length > 0 && looksLikeShellPrompt(lines[lines.length - 1])) {
+    lines.pop()
+  }
+  while (lines.length > 0 && !lines[0].trim()) lines.shift()
+  while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop()
+  return lines.join('\n')
+}
+
+function validTimeout(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 1 && value <= MAX_TIMEOUT_MS
+}
+
+class BoundedBuffer {
+  private readonly chunks: Buffer[] = []
+  private size = 0
+  truncated = false
+
+  constructor(private readonly limit: number) {}
+
+  append(text: string): void {
+    const chunk = Buffer.from(text)
+    if (this.size + chunk.length <= this.limit) {
+      this.chunks.push(chunk)
+      this.size += chunk.length
+      return
+    }
+    this.truncated = true
+    const remaining = this.limit - this.size
+    if (remaining <= 0) return
+    let end = remaining
+    while (end > 0 && (chunk[end] & 0xc0) === 0x80) end--
+    if (end > 0) {
+      this.chunks.push(chunk.subarray(0, end))
+      this.size += end
+    }
+  }
+
+  value(): string {
+    return Buffer.concat(this.chunks, this.size).toString('utf8')
+  }
+}
+
 /**
- * 每条专用 SSH Channel 独占一个实例。仅旁观已解码的输出，不修改终端帧和 ACK。
- * 调用方负责校验目标、用户授权和终端绑定，人工输入前先调用 takeOver()。
- * send 必须同步整行受理或整行拒绝，false 表示没有任何字节进入输入队列。
+ * 直接向已连接的原生可见 PTY 发送干净命令并观察输出，不注入任何 rcfile 或 OSC 包装。
+ * - 普通命令：检测到提示符回显且输出静默后自动结束
+ * - 全屏交互程序（htop/vim/less 等）：检测到进入备用屏幕并短暂停稳后返回 interactive
+ * - 密码/敏感提示：立即返回 waiting_input 交由用户手动输入
+ * - 长运行命令（tail -f/ping 等）：超时后返回当前已捕获输出与 running 状态
  */
-export class TerminalCommands {
-  private readonly id = randomUUID()
-  private readonly prefix = `\x1b]633;M;MeSSH=${this.id};`
-  readonly startupCommand = bashStartup(this.id)
-  private phase: TerminalCommandState = 'starting'
-  private readonly waiting = new Set<(ready: boolean) => void>()
-  private seq = 1
-  private partial = ''
-  private pending?: PendingCommand
+export class VisibleTerminalRunner {
+  readonly commandRef = randomUUID()
+  private phase: 'running' | 'done' = 'running'
+  private sawNewline = false
+  private enteredAlternate = false
+  private interrupted = false
+  private tailRaw = ''
+  private readonly output: BoundedBuffer
+  private readonly settleMs: number
+  private readonly interactiveSettleMs: number
+  private timeoutTimer?: NodeJS.Timeout
+  private settleTimer?: NodeJS.Timeout
+  private interactiveMaxTimer?: NodeJS.Timeout
+  private onAbort?: () => void
+  private readonly signal?: AbortSignal
+  private resolve!: (result: TerminalCommandResult) => void
+  readonly done: Promise<TerminalCommandResult>
 
   constructor(
+    private readonly command: string,
     private readonly send: (text: string) => boolean,
+    options: TerminalCommandOptions = {},
     private readonly sensitivePrompt?: (text: string) => boolean
-  ) {}
-
-  get state(): TerminalCommandState {
-    return this.phase
-  }
-
-  get commandRef(): string | undefined {
-    return this.pending?.ref
-  }
-
-  waitReady({ signal, timeoutMs = 15_000 }: WaitOptions = {}): Promise<boolean> {
-    if (signal?.aborted || !validTimeout(timeoutMs)) return Promise.resolve(false)
-    if (this.phase !== 'starting') return Promise.resolve(this.phase === 'ready')
-    return new Promise((resolve) => {
-      const stop = (): void => this.takeOver()
-      const timer = setTimeout(stop, timeoutMs)
-      signal?.addEventListener('abort', stop, { once: true })
-      this.waiting.add((ready) => {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', stop)
-        resolve(ready)
-      })
+  ) {
+    const {
+      signal,
+      timeoutMs = DEFAULT_TIMEOUT_MS,
+      settleMs = DEFAULT_SETTLE_MS,
+      interactiveSettleMs = DEFAULT_INTERACTIVE_SETTLE_MS,
+      outputLimit = DEFAULT_OUTPUT_BYTES
+    } = options
+    this.signal = signal
+    this.settleMs = settleMs
+    this.interactiveSettleMs = interactiveSettleMs
+    this.output = new BoundedBuffer(
+      Number.isSafeInteger(outputLimit) && outputLimit >= 1 && outputLimit <= MAX_OUTPUT_BYTES
+        ? outputLimit
+        : DEFAULT_OUTPUT_BYTES
+    )
+    this.done = new Promise<TerminalCommandResult>((resolve) => {
+      this.resolve = resolve
     })
-  }
-
-  run(command: string, options: TerminalCommandOptions = {}): Promise<TerminalCommandResult> {
-    const { signal, timeoutMs = 60_000, outputLimit = 16 * 1024 } = options
-    const ref = randomUUID()
-    const reject = (errorCode: Failure): Promise<TerminalCommandResult> =>
-      Promise.resolve({
-        status: errorCode === 'CANCELLED' ? 'cancelled' : 'failed',
-        commandRef: ref,
-        output: '',
-        truncated: false,
-        errorCode
-      })
-    if (signal?.aborted) return reject('CANCELLED')
-    if (this.pending) return reject('TERMINAL_BUSY')
-    if (this.phase !== 'ready') return reject('TERMINAL_NOT_READY')
+    if (signal?.aborted) {
+      this.finish('cancelled', 'closed', 'CANCELLED')
+      return
+    }
     if (
       !isTerminalCommand(command) ||
       !validTimeout(timeoutMs) ||
       !Number.isSafeInteger(outputLimit) ||
       outputLimit < 1 ||
-      outputLimit > MAX_OUTPUT
-    )
-      return reject('INVALID_ARGUMENT')
-
-    return new Promise((resolve) => {
-      const stop = (): void => this.detach('CANCELLED')
-      const timer = setTimeout(() => this.detach('TIMEOUT'), timeoutMs)
-      signal?.addEventListener('abort', stop, { once: true })
-      this.pending = {
-        ref,
-        output: new CommandOutput(outputLimit),
-        interrupted: false,
-        tail: '',
-        finish: (result) => {
-          clearTimeout(timer)
-          signal?.removeEventListener('abort', stop)
-          resolve(result)
-        }
+      outputLimit > MAX_OUTPUT_BYTES
+    ) {
+      this.finish('failed', 'rejected', 'INVALID_ARGUMENT')
+      return
+    }
+    this.onAbort = () => this.finish('cancelled', 'closed', 'CANCELLED')
+    this.timeoutTimer = setTimeout(() => {
+      this.finish('ok', this.enteredAlternate ? 'interactive' : 'running')
+    }, timeoutMs)
+    signal?.addEventListener('abort', this.onAbort, { once: true })
+    try {
+      if (!this.send(command + '\r')) {
+        this.finish('failed', 'rejected', 'INPUT_REJECTED')
       }
-      this.phase = 'queued'
-      try {
-        if (!this.send(command + '\r')) this.detach('INPUT_REJECTED')
-      } catch {
-        this.detach('INPUT_ERROR')
-      }
-    })
+    } catch {
+      this.finish('failed', 'rejected', 'INPUT_ERROR')
+    }
   }
 
-  /** 取消任务不主动向远端发信号。只有另一次明确的中断请求才会发送 Ctrl+C。 */
-  interrupt(commandRef: string): boolean {
-    const current = this.pending
-    if (this.phase !== 'running' || !current || current.ref !== commandRef || current.interrupted)
-      return false
-    current.interrupted = true
+  get active(): boolean {
+    return this.phase === 'running'
+  }
+
+  interrupt(): boolean {
+    if (this.phase !== 'running' || this.interrupted) return false
+    this.interrupted = true
     try {
       return this.send('\x03')
     } catch {
-      this.detach('INPUT_ERROR')
+      this.finish('failed', 'closed', 'INPUT_ERROR')
       return false
     }
   }
 
   observe(data: string): void {
-    if (!data || this.phase === 'closed' || this.phase === 'manual') return
-    const text = this.partial + data
-    this.partial = ''
-    let offset = 0
-    while (offset < text.length) {
-      const marker = text.indexOf(this.prefix, offset)
-      if (marker === -1) {
-        const esc = text.lastIndexOf('\x1b')
-        if (esc >= offset && this.prefix.startsWith(text.slice(esc))) this.partial = text.slice(esc)
-        this.capture(text.slice(offset, text.length - this.partial.length))
-        return
-      }
-      this.capture(text.slice(offset, marker))
-      const start = marker + this.prefix.length
-      const end = text.indexOf('\x07', start)
-      if (end === -1 && text.length - start <= MAX_MARKER_LENGTH) {
-        this.partial = text.slice(marker)
-        return
-      }
-      if (end < 0 || end - start > MAX_MARKER_LENGTH || !this.boundary(text.slice(start, end))) {
-        this.detach('INVALID_BOUNDARY')
-        return
-      }
-      offset = end + 1
-    }
-  }
+    if (!data || this.phase !== 'running') return
+    const combined = this.tailRaw + data
+    this.tailRaw = combined.slice(-2048)
 
-  private capture(text: string): void {
-    const pending = this.pending
-    if (this.phase !== 'running' || !pending || !text) return
-    // 备用屏幕可能代表全屏程序，密码提示也可能跨帧。均停止自动写入和结果分享。
-    const suffix = pending.tail + text
-    const tail = suffix.slice(-1024)
-    if (
-      suffix.includes('\x1b[?1049h') ||
-      suffix.includes('\x1b[?1047h') ||
-      suffix.includes('\x1b[?47h') ||
-      this.sensitivePrompt?.(stripVTControlCharacters(tail))
-    ) {
-      this.detach('USER_INPUT_REQUIRED')
+    if (data.includes('\n')) this.sawNewline = true
+
+    if (!this.enteredAlternate && ALTERNATE_SCREEN_RE.test(combined)) {
+      this.enteredAlternate = true
+      this.clearSettle()
+      this.interactiveMaxTimer = setTimeout(() => {
+        this.finish('ok', 'interactive')
+      }, MAX_INTERACTIVE_WAIT_MS)
+      this.scheduleInteractiveSettle()
       return
     }
-    pending.tail = tail
-    pending.output.append(text)
-  }
 
-  private boundary(marker: string): boolean {
-    if (marker === 'ready' && this.phase === 'starting') {
-      this.phase = 'ready'
-      for (const ready of this.waiting) ready(true)
-      this.waiting.clear()
-      return true
+    if (this.enteredAlternate) {
+      this.scheduleInteractiveSettle()
+      return
     }
-    if (marker === `start;${this.seq}` && this.phase === 'queued') {
-      this.phase = 'running'
-      return true
+
+    this.output.append(data)
+
+    if (!this.sawNewline) return
+
+    const strippedTail = stripTerminalEscapes(this.tailRaw)
+    if (this.sensitivePrompt?.(strippedTail)) {
+      this.finish('ok', 'waiting_input')
+      return
     }
-    const end = /^end;(\d+);(\d{1,3})$/.exec(marker)
-    if (!end || this.phase !== 'running' || end[1] !== String(this.seq)) return false
-    const exitCode = Number(end[2])
-    if (exitCode > 255) return false
-    this.seq++
-    this.phase = 'ready'
-    const interrupted = this.pending?.interrupted && exitCode === 130
-    this.finish(
-      interrupted ? 'INTERRUPTED' : exitCode === 0 ? undefined : 'COMMAND_FAILED',
-      exitCode
-    )
-    return true
-  }
 
-  private finish(errorCode: Failure | undefined, exitCode?: number): void {
-    const command = this.pending
-    this.pending = undefined
-    if (!command) return
-    command.finish({
-      status: !errorCode
-        ? 'ok'
-        : errorCode === 'INTERRUPTED'
-          ? 'cancelled'
-          : exitCode !== undefined || errorCode === 'INPUT_REJECTED'
-            ? 'failed'
-            : 'unknown',
-      commandRef: command.ref,
-      output: errorCode === 'USER_INPUT_REQUIRED' ? '' : command.output.value(),
-      truncated: command.output.truncated,
-      ...(exitCode !== undefined ? { exitCode } : {}),
-      ...(errorCode ? { errorCode } : {})
-    })
-  }
-
-  private detach(reason: Failure): void {
-    if (this.phase === 'closed') return
-    this.phase = reason === 'CONNECTION_CLOSED' ? 'closed' : 'manual'
-    this.partial = ''
-    for (const ready of this.waiting) ready(false)
-    this.waiting.clear()
-    this.finish(reason)
+    const lastNewline = strippedTail.lastIndexOf('\n')
+    const currentLine = lastNewline >= 0 ? strippedTail.slice(lastNewline + 1) : strippedTail
+    const oscPrompt = data.includes('\x1b]133;A') || data.includes('\x1b]633;A')
+    if (oscPrompt || looksLikeShellPrompt(currentLine)) {
+      this.schedulePromptSettle()
+    } else {
+      this.clearSettle()
+    }
   }
 
   takeOver(): void {
-    this.detach('TAKEN_OVER')
+    this.finish('ok', 'taken_over')
   }
 
   inputFailed(): void {
-    this.detach('INPUT_ERROR')
+    this.finish('failed', 'closed', 'INPUT_ERROR')
   }
 
   dispose(): void {
-    this.detach('CONNECTION_CLOSED')
+    this.finish('failed', 'closed', 'CONNECTION_CLOSED')
+  }
+
+  private schedulePromptSettle(): void {
+    this.clearSettle()
+    this.settleTimer = setTimeout(() => {
+      this.finish('ok', this.interrupted ? 'interrupted' : 'completed')
+    }, this.settleMs)
+  }
+
+  private scheduleInteractiveSettle(): void {
+    this.clearSettle()
+    this.settleTimer = setTimeout(() => {
+      this.finish('ok', 'interactive')
+    }, this.interactiveSettleMs)
+  }
+
+  private clearSettle(): void {
+    if (this.settleTimer) clearTimeout(this.settleTimer)
+    this.settleTimer = undefined
+  }
+
+  private finish(
+    status: TerminalCommandResult['status'],
+    state: TerminalRunState,
+    errorCode?: string
+  ): void {
+    if (this.phase === 'done') return
+    this.phase = 'done'
+    if (this.timeoutTimer) clearTimeout(this.timeoutTimer)
+    this.timeoutTimer = undefined
+    this.clearSettle()
+    if (this.interactiveMaxTimer) clearTimeout(this.interactiveMaxTimer)
+    this.interactiveMaxTimer = undefined
+    if (this.onAbort) this.signal?.removeEventListener('abort', this.onAbort)
+    const raw = state === 'interactive' ? '' : this.output.value()
+    const output = cleanCommandOutput(raw, this.command)
+    this.resolve({
+      status,
+      state,
+      commandRef: this.commandRef,
+      output,
+      truncated: this.output.truncated,
+      ...(errorCode ? { errorCode } : {})
+    })
   }
 }

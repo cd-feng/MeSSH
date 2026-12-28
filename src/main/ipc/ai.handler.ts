@@ -1,16 +1,25 @@
+import { statSync } from 'node:fs'
+import { basename } from 'node:path'
 import {
-  app,
+  dialog,
   ipcMain,
   type BrowserWindow,
   type IpcMainEvent,
   type IpcMainInvokeEvent
 } from 'electron'
-import type { AiConfigChange, AiControl, AiDecision, AiPrompt } from '../../shared/ai'
+import type {
+  AiConfigChange,
+  AiControl,
+  AiDecision,
+  AiMode,
+  AiPrompt,
+  AiQuickPatch,
+  AiSelectedFile
+} from '../../shared/ai'
 import { isAiProtocol } from '../../shared/ai-protocol'
 import type { StoreService } from '../services/store.service'
 import { listPiModels, testPi } from '../ai/pi-adapter'
 import { AiRunService } from '../ai/run-service'
-import { connectionBinding } from '../ai/tools/tabs'
 import { sshService } from '../services/ssh.service'
 import { desktopTools, type AiDesktop } from '../ai/tools'
 import { AiViewRouter } from './ai-view'
@@ -46,10 +55,8 @@ export function registerAiHandlers(
   const registry = desktopTools(store, desktop)
   let prompted: string | undefined
   const runs = new AiRunService({
-    releaseTerminal: (id) => sshService.commandsFor(id)?.takeOver(),
+    releaseTerminal: (id) => sshService.takeOverTerminal(id),
     config: () => store.resolveAiConfig(),
-    revision: (kind, id) =>
-      kind === 'session' ? connectionBinding(store.getConnectionSummary(id)) : undefined,
     tools: registry,
     publish: (state) => {
       const approval = state.run?.approval?.id
@@ -63,17 +70,21 @@ export function registerAiHandlers(
       send('ai:state', state)
     },
     ui: router.request.bind(router),
-    audit: (item) => store.saveAiOperation(item)
+    audit: (item) => store.saveAiOperation(item),
+    loadConversations: () => store.listAiConversations(),
+    saveConversation: (conversation) => store.saveAiConversation(conversation),
+    deleteConversation: (id) => store.deleteAiConversation(id),
+    clearConversations: () => store.clearAiConversations()
   })
-  const detach = sshService.onTaskTakeOver((id) => runs.manualInput(id))
-  app.once('will-quit', detach)
+
   function handle<T extends unknown[]>(channel: string, execute: (...args: T) => unknown): void {
     ipcMain.handle('ai:' + channel, (event, ...args: T) => {
       if (!owns(event, owner)) throw new Error('仅主窗口可以使用助手')
       return execute(...args)
     })
   }
-  async function probe(input: AiConfigChange, models: boolean): Promise<unknown> {
+
+  async function probe(input: AiConfigChange | undefined, models: boolean): Promise<unknown> {
     test?.abort()
     const current = new AbortController()
     test = current
@@ -91,6 +102,7 @@ export function registerAiHandlers(
     runs.reset()
     router.clear()
   }
+
   handle('getConfig', () => store.getAiConfig())
   handle('reasoningLevels', async (protocol: unknown, model: unknown) => {
     if (!isAiProtocol(protocol) || typeof model !== 'string' || !model.trim() || model.length > 256)
@@ -101,23 +113,61 @@ export function registerAiHandlers(
   handle('saveConfig', (input: AiConfigChange) => {
     const before = store.getAiConfig()
     const saved = store.saveAiConfig(input)
-    // 不将旧服务的对话静默发给新服务。撤销未完成的跨配置授权。
     if (
       !saved.enabled ||
       saved.protocol !== before.protocol ||
       saved.baseUrl !== before.baseUrl ||
       saved.auth !== before.auth ||
       input.apiKey !== undefined
-    )
+    ) {
       reset()
-    else {
+    } else {
       const run = runs.state().run
       if (run) runs.control(run.id, 'cancel')
     }
     send('ai:configChanged', saved)
     return saved
   })
-  handle('listModels', (input: AiConfigChange) => probe(input, true))
+  handle('setMode', (mode: AiMode) => {
+    const saved = store.saveAiMode(mode)
+    send('ai:configChanged', saved)
+    return saved
+  })
+  handle('updateQuick', async (patch: AiQuickPatch) => {
+    const nextPatch: AiQuickPatch = { ...patch }
+    if (nextPatch.model !== undefined && nextPatch.reasoning === undefined) {
+      const current = store.getAiConfig()
+      const { getModelCapabilities } = await import('../ai/pi-capabilities')
+      const caps = getModelCapabilities(current.protocol, nextPatch.model)
+      if (caps && !caps.levels.includes(current.reasoning)) {
+        nextPatch.reasoning = 'default'
+      }
+    }
+    const saved = store.saveAiQuick(nextPatch)
+    send('ai:configChanged', saved)
+    return saved
+  })
+  handle('selectFiles', async (): Promise<AiSelectedFile[]> => {
+    const win = owner()
+    if (!win || win.isDestroyed()) return []
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择要附加的本地文件',
+      properties: ['openFile', 'multiSelections']
+    })
+    if (result.canceled || !result.filePaths.length) return []
+    const files: AiSelectedFile[] = []
+    for (const filePath of result.filePaths.slice(0, 10)) {
+      try {
+        const stat = statSync(filePath)
+        if (!stat.isFile()) continue
+        files.push({ path: filePath, name: basename(filePath), size: stat.size })
+      } catch {
+        // 跳过不可读项
+      }
+    }
+    return files
+  })
+  handle('listModels', (input?: AiConfigChange) => probe(input, true))
   handle('testConfig', (input: AiConfigChange) => probe(input, false))
   handle('cancelTest', () => test?.abort())
   handle('getState', () => runs.state())
@@ -125,6 +175,7 @@ export function registerAiHandlers(
   handle('control', (id: string, command: AiControl) => runs.control(id, command))
   handle('decide', (input: AiDecision) => runs.decide(input))
   handle('forget', (id: string) => runs.forget(id))
+  handle('forgetAll', () => runs.forgetAll())
   handle('operations', () => store.listAiOperations(80))
   ipcMain.on('ai:reply', (event, id: string, value: unknown) => router.reply(event, id, value))
   ipcMain.on('ai:uiReady', (event) => router.mounted(event))

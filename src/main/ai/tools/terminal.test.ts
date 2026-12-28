@@ -1,336 +1,222 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AiTab, AiUiCommand } from '../../../shared/ai'
+import { describe, expect, it, vi } from 'vitest'
+import type { AiTab } from '../../../shared/ai'
 import type { TerminalCommandResult } from '../../services/terminal-commands'
-import { ConversationRefs } from '../references'
-import { redactSecrets, shareText } from '../privacy'
-import { terminalTools } from './terminal'
-import { resolveSelectedLink } from './terminal-extra'
-import { ToolRegistry, type ActionContext, type ActionResult, type Args } from './registry'
-import type { TerminalAccess, Shell } from './terminal-target'
+import { ToolRegistry, type ActionContext, type ActionResult } from './registry'
+import { terminalTool, type TerminalToolAccess } from './terminal'
 
-describe('终端数据范围与控制权', () => {
-  const current: AiTab = {
-    id: 'tab',
-    sessionId: 'test-session',
-    connectionId: 'test-config',
-    active: true,
-    status: 'connected',
-    title: '回环'
-  }
-  const result: TerminalCommandResult = {
-    status: 'ok',
-    exitCode: 0,
-    output: 'hello\nAPI_KEY=do-not-share',
-    commandRef: 'original',
-    truncated: false
-  }
-  const run = vi.fn<Shell['run']>()
-  const shell: Shell = {
-    state: 'ready',
-    run,
-    commandRef: 'original',
-    interrupt: vi.fn(() => true),
-    takeOver: vi.fn(),
-    waitReady: async () => true
-  }
-  const service: TerminalAccess = {
-    describeSession: vi.fn(() => ({
-      host: '127.0.0.1',
-      port: 2222,
-      username: 'tester',
-      connectionId: current.connectionId,
-      connected: true,
-      shellReady: true
-    })),
-    commandsFor: vi.fn(() => shell),
-    typeTaskText: vi.fn(() => true),
-    keyTask: vi.fn(() => true)
-  }
-  const view = {
-    ok: true,
-    active: true,
-    buffer: 'normal',
+interface TerminalTestFixture {
+  registry: ToolRegistry
+  service: TerminalToolAccess['service']
+  tabs: AiTab[]
+  uiState: { buffer: 'normal' | 'alternate'; sensitive: boolean; screen: string }
+  runResults: TerminalCommandResult[]
+  ask: ReturnType<typeof vi.fn>
+  ui: ReturnType<typeof vi.fn>
+  ctx: ActionContext
+  call: (args: Record<string, unknown>) => ActionResult | Promise<ActionResult>
+}
+
+function setup(): TerminalTestFixture {
+  const tabs: AiTab[] = [
+    {
+      id: 'tab-1',
+      connectionId: 'conn-1',
+      sessionId: 'sess-1',
+      title: '室内MDIAS冗余A',
+      status: 'connected',
+      active: true
+    }
+  ]
+  const uiState = {
+    buffer: 'normal' as 'normal' | 'alternate',
     sensitive: false,
-    text: '经用户确认的片段',
-    count: 2,
-    matched: true
+    screen: 'mdias@mdias-PC:~$ '
   }
-  const ask = vi.fn<ActionContext['ask']>()
-  const ui = vi.fn(
-    async (command: AiUiCommand): Promise<unknown> => (command.type === 'tabs' ? [current] : view)
-  )
-  const tools = new ToolRegistry(terminalTools(service))
-  let ctx: ActionContext
-  let terminalRef: string
-  let clean: Array<() => void>
-  beforeEach(() => {
-    vi.clearAllMocks()
-    ask.mockResolvedValue([])
-    run.mockResolvedValue(result)
-    ui.mockImplementation(async (command) => (command.type === 'tabs' ? [current] : view))
-    view.active = true
-    view.sensitive = false
-    view.text = '经用户确认的片段'
-    clean = []
-    ctx = {
-      mode: 'confirm',
-      signal: new AbortController().signal,
-      runId: 'run1',
-      operationId: 'step',
-      prompt: '操作当前终端',
-      tabId: current.id,
-      tabSessionId: current.sessionId,
-      refs: new ConversationRefs(),
-      authorize: vi.fn(),
-      isAuthorized: () => false,
-      onFinish: (fn) => clean.push(fn),
-      ask,
-      ui,
-      progress: vi.fn(),
-      checkpoint: async () => {}
-    }
-    terminalRef = ctx.refs.bind('terminal', current.sessionId)
-  })
-  async function invoke(action: string, params: Args = {}): Promise<ActionResult> {
-    const group = ['run', 'type', 'interrupt', 'key', 'paste'].includes(action)
-      ? 'terminal_input'
-      : 'terminal_view'
-    const args = { action, ...(action === 'retry' ? {} : { terminalRef }), ...params }
-    const spec = tools.lookup(group, args)
-    if (!spec) throw Error('无效的测试用例')
-    return spec.run(ctx, args)
+  const runResults: TerminalCommandResult[] = []
+  const service = {
+    describeSession: vi.fn((id: string) =>
+      id === 'sess-1' || id === 'sess-new'
+        ? {
+            connectionId: 'conn-1',
+            host: '172.16.108.237',
+            port: 22,
+            username: 'mdias',
+            connected: true,
+            shellReady: true
+          }
+        : undefined
+    ),
+    disconnect: vi.fn(),
+    waitForShell: vi.fn(async () => true),
+    canRunVisibleCommand: vi.fn(() => true),
+    runVisibleCommand: vi.fn(() => ({
+      commandRef: 'cmd-1',
+      done: Promise.resolve<TerminalCommandResult>(
+        runResults.shift() ?? {
+          status: 'ok' as const,
+          state: 'completed' as const,
+          commandRef: 'cmd-1',
+          output: 'Linux mdias-PC 6.12',
+          truncated: false
+        }
+      ),
+      interrupt: vi.fn(() => true)
+    })),
+    sendTerminalKey: vi.fn(() => true),
+    sendTerminalText: vi.fn(() => true)
+  } satisfies TerminalToolAccess['service']
+
+  const access: TerminalToolAccess = {
+    service,
+    getConnection: vi.fn(() => ({
+      id: 'conn-1',
+      name: '室内MDIAS冗余A',
+      host: '172.16.108.237',
+      port: 22,
+      username: 'mdias',
+      authType: 'password' as const,
+      createdAt: 1
+    })),
+    login: vi.fn(async () => ({ success: true }))
   }
-  it('预览与只读意图不提供任何终端写入工具', () => {
-    for (const [mode, readOnly] of [
-      ['preview', false],
-      ['confirm', true],
-      ['auto', true]
-    ] as const) {
-      const names = tools.tools(mode, vi.fn(), readOnly).map((t) => t.name)
-      expect(names).toEqual(['terminal_view'])
+
+  const registry = new ToolRegistry({ terminal: terminalTool(access) })
+  const ask = vi.fn(async () => [])
+  const ui = vi.fn(async (cmd: Record<string, unknown>) => {
+    if (cmd.type === 'tabs') return tabs
+    if (cmd.type === 'activate') return true
+    if (cmd.type === 'attach') return true
+    if (cmd.type === 'close') return true
+    if (cmd.type === 'terminal' && cmd.action === 'status') {
+      return { ok: true, buffer: uiState.buffer, sensitive: uiState.sensitive, active: true }
     }
-  })
-  it.each(['tabId', 'tabSessionId', 'connectionId'] as const)('锁定原始 %s', async (field) => {
-    ctx[field] = 'other'
-    expect(await invoke('run', { command: 'true' })).toMatchObject({
-      status: 'denied',
-      errorCode: 'BINDING_EXPIRED'
-    })
-    expect(ask).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
-  })
-  it('查询状态限定字段，正文与地址绝不混入', async () => {
-    const status = await invoke('status', { include: ['canInput', 'encoding', 'protocol'] })
-    expect(status.data).toEqual({ canInput: true, encoding: 'UTF-8', protocol: 'SSH2' })
-    expect(JSON.stringify(status.data)).not.toContain('tester')
-    expect(await invoke('status', { include: ['text'] })).toMatchObject({ status: 'failed' })
-  })
-  it('确认后屏幕内容变化只返回审批时的快照', async () => {
-    const before = view.text
-    ask.mockImplementationOnce(async () => {
-      view.text = '另一条新日志'
-      return []
-    })
-    const value = await invoke('read', { source: 'tail', lines: 50 })
-    expect(value.data).toMatchObject({ text: before })
-    expect(ask.mock.calls[0][0].detail).toBe(before)
-    expect(ui.mock.calls.filter(([c]) => c.type === 'terminal')).toHaveLength(1)
-  })
-  it('只授权检索和等待提示词时不回传正文', async () => {
-    for (const task of [
-      invoke('search', { query: 'hello' }),
-      invoke('wait', { until: 'text', text: 'hello' })
-    ]) {
-      const response = await task
-      expect(response.status).toBe('ok')
-      expect(JSON.stringify(response)).not.toContain(view.text)
-    }
-  })
-  it('密码提示、隐藏的控制符和多行命令均不会执行', async () => {
-    view.sensitive = true
-    expect((await invoke('read', { source: 'screen' })).status).toBe('failed')
-    expect((await invoke('run', { command: 'true' })).status).toBe('failed')
-    view.sensitive = false
-    for (const command of ['true\nfalse', '\x1b[3~', 'x\u202e', 'token=not-public', '  '])
-      expect((await invoke('run', { command })).status).toBe('failed')
-    expect(ask).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
-  })
-  it('确认期间切换标签或目标失效均拒绝写入', async () => {
-    ask.mockImplementationOnce(async () => {
-      view.active = false
-      return []
-    })
-    expect((await invoke('run', { command: 'true' })).status).toBe('failed')
-    view.active = true
-    ask.mockImplementationOnce(async () => {
-      ctx.refs.revoke('terminal', current.sessionId)
-      return []
-    })
-    expect((await invoke('type', { text: 'hello' })).status).toBe('failed')
-    expect(service.typeTaskText).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
-  })
-  it('输入命令默认只返回结果，显式分享后也会在本地脱敏', async () => {
-    const first = await invoke('run', { command: 'true' })
-    expect(first.data).toMatchObject({ exitCode: 0 })
-    expect(first.data).not.toHaveProperty('output')
-    ask.mockResolvedValueOnce(['share'])
-    const shared = await invoke('run', { command: 'true' })
-    expect(shared.data).toMatchObject({ output: 'hello\nAPI_KEY=[已隐藏]' })
-    expect(JSON.stringify(shared)).not.toContain('do-not-share')
-    expect(run).toHaveBeenCalledTimes(2)
-  })
-  it('wait 和 interrupt 绑定原命令，结束清理后不能重用引用', async () => {
-    const delayed = Promise.withResolvers<TerminalCommandResult>()
-    run.mockReturnValueOnce(delayed.promise)
-    const started = await invoke('run', { command: 'true', wait: false })
-    const { commandRef } = started.data as Args
-    expect((await invoke('interrupt', { commandRef: 'unknown' })).status).toBe('denied')
-    expect((await invoke('interrupt', { commandRef })).status).toBe('ok')
-    expect(shell.interrupt).toHaveBeenCalledWith(result.commandRef)
-    delayed.resolve(result)
-    expect((await invoke('wait', { until: 'command_end', commandRef })).exitCode).toBe(0)
-    clean.forEach((fn) => fn())
-    expect((await invoke('wait', { until: 'command_end', commandRef })).status).toBe('denied')
-    expect(run).toHaveBeenCalledOnce()
-  })
-  it('已发出但超时只报告未知，禁止自动恢复或回传内容', async () => {
-    ask.mockResolvedValueOnce(['share'])
-    run.mockResolvedValueOnce({
-      ...result,
-      status: 'unknown',
-      exitCode: undefined,
-      errorCode: 'TIMEOUT'
-    })
-    const response = await invoke('run', { command: 'true' })
-    expect(response.status).toBe('unknown')
-    expect(response.data).not.toHaveProperty('output')
-    expect(run).toHaveBeenCalledOnce()
-  })
-
-  it('完整工具描述合并动作参数，拒绝非法按键、重复回车及跨动作参数', async () => {
-    const descriptions = tools.tools('confirm', vi.fn())
-    expect(descriptions.map((t) => t.name)).toEqual(['terminal_view', 'terminal_input'])
-    expect(Object.keys(tools.groups.terminal_view.actions)).toHaveLength(9)
-    expect(Object.keys(tools.groups.terminal_input.actions)).toHaveLength(5)
-    for (const args of [
-      { action: 'key', key: '\r' },
-      { action: 'key', key: 'ArrowUp', count: 11 },
-      { action: 'key', key: 'Tab', text: 'hidden' },
-      { action: 'paste', source: 'local_clipboard', text: 'hidden' }
-    ])
-      expect(tools.lookup('terminal_input', { ...args, terminalRef })).toBeUndefined()
-    expect((await invoke('key', { key: 'Enter' })).status).toBe('denied')
-    expect((await invoke('key', { key: 'Tab', count: 2 })).status).toBe('failed')
-    expect(service.keyTask).not.toHaveBeenCalled()
-    expect(ask).not.toHaveBeenCalled()
-  })
-
-  it('仅一批有限方向键经过审批并复核，审批期间发生交互后停止', async () => {
-    expect((await invoke('key', { key: 'ArrowUp', count: 3 })).status).toBe('ok')
-    expect(ask.mock.calls[0][0].detail).toBe('ArrowUp × 3')
-    expect(service.keyTask).toHaveBeenCalledExactlyOnceWith(current.sessionId, 'ArrowUp', 3)
-    ask.mockImplementationOnce(async () => {
-      view.sensitive = true
-      return []
-    })
-    expect((await invoke('key', { key: 'Escape' })).status).toBe('failed')
-    expect(service.keyTask).toHaveBeenCalledOnce()
-  })
-
-  it('滚动不读取文字，清屏须本机确认并复核原连接，重试只允许当前活动标签', async () => {
-    expect((await invoke('scroll', { to: 'line', value: 0 })).errorCode).toBe('INVALID_ARGUMENT')
-    expect((await invoke('scroll', { to: 'bottom', value: 3 })).errorCode).toBe('INVALID_ARGUMENT')
-    const scrolled = await invoke('scroll', { to: 'relative', value: -3 })
-    expect(scrolled.status).toBe('ok')
-    expect(JSON.stringify(scrolled)).not.toContain(view.text)
-    const tabRef = ctx.refs.bind('tab', current.id)
-    expect((await invoke('retry', { component: 'renderer', tabRef })).status).toBe('ok')
-    expect((await invoke('retry', { component: 'gpu', tabRef: 'bad' })).status).toBe('denied')
-    expect(ask).not.toHaveBeenCalled()
-    ask.mockImplementationOnce(async () => {
-      ctx.refs.revoke('terminal', current.sessionId)
-      return []
-    })
-    expect((await invoke('clear')).status).toBe('denied')
-    expect(ui.mock.calls.some(([c]) => c.type === 'terminal' && c.action === 'clear')).toBe(false)
-  })
-
-  it('选区、复制、网址与粘贴只返回操作结果，禁止不同用途的引用互用', async () => {
-    const url = 'https://portal.example/test'
-    const response = {
-      ...view,
-      hasSelection: true,
-      selectionId: 'view-local-id',
-      url,
-      hasLink: true,
-      pasteId: 'local-paste'
-    }
-    ui.mockImplementation(async (c) => (c.type === 'tabs' ? [current] : response))
-    const selected = await invoke('select', { mode: 'range', range: { start: 1, end: 2 } })
-    const { selectionRef, textRef, linkRef } = selected.data as Args
-    expect(selectionRef).toBeTruthy()
-    expect(textRef).not.toEqual(selectionRef)
-    expect(linkRef).toBeTruthy()
-    expect((await invoke('copy', { selectionRef: linkRef })).status).toBe('failed')
-    const copied = await invoke('copy', { selectionRef })
-    expect(copied.status).toBe('ok')
-    expect(ui).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'copy', selectionId: 'view-local-id' }),
-      'main',
-      125_000
-    )
-    const link = await resolveSelectedLink(ctx, linkRef)
-    expect(link?.url).toBe(url)
-    expect(await link?.current()).toBe(true)
-    response.url = 'https://other.example'
-    expect(await link?.current()).toBe(false)
-    response.url = 'file:///private'
-    expect(await resolveSelectedLink(ctx, linkRef)).toBeUndefined()
-    const pasted = await invoke('paste', { source: 'approved_text', textRef })
-    expect(pasted.status).toBe('ok')
-    expect(shell.takeOver).toHaveBeenCalledOnce()
-    expect(ui).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'paste', pasteId: 'local-paste' })
-    )
-    for (const item of [selected, copied, pasted]) {
-      const encoded = JSON.stringify(item)
-      for (const raw of [url, 'view-local-id', 'local-paste', view.text])
-        expect(encoded).not.toContain(raw)
-    }
-    ctx.tabSessionId = 'reconnected'
-    expect(await resolveSelectedLink(ctx, linkRef)).toBeUndefined()
-  })
-
-  it('剪贴板预览先征得许可，确认期间切换标签不得粘贴', async () => {
-    expect((await invoke('paste', { source: 'approved_text' })).errorCode).toBe('INVALID_ARGUMENT')
-    ui.mockImplementation(async (c) => {
-      if (c.type === 'tabs') return [current]
-      if (c.type === 'terminal' && c.action === 'prepare_paste') {
-        expect(ask).toHaveBeenCalledOnce()
-        view.active = false
-        return { ok: true, pasteId: 'temp' }
+    if (cmd.type === 'terminal' && cmd.action === 'read') {
+      if (uiState.sensitive) return { ok: false, sensitive: true, errorCode: 'TERMINAL_BUSY' }
+      return {
+        ok: true,
+        buffer: uiState.buffer,
+        source: cmd.source,
+        text: uiState.screen,
+        truncated: false
       }
-      return view
-    })
-    expect((await invoke('paste', { source: 'local_clipboard' })).status).toBe('failed')
-    expect(shell.takeOver).not.toHaveBeenCalled()
-    expect(ui.mock.calls.some(([c]) => c.type === 'terminal' && c.action === 'paste')).toBe(false)
+    }
+    return { ok: false }
   })
-})
 
-describe('出站文字过滤', () => {
-  it.each([
-    'Authorization: Bearer sample-secret',
-    'api_key=sample-secret',
-    'password: sample-secret',
-    'https://tester:sample-secret@example.invalid',
-    '-----BEGIN OPENSSH PRIVATE KEY-----\nsample-secret'
-  ])('过滤 %s', (text) => {
-    expect(redactSecrets(text)).not.toContain('sample-secret')
+  const ctx: ActionContext = {
+    mode: 'full',
+    confirmCommands: ['rm', 'sudo', 'mkdir'],
+    signal: new AbortController().signal,
+    runId: 'run-1',
+    operationId: 'op-1',
+    prompt: 'test',
+    checkpoint: async () => {},
+    ask,
+    progress: vi.fn(),
+    trackTerminal: vi.fn(),
+    setInterrupt: vi.fn(),
+    ui
+  }
+
+  const call = (args: Record<string, unknown>): ActionResult | Promise<ActionResult> => {
+    const action = registry.lookup('terminal', args)
+    if (!action) throw new Error('invalid args: ' + JSON.stringify(args))
+    return action.run(ctx, args)
+  }
+
+  return { registry, service, tabs, uiState, runResults, ask, ui, ctx, call }
+}
+
+describe('terminal 统一工具', () => {
+  it('只读模式仅暴露 list 与 read，隐藏所有写与控制动作', () => {
+    const { registry } = setup()
+    const readonlyTools = registry.tools('readonly', async () => '')
+    expect(readonlyTools).toHaveLength(1)
+    expect(readonlyTools[0].parameters.properties).toMatchObject({
+      action: { enum: ['list', 'read'] }
+    })
+    const fullTools = registry.tools('full', async () => '')
+    expect(
+      (fullTools[0].parameters.properties as Record<string, { enum: string[] }>).action.enum
+    ).toEqual(['list', 'read', 'run', 'send', 'open', 'activate', 'close'])
   })
-  it('移除 ANSI 及双向控制符，按 UTF-8 完整码点裁剪', () => {
-    expect(shareText('\x1b[32m中文\u202e\x1b[0m', 5)).toEqual({ text: '中', truncated: true })
+
+  it('可自动定位活动已连接终端执行普通命令，并在命中受限命令时强制确认', async () => {
+    const { call, ask, service } = setup()
+    const listed = await call({ action: 'list' })
+    expect(listed.status).toBe('ok')
+    expect((listed.data as { tabs: unknown[] }).tabs).toHaveLength(1)
+
+    const normal = await call({ action: 'run', command: 'uname -a' })
+    expect(normal).toMatchObject({
+      status: 'ok',
+      data: { tabId: 'tab-1', state: 'completed', output: 'Linux mdias-PC 6.12' }
+    })
+    expect(ask).not.toHaveBeenCalled()
+    expect(service.runVisibleCommand).toHaveBeenCalledWith('sess-1', 'uname -a', expect.any(Object))
+
+    await call({ action: 'run', command: 'sudo docker ps -a' })
+    expect(ask).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '受限命令确认', detail: 'sudo docker ps -a' }),
+      { forceConfirm: true }
+    )
+  })
+
+  it('运行 htop 进入全屏交互界面时自动抓屏返回，并允许用 send(q) 退出', async () => {
+    const { call, runResults, uiState, service } = setup()
+    runResults.push({
+      status: 'ok',
+      state: 'interactive',
+      commandRef: 'cmd-htop',
+      output: '',
+      truncated: false
+    })
+    uiState.screen = '1  [|||| 12.0%]  Mem[1.9G/3.8G]\nPID USER  COMMAND\n100 root  htop'
+    const res = await call({ action: 'run', command: 'htop' })
+    expect(res).toMatchObject({
+      status: 'ok',
+      data: {
+        tabId: 'tab-1',
+        state: 'interactive',
+        buffer: 'alternate',
+        screen: expect.stringContaining('Mem[1.9G/3.8G]')
+      }
+    })
+
+    // 全屏模式下再次调用 run 给出明确引导而不是乱敲命令
+    uiState.buffer = 'alternate'
+    const blocked = await call({ action: 'run', command: 'ls' })
+    expect(blocked).toMatchObject({ status: 'failed', errorCode: 'ALTERNATE_SCREEN' })
+
+    // 但可以读屏，也可以用 send 发 q 退出
+    const screen = await call({ action: 'read', source: 'screen' })
+    expect(screen).toMatchObject({ status: 'ok', data: { buffer: 'alternate' } })
+    const sent = await call({ action: 'send', key: 'q' })
+    expect(sent.status).toBe('ok')
+    expect(service.sendTerminalKey).toHaveBeenCalledWith('sess-1', 'q', 1)
+  })
+
+  it('密码敏感提示期间跳过读屏并拒绝自动发送文本，但允许 Ctrl+C 取消', async () => {
+    const { call, uiState, service } = setup()
+    uiState.sensitive = true
+    const readRes = await call({ action: 'read' })
+    expect(readRes).toMatchObject({ status: 'ok', data: { sensitive: true } })
+
+    const sendText = await call({ action: 'send', text: '123456' })
+    expect(sendText).toMatchObject({ status: 'failed', errorCode: 'SENSITIVE_PROMPT' })
+    expect(service.sendTerminalText).not.toHaveBeenCalled()
+
+    const ctrlC = await call({ action: 'send', key: 'Ctrl+C' })
+    expect(ctrlC.status).toBe('ok')
+    expect(service.sendTerminalKey).toHaveBeenCalledWith('sess-1', 'Ctrl+C', 1)
+  })
+
+  it('关闭已连接终端前强制请求确认', async () => {
+    const { call, ask } = setup()
+    const res = await call({ action: 'close', tabId: 'tab-1' })
+    expect(res.status).toBe('ok')
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ title: '确认关闭终端' }), {
+      forceConfirm: true
+    })
   })
 })

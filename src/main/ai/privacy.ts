@@ -3,9 +3,12 @@ import { StringDecoder } from 'node:string_decoder'
 
 export const MAX_SHARED_BYTES = 16 * 1024
 
+// eslint-disable-next-line no-control-regex
+const OSC_SEQUENCE_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+
 /** 用户批准的内容仍在本地过滤。控制序列绝不能混入模型请求或本机确认控件。 */
 export function cleanText(input: string): string {
-  return stripVTControlCharacters(input)
+  return stripVTControlCharacters(input.replace(OSC_SEQUENCE_RE, ''))
     .replace(/\r\n?/g, '\n')
     .replace(/(?![\n\t])[\p{Cc}\p{Bidi_Control}]/gu, '')
 }

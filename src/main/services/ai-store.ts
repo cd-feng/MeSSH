@@ -3,24 +3,143 @@ import {
   AI_MODES,
   AI_REASONING,
   DEFAULT_AI_CONFIG,
+  type AiAttachmentView,
   type AiAuditEntry,
   type AiConfig,
   type AiConfigChange,
-  type AiConfigView
+  type AiConfigView,
+  type AiConversation,
+  type AiMessage,
+  type AiQuickPatch,
+  type AiStep
 } from '../../shared/ai'
 import { normalizePiBaseUrl } from '../ai/pi-adapter'
 import { DEFAULT_PROTOCOL, isAiProtocol, sameApiKeyScope } from '../../shared/ai-protocol'
+import { DEFAULT_AI_CONFIRM_COMMANDS, normalizeConfirmCommands } from '../../shared/ai-commands'
 import { transaction } from './store-database'
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_OPERATIONS = 1000
+const MAX_CONVERSATIONS = 50
 const VALID_KEY = /^[\x21-\x7e]{1,4096}$/
 const REF = /^[a-zA-Z0-9:_-]{1,192}$/
 const ACTION = /^[a-z][a-z0-9_]{0,63}$/
+const MESSAGE_ROLES = new Set<AiMessage['role']>(['user', 'assistant', 'notice'])
+const STEP_STATUSES = new Set<AiStep['status']>([
+  'running',
+  'ok',
+  'partial',
+  'denied',
+  'failed',
+  'cancelled',
+  'unknown'
+])
+
+function sanitizeAttachments(raw: unknown): AiAttachmentView[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined
+  const items: AiAttachmentView[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    if (
+      typeof rec.id === 'string' &&
+      rec.id &&
+      typeof rec.name === 'string' &&
+      rec.name &&
+      typeof rec.size === 'number' &&
+      Number.isFinite(rec.size) &&
+      rec.size >= 0
+    ) {
+      items.push({ id: rec.id, name: rec.name, size: rec.size })
+    }
+  }
+  return items.length ? items : undefined
+}
+
+function sanitizeConversationEntries(
+  raw: unknown,
+  settleRunning: boolean
+): Array<AiMessage | AiStep> {
+  if (!Array.isArray(raw)) return []
+  const result: Array<AiMessage | AiStep> = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    if (rec.kind === 'message') {
+      if (
+        !MESSAGE_ROLES.has(rec.role as AiMessage['role']) ||
+        typeof rec.id !== 'string' ||
+        typeof rec.text !== 'string' ||
+        typeof rec.at !== 'number'
+      ) {
+        continue
+      }
+      const attachments = sanitizeAttachments(rec.attachments)
+      result.push({
+        kind: 'message',
+        role: rec.role as AiMessage['role'],
+        id: rec.id,
+        text: rec.text,
+        ...(attachments ? { attachments } : {}),
+        at: rec.at
+      })
+      continue
+    }
+    if (rec.kind === 'step') {
+      if (
+        typeof rec.operationId !== 'string' ||
+        typeof rec.runId !== 'string' ||
+        typeof rec.tool !== 'string' ||
+        typeof rec.action !== 'string' ||
+        typeof rec.title !== 'string' ||
+        typeof rec.summary !== 'string' ||
+        typeof rec.at !== 'number'
+      ) {
+        continue
+      }
+      const rawStatus = STEP_STATUSES.has(rec.status as AiStep['status'])
+        ? (rec.status as AiStep['status'])
+        : 'unknown'
+      const status: AiStep['status'] =
+        settleRunning && rawStatus === 'running' ? 'unknown' : rawStatus
+      result.push({
+        kind: 'step',
+        operationId: rec.operationId,
+        runId: rec.runId,
+        tool: rec.tool,
+        action: rec.action,
+        title: rec.title,
+        status,
+        summary: status === 'unknown' && rawStatus === 'running' ? '上次会话异常中断' : rec.summary,
+        ...(typeof rec.detail === 'string' ? { detail: rec.detail } : {}),
+        ...(typeof rec.exitCode === 'number' ? { exitCode: rec.exitCode } : {}),
+        at: rec.at
+      })
+    }
+  }
+  return result
+}
 
 interface Credentials {
   encrypt(value: string): Buffer
   decrypt(blob: SQLOutputValue): string
+}
+
+function normalizeStoredMode(value: unknown): AiConfig['mode'] {
+  if (value === 'readonly' || value === 'full') return value
+  if (value === 'auto') return 'full'
+  return 'readonly'
+}
+
+function parseStoredConfirmCommands(value: unknown): string[] {
+  if (typeof value !== 'string') return [...DEFAULT_AI_CONFIRM_COMMANDS]
+  try {
+    const parsed = normalizeConfirmCommands(JSON.parse(value))
+    if (parsed) return parsed
+  } catch {
+    // 损坏或旧格式回落到默认受限命令列表
+  }
+  return [...DEFAULT_AI_CONFIRM_COMMANDS]
 }
 
 /** 逐个挑选字段，尤其不能把 UI 的 apiKey、hasKey 或 revision 带入配置返回值。 */
@@ -31,6 +150,11 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
   const { enabled, mode, auth, reasoning, allowInsecureHttp, apiKey } = input
   const protocol = input.protocol === undefined ? DEFAULT_PROTOCOL : input.protocol
   if (!isAiProtocol(protocol)) throw new Error('不支持此 AI 接口协议')
+  const confirmCommands =
+    input.confirmCommands === undefined
+      ? [...saved.confirmCommands]
+      : normalizeConfirmCommands(input.confirmCommands)
+  if (!confirmCommands) throw new Error('受限命令格式无效，请仅填写命令名称')
   if (
     typeof enabled !== 'boolean' ||
     typeof allowInsecureHttp !== 'boolean' ||
@@ -79,7 +203,17 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
   ) {
     throw new Error('请输入 API Key，或选择无密钥模式')
   }
-  return { enabled, protocol, baseUrl, model, reasoning, mode, auth, allowInsecureHttp }
+  return {
+    enabled,
+    protocol,
+    baseUrl,
+    model,
+    reasoning,
+    mode,
+    confirmCommands,
+    auth,
+    allowInsecureHttp
+  }
 }
 
 export class AiStore {
@@ -98,12 +232,12 @@ export class AiStore {
     const row = this.db
       .prepare(
         `
-      SELECT enabled, protocol,base_url, model, reasoning, mode, auth, allow_insecure_http,
+      SELECT enabled, protocol, base_url, model, reasoning, mode, confirm_commands, auth, allow_insecure_http,
         api_key IS NOT NULL AS has_key, revision FROM ai_config WHERE id=1
     `
       )
       .get()
-    if (!row) return { ...DEFAULT_AI_CONFIG }
+    if (!row) return { ...DEFAULT_AI_CONFIG, confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS] }
     if (!isAiProtocol(row.protocol)) throw new Error('不支持此 AI 接口协议')
     return {
       protocol: row.protocol,
@@ -111,7 +245,8 @@ export class AiStore {
       baseUrl: row.base_url as string,
       model: row.model as string,
       reasoning: row.reasoning as AiConfig['reasoning'],
-      mode: row.mode as AiConfig['mode'],
+      mode: normalizeStoredMode(row.mode),
+      confirmCommands: parseStoredConfirmCommands(row.confirm_commands),
       auth: row.auth as AiConfig['auth'],
       allowInsecureHttp: Boolean(row.allow_insecure_http),
       hasKey: Boolean(row.has_key),
@@ -167,11 +302,11 @@ export class AiStore {
         .prepare(
           `
         INSERT INTO ai_config
-          (id,enabled,protocol,base_url,model,reasoning,mode,auth,allow_insecure_http,api_key,revision)
-        VALUES (1,?,?,?,?,?,?,?,?,?,?)
+          (id,enabled,protocol,base_url,model,reasoning,mode,confirm_commands,auth,allow_insecure_http,api_key,revision)
+        VALUES (1,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
           enabled=excluded.enabled,protocol=excluded.protocol,base_url=excluded.base_url,model=excluded.model,
-          reasoning=excluded.reasoning,mode=excluded.mode,auth=excluded.auth,
+          reasoning=excluded.reasoning,mode=excluded.mode,confirm_commands=excluded.confirm_commands,auth=excluded.auth,
           allow_insecure_http=excluded.allow_insecure_http,
           api_key=CASE WHEN ? THEN ai_config.api_key ELSE excluded.api_key END,
           revision=excluded.revision
@@ -184,12 +319,75 @@ export class AiStore {
           config.model,
           config.reasoning,
           config.mode,
+          JSON.stringify(config.confirmCommands),
           config.auth,
           Number(config.allowInsecureHttp),
           encrypted,
           current.revision + 1,
           Number(input.apiKey === undefined)
         )
+    })
+    return this.config()
+  }
+
+  /** 仅切换执行模式，保留已有配置与加密密钥。 */
+  saveMode(mode: AiConfig['mode']): AiConfigView {
+    return this.saveQuick({ mode })
+  }
+
+  /** 轻量切换模型、推理等级或执行模式，不重置地址与密钥。 */
+  saveQuick(patch: AiQuickPatch): AiConfigView {
+    if (!patch || typeof patch !== 'object') throw new Error('参数无效')
+    if (patch.mode !== undefined && !AI_MODES.includes(patch.mode)) {
+      throw new Error('不支持此执行模式')
+    }
+    if (patch.reasoning !== undefined && !AI_REASONING.includes(patch.reasoning)) {
+      throw new Error('不支持此推理等级')
+    }
+    let nextModel: string | undefined
+    if (patch.model !== undefined) {
+      if (typeof patch.model !== 'string') throw new Error('模型名称无效')
+      nextModel = patch.model.trim()
+      if (!nextModel || nextModel.length > 256 || /\p{Cc}/u.test(nextModel)) {
+        throw new Error('模型名称无效')
+      }
+    }
+    transaction(this.db, () => {
+      const current = this.config()
+      const model = nextModel ?? current.model
+      const reasoning = patch.reasoning ?? current.reasoning
+      const mode = patch.mode ?? current.mode
+      if (
+        model === current.model &&
+        reasoning === current.reasoning &&
+        mode === current.mode &&
+        current.revision > 0
+      ) {
+        return
+      }
+      if (current.revision > 0) {
+        this.db
+          .prepare('UPDATE ai_config SET model=?, reasoning=?, mode=?, revision=? WHERE id=1')
+          .run(model, reasoning, mode, current.revision + 1)
+      } else {
+        this.db
+          .prepare(
+            `
+          INSERT INTO ai_config
+            (id,enabled,protocol,base_url,model,reasoning,mode,confirm_commands,auth,allow_insecure_http,api_key,revision)
+          VALUES (1,0,?,?,?,?,?,?,?,0,NULL,1)
+        `
+          )
+          .run(
+            DEFAULT_AI_CONFIG.protocol,
+            DEFAULT_AI_CONFIG.baseUrl,
+            model,
+            reasoning,
+            mode,
+            JSON.stringify(DEFAULT_AI_CONFIRM_COMMANDS),
+            DEFAULT_AI_CONFIG.auth
+          )
+      }
     })
     return this.config()
   }
@@ -270,5 +468,89 @@ export class AiStore {
         ...(row.target_ref !== null ? { targetRef: row.target_ref as string } : {}),
         ...(row.exit_code !== null ? { exitCode: row.exit_code as number } : {})
       }))
+  }
+
+  listConversations(limit = MAX_CONVERSATIONS): AiConversation[] {
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('对话记录条数无效')
+    const rows = this.db
+      .prepare(
+        `
+      SELECT id, title, entries, updated_at FROM ai_conversations
+      ORDER BY updated_at DESC, rowid DESC LIMIT ?
+    `
+      )
+      .all(Math.min(limit, MAX_CONVERSATIONS))
+    const conversations: AiConversation[] = []
+    for (const row of rows) {
+      if (
+        typeof row.id !== 'string' ||
+        typeof row.title !== 'string' ||
+        typeof row.entries !== 'string' ||
+        typeof row.updated_at !== 'number'
+      ) {
+        continue
+      }
+      try {
+        const parsed = JSON.parse(row.entries)
+        conversations.push({
+          id: row.id,
+          title: row.title,
+          updatedAt: row.updated_at,
+          entries: sanitizeConversationEntries(parsed, true)
+        })
+      } catch {
+        // 跳过损坏的单条对话，避免影响其余历史记录加载
+      }
+    }
+    return conversations
+  }
+
+  saveConversation(conversation: AiConversation): void {
+    if (
+      !conversation ||
+      typeof conversation.id !== 'string' ||
+      !conversation.id ||
+      conversation.id.length > 128 ||
+      typeof conversation.title !== 'string' ||
+      !Number.isSafeInteger(conversation.updatedAt) ||
+      conversation.updatedAt < 0 ||
+      !Array.isArray(conversation.entries)
+    ) {
+      throw new Error('AI 对话记录参数无效')
+    }
+    const entries = sanitizeConversationEntries(conversation.entries, false)
+    const title = conversation.title.slice(0, 256)
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `
+        INSERT INTO ai_conversations (id, title, entries, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          title=excluded.title,
+          entries=excluded.entries,
+          updated_at=excluded.updated_at
+      `
+        )
+        .run(conversation.id, title, JSON.stringify(entries), conversation.updatedAt)
+      this.db
+        .prepare(
+          `
+        DELETE FROM ai_conversations WHERE rowid IN (
+          SELECT rowid FROM ai_conversations ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?
+        )
+      `
+        )
+        .run(MAX_CONVERSATIONS)
+    })
+  }
+
+  deleteConversation(id: string): void {
+    if (typeof id !== 'string' || !id) return
+    this.db.prepare('DELETE FROM ai_conversations WHERE id = ?').run(id)
+  }
+
+  clearConversations(): void {
+    this.db.exec('DELETE FROM ai_conversations')
   }
 }

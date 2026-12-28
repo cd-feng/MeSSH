@@ -1,419 +1,281 @@
+import { statSync } from 'node:fs'
 import { posix } from 'node:path'
-import type { SftpFileItem } from '../../services/ssh.service'
-import { latestTransfer } from '../../services/sftp-transfer'
-import { redactSecrets } from '../privacy'
+import type { AiTab } from '../../../shared/ai'
+import type { AiSftpView } from '../../../shared/ai-sftp'
+import type { SSHService } from '../../services/ssh.service'
+import { cleanText, redactSecrets } from '../privacy'
+import { listUiTabs } from './terminal'
 import {
-  choice,
   fail,
   flag,
   integer,
-  list,
   ok,
   str,
-  type Action,
   type ActionContext,
   type ActionResult,
-  type Args,
   type ToolGroup
 } from './registry'
-import {
-  canonical,
-  caption,
-  current,
-  directory,
-  ensureIdle,
-  entryType,
-  FileError,
-  fileFailure,
-  navigate,
-  refresh,
-  rememberEntry,
-  remotePath,
-  requestFile,
-  resolveEntry,
-  sameEntry,
-  service,
-  ui,
-  validName,
-  verify,
-  visiblePath,
-  type FileView,
-  type SftpAccess
-} from './sftp-scope'
-import { SftpWindows } from './sftp-windows'
-import { SftpTransfers } from './sftp-transfers'
 
-const ref = str(128)
-const path = str(4096)
-const invalid = (): ActionResult => fail('请核对文件管理参数。', 'INVALID_ARGUMENT')
-
-async function listDirectory(
-  access: SftpAccess,
-  ctx: ActionContext,
-  view: FileView,
-  args: Args
-): Promise<ActionResult> {
-  const target = remotePath(view, args.path ?? '.')
-  if (args.refresh && target === view.panel.path) await navigate(access, ctx, view, target)
-  const all = [...(await directory(access, ctx, view, target)).values()]
-  const start = Number(args.cursor ?? 0)
-  const limit = Number(args.limit ?? 20)
-  // 控制单页大小，避免长文件名挤满工具上下文。始终按完整条目分页。
-  const page: SftpFileItem[] = []
-  let remaining = 12 * 1024
-  for (const item of all.slice(start, start + limit)) {
-    remaining -= Buffer.byteLength(JSON.stringify(redactSecrets(item.name))) + 150
-    if (remaining < 0) break
-    page.push(item)
-  }
-  if (page.length) {
-    await ctx.ask({
-      kind: 'approve',
-      title: '分享远端目录清单',
-      description:
-        caption(view) +
-        ' · ' +
-        target +
-        '\n仅向模型分享以下 ' +
-        page.length +
-        ' 条名称、类型、大小及修改时间，不读取文件内容。',
-      detail: page.map((row) => redactSecrets(row.name)).join('\n'),
-      confirmText: '分享本页'
-    })
-    await verify(access, ctx, view)
-  }
-  const entries = page.map((item) => ({
-    entryRef: rememberEntry(ctx, view, item),
-    name: redactSecrets(item.name),
-    type: entryType(item),
-    size: item.size,
-    modifyTime: item.modifyTime
-  }))
-  return ok('已读取远端目录清单', {
-    entries,
-    total: all.length,
-    path: visiblePath(view, target),
-    ...(start + page.length < all.length ? { nextCursor: start + page.length } : {})
-  })
+export interface SftpToolAccess {
+  service: Pick<
+    SSHService,
+    'describeSession' | 'sftpHome' | 'sftpList' | 'sftpMkdir' | 'sftpDelete' | 'sftpUpload'
+  >
+  openFiles: () => void
 }
 
-async function makeDirectory(
-  access: SftpAccess,
+async function resolveConnectedTab(
   ctx: ActionContext,
-  view: FileView,
-  args: Args
-): Promise<ActionResult> {
-  const name = args.name
-  if (!validName(name)) return invalid()
-  const parent = remotePath(view, args.parent)
-  const path = posix.join(parent, name)
-  ensureIdle(access, view)
-  await ctx.ask({
-    kind: 'approve',
-    title: '新建远端目录',
-    description: caption(view),
-    detail: path,
-    confirmText: '创建目录'
-  })
-  if ((await directory(access, ctx, view, parent)).has(name))
-    return fail('目标已存在，未创建目录。', 'ALREADY_EXISTS')
-  await verify(access, ctx, view)
-  ensureIdle(access, view)
-  const done = await requestFile(
-    ctx,
-    () => service(access, view).sftpMkdir(view.panel.sessionId, path),
-    true
-  )
-  if (!done.success) {
-    if (!current(access, view) || ctx.signal.aborted)
-      return { status: 'unknown', summary: '目录创建结果未知，请核查。' }
-    return fail('目录创建失败，请核对权限和目标。')
-  }
-  const loaded = await refresh(access, ctx, view)
-  return ok('已创建远端目录' + (loaded ? '' : '，请手动刷新列表'), {
-    path: visiblePath(view, path)
-  })
-}
-
-async function recheck(
-  access: SftpAccess,
-  ctx: ActionContext,
-  view: FileView,
-  item: SftpFileItem
-): Promise<void> {
-  const parent = await directory(access, ctx, view, posix.dirname(item.path))
-  if (!sameEntry(item, parent.get(item.name))) throw new FileError('ENTRY_CHANGED')
-  await canonical(access, ctx, view, item.path)
-  if (item.isDirectory && (await directory(access, ctx, view, item.path)).size > 0)
-    throw new FileError('ENTRY_CHANGED')
-}
-
-async function remove(
-  access: SftpAccess,
-  ctx: ActionContext,
-  view: FileView,
-  args: Args
-): Promise<ActionResult> {
-  const refs = args.entryRefs as string[]
-  const items = refs.map((entryRef) => resolveEntry(ctx, view, entryRef))
-  if (new Set(items.map((item) => item.path)).size !== items.length) return invalid()
-  ensureIdle(access, view)
-  const batch = items.length > 1
-  const selected = await ctx.ask({
-    kind: batch ? 'batch' : 'approve',
-    title: '删除远端条目',
-    description: caption(view) + ' · 删除无法撤销，仅支持普通文件和空目录。',
-    ...(batch
-      ? {
-          items: items.map((item, i) => ({
-            id: refs[i],
-            label: item.path,
-            description: item.isDirectory ? '空目录' : '文件'
-          }))
-        }
-      : { detail: (items[0].isDirectory ? '空目录　' : '文件　') + items[0].path }),
-    confirmText: '删除'
-  })
-  const plan = items
-    .map((item, i) => ({ item, entryRef: refs[i] }))
-    .filter((row) => !batch || selected.includes(row.entryRef))
-  if (!plan.length) return invalid()
-  // 在任何删除之前验证整批，执行到每一项之前再次核对。绝不递归。
-  await verify(access, ctx, view)
-  for (const { item } of plan) await recheck(access, ctx, view, item)
-  const results: Array<{ entryRef: string; status: 'ok' | 'failed' | 'unknown' | 'skipped' }> = []
-  let stop = false
-  for (const { item, entryRef } of plan) {
-    if (stop) {
-      results.push({ entryRef, status: 'skipped' })
-      continue
-    }
-    let sent = false
-    try {
-      if (batch) await recheck(access, ctx, view, item)
-      await verify(access, ctx, view)
-      ensureIdle(access, view)
-      sent = true
-      const result = await requestFile(
-        ctx,
-        () => service(access, view).sftpDelete(view.panel.sessionId, item.path, item.isDirectory),
-        true
-      )
-      const uncertain = !current(access, view) || ctx.signal.aborted
-      results.push({ entryRef, status: result.success ? 'ok' : uncertain ? 'unknown' : 'failed' })
-      stop = !result.success || uncertain
-      const id = ctx.refs.resolve('file-entry', entryRef)
-      if (id && result.success) view.entries.delete(id)
-    } catch {
-      results.push({ entryRef, status: sent ? 'unknown' : 'skipped' })
-      stop = true
-    }
-  }
-  const count = results.filter((r) => r.status === 'ok').length
-  const loaded = count ? await refresh(access, ctx, view) : true
-  return {
-    status:
-      count === plan.length
-        ? 'ok'
-        : count
-          ? 'partial'
-          : results.some((r) => r.status === 'unknown')
-            ? 'unknown'
-            : 'failed',
-    summary:
-      '已删除 ' +
-      count +
-      '/' +
-      plan.length +
-      ' 项' +
-      (count < plan.length ? '，后续已停止，请核对剩余条目。' : loaded ? '' : '，请手动刷新列表。'),
-    data: { count, results }
-  }
-}
-
-export function sftpTools(access: SftpAccess): ToolGroup {
-  const windows = new SftpWindows(access)
-  const transfers = new SftpTransfers(access)
-  function withView(
-    spec: Omit<Action, 'run'>,
-    handler: (
-      ctx: ActionContext,
-      view: FileView,
-      args: Args
-    ) => Promise<ActionResult> | ActionResult
-  ): Action {
+  tabIdArg?: unknown
+): Promise<{ tab: AiTab } | { error: ActionResult }> {
+  const tabs = await listUiTabs(ctx)
+  const wanted = typeof tabIdArg === 'string' ? tabIdArg : ctx.tabId
+  const tab = wanted
+    ? tabs.find((t) => t.id === wanted)
+    : (tabs.find((t) => t.active && t.status === 'connected') ??
+      tabs.find((t) => t.status === 'connected'))
+  if (!tab)
     return {
-      ...spec,
-      fields: { fileRef: ref, ...spec.fields },
-      required: ['fileRef', ...(spec.required ?? [])],
-      async run(ctx, args) {
-        const view = await windows.get(
-          ctx,
-          args.fileRef,
-          ['progress', 'close'].includes(String(args.action))
-        )
-        return handler(ctx, view, args)
-      }
+      error: fail('当前没有可用的已连接终端会话，请先连接服务器。', 'NO_CONNECTED_TERMINAL')
     }
+  if (tab.status !== 'connected') {
+    return { error: fail(`终端「${cleanText(tab.title)}」尚未连接。`, 'TERMINAL_NOT_READY') }
   }
-  const actions: Record<string, Action> = {
-    open: {
-      title: '打开停靠面板或独立文件窗口',
-      access: 'connect',
-      fields: {
-        mode: choice('window', 'dock'),
-        sessionRef: ref,
-        terminalRef: ref,
-        path,
-        wait: flag
-      },
-      required: ['mode'],
-      run: (ctx, args) => windows.open(ctx, args)
-    },
-    switch: withView(
-      { title: '切换独立文件会话', access: 'confirm', fields: { sessionRef: ref } },
-      (ctx, view, args) => windows.switch(ctx, view, args)
-    ),
-    cancel_open: {
-      title: '取消文件登录尝试',
-      access: 'ui',
-      fields: { attemptRef: ref },
-      required: ['attemptRef'],
-      run: (ctx, args) => windows.cancel(ctx, args)
-    },
-    list: withView(
-      {
-        title: '获取远端目录条目和 entryRef',
-        access: 'read',
-        fields: { path, refresh: flag, limit: integer(1, 50), cursor: integer(0, 1_000_000) }
-      },
-      (ctx, view, args) => listDirectory(access, ctx, view, args)
-    ),
-    navigate: withView(
-      {
-        title: '进入目录',
-        access: 'read',
-        fields: { to: choice('path', 'parent', 'root', 'home'), path },
-        required: ['to']
-      },
-      async (ctx, view, args) => {
-        if ((args.to === 'path') !== !!args.path) return invalid()
-        const target =
-          args.to === 'home'
-            ? view.home
-            : args.to === 'root'
-              ? '/'
-              : args.to === 'parent'
-                ? posix.dirname(view.panel.path)
-                : remotePath(view, args.path)
-        await navigate(access, ctx, view, target)
-        return ok('已切换远端目录', { fileRef: args.fileRef, path: visiblePath(view, target) })
-      }
-    ),
-    resize: withView(
-      {
-        title: '调整文件面板宽度',
-        access: 'ui',
-        fields: { width: integer(1, 8192) },
-        required: ['width']
-      },
-      async (ctx, view, args) => {
-        if (view.role !== 'main') return invalid()
-        const width = await ui(ctx, 'main', {
-          type: 'sftp',
-          action: 'resize',
-          view: view.panel,
-          width: Number(args.width)
-        })
-        return typeof width === 'number' && width > 0
-          ? ok('已调整面板宽度', { width })
-          : fail('请先切换到目标标签')
-      }
-    ),
-    mkdir: withView(
-      {
-        title: '新建远端目录',
-        access: 'confirm',
-        fields: { parent: path, name: str(255) },
-        required: ['parent', 'name']
-      },
-      (ctx, view, args) => makeDirectory(access, ctx, view, args)
-    ),
-    upload: withView(
-      {
-        title: '用户选择文件并上传，selectOnly 可先取得 selectionRef',
-        access: 'local',
-        fields: { destination: path, selectionRef: ref, selectOnly: flag, wait: flag },
-        required: ['destination']
-      },
-      (ctx, view, args) => transfers.upload(ctx, view, args)
-    ),
-    download: withView(
-      {
-        title: '下载单个文件到用户选择的位置',
-        access: 'local',
-        fields: { entryRef: ref, wait: flag },
-        required: ['entryRef']
-      },
-      (ctx, view, args) => transfers.download(ctx, view, args)
-    ),
-    progress: withView(
-      { title: '查看传输进度', access: 'query', fields: { transferRef: ref } },
-      (ctx, view, args) => {
-        const transfer = latestTransfer(service(access, view), view.panel.sessionId)
-        if (
-          args.transferRef &&
-          (!transfer || transfer.id !== ctx.refs.resolve('transfer', args.transferRef))
-        )
-          throw new FileError('BINDING_EXPIRED')
-        if (!transfer) return ok('当前连接尚无传输记录', { state: 'idle' })
-        const { state, percent, transferred, total, direction, completed, count } = transfer
-        return ok('已查询传输进度', {
-          transferRef: ctx.refs.bind('transfer', transfer.id),
-          state,
-          percent,
-          transferred,
-          total,
-          direction,
-          completed,
-          count
-        })
-      }
-    ),
-    delete: withView(
-      {
-        title: '删除远端普通文件或空目录',
-        access: 'confirm',
-        fields: { entryRefs: list(ref, 20) },
-        required: ['entryRefs']
-      },
-      (ctx, view, args) => remove(access, ctx, view, args)
-    ),
-    close: withView(
-      {
-        title: '收起或关闭文件管理',
-        access: 'confirm',
-        fields: { mode: choice('hide', 'close') },
-        required: ['mode']
-      },
-      (ctx, view, args) => windows.close(ctx, view, args)
-    )
-  }
-  for (const spec of Object.values(actions)) {
-    const execute = spec.run
-    spec.run = async (ctx, args) => {
-      try {
-        ctx.signal.throwIfAborted()
-        if (ctx.mode === 'preview' && spec.access !== 'query') return fail('预览模式不可操作文件')
-        return await execute(ctx, args)
-      } catch (error) {
-        return fileFailure(error)
-      }
-    }
-  }
+  return { tab }
+}
+
+function normalizeRemotePath(input: unknown, fallback: string): string | undefined {
+  if (input === undefined) return fallback
+  if (typeof input !== 'string') return undefined
+  const trimmed = input.trim()
+  if (!trimmed || /[\0\r\n]/.test(trimmed)) return undefined
+  if (trimmed === '~' || trimmed === '.') return fallback
+  if (trimmed.startsWith('~/')) return posix.join(fallback, trimmed.slice(2))
+  return trimmed.startsWith('/') ? posix.normalize(trimmed) : posix.join(fallback, trimmed)
+}
+
+export function sftpTool(access: SftpToolAccess): ToolGroup {
+  const { service } = access
+
   return {
     description:
-      'SFTP 文件管理。dock 传 terminalRef，window 传 sessionRef，不传则显示选择器。open 返回 fileRef，wait=false 返回 attemptRef；list 返回 entries。禁止本机路径参数。',
-    actions
+      '通过 SFTP 操作已连接服务器文件（省略 tabId 默认活动终端；省略 path 默认主目录）。upload 需传本地附件 attachmentId 与 remotePath（目录或完整路径）。',
+    actions: {
+      list: {
+        title: '查看远端目录',
+        access: 'read',
+        fields: {
+          tabId: str(128),
+          path: str(2048),
+          limit: integer(1, 200)
+        },
+        run: async (ctx, args) => {
+          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const home = await service.sftpHome(tab.sessionId)
+          const remotePath = normalizeRemotePath(args.path, home)
+          if (!remotePath) return fail('远端路径格式无效。', 'INVALID_ARGUMENT')
+          const listed = await service.sftpList(tab.sessionId, remotePath)
+          if (!listed.success) {
+            return fail(listed.error ?? '读取远端目录失败。', 'SFTP_ERROR')
+          }
+          const items = listed.data ?? []
+          const limit = typeof args.limit === 'number' ? args.limit : 100
+          return ok(`已读取目录 ${remotePath}（共 ${items.length} 项）`, {
+            tabId: tab.id,
+            path: remotePath,
+            total: items.length,
+            entries: items.slice(0, limit).map((item) => ({
+              name: redactSecrets(item.name),
+              type: item.isDirectory ? 'directory' : 'file',
+              size: item.size,
+              modifyTime: item.modifyTime
+            }))
+          })
+        }
+      },
+
+      mkdir: {
+        title: '新建远端目录',
+        access: 'write',
+        fields: {
+          tabId: str(128),
+          path: str(2048)
+        },
+        required: ['path'],
+        run: async (ctx, args) => {
+          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const home = await service.sftpHome(tab.sessionId)
+          const remotePath = normalizeRemotePath(args.path, home)
+          if (!remotePath || remotePath === '/') return fail('目录路径无效。', 'INVALID_ARGUMENT')
+          if (ctx.confirmCommands.includes('mkdir')) {
+            await ctx.ask(
+              {
+                kind: 'approve',
+                title: '受限命令确认 · 新建远端目录',
+                description: `${cleanText(tab.title)}\n命中受限命令（mkdir），请确认创建目录。`,
+                detail: remotePath,
+                confirmText: '创建目录'
+              },
+              { forceConfirm: true }
+            )
+          }
+          const res = await service.sftpMkdir(tab.sessionId, remotePath)
+          if (!res.success) return fail(res.error ?? '创建目录失败。', 'SFTP_ERROR')
+          return ok(`已创建远端目录 ${remotePath}`, { tabId: tab.id, path: remotePath })
+        }
+      },
+
+      delete: {
+        title: '删除远端文件或目录',
+        access: 'write',
+        fields: {
+          tabId: str(128),
+          path: str(2048),
+          isDirectory: flag
+        },
+        required: ['path'],
+        run: async (ctx, args) => {
+          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const home = await service.sftpHome(tab.sessionId)
+          const remotePath = normalizeRemotePath(args.path, home)
+          if (!remotePath || remotePath === '/')
+            return fail('不能删除根目录或无效路径。', 'INVALID_ARGUMENT')
+          const isDir = args.isDirectory === true
+          await ctx.ask(
+            {
+              kind: 'approve',
+              title: '确认删除远端项',
+              description: `${cleanText(tab.title)}\n即将永久删除远端${isDir ? '目录' : '文件'}，此操作不可撤销。`,
+              detail: remotePath,
+              confirmText: '确认删除'
+            },
+            { forceConfirm: true }
+          )
+          const res = await service.sftpDelete(tab.sessionId, remotePath, isDir)
+          if (!res.success) return fail(res.error ?? '删除失败。', 'SFTP_ERROR')
+          return ok(`已删除 ${remotePath}`, { tabId: tab.id, path: remotePath })
+        }
+      },
+
+      upload: {
+        title: '上传附加文件到服务器',
+        access: 'write',
+        fields: {
+          tabId: str(128),
+          attachmentId: str(64),
+          remotePath: str(2048)
+        },
+        required: ['attachmentId'],
+        run: async (ctx, args) => {
+          const attachment = ctx.resolveAttachment?.(String(args.attachmentId))
+          if (!attachment) {
+            return fail(
+              '未找到对应的附加文件，请让用户重新拖拽文件到输入框。',
+              'ATTACHMENT_NOT_FOUND'
+            )
+          }
+          try {
+            if (!statSync(attachment.path).isFile()) {
+              return fail('附加路径不是有效文件，无法上传。', 'INVALID_ATTACHMENT')
+            }
+          } catch {
+            return fail('本机附加文件已不存在或无法读取。', 'ATTACHMENT_UNREADABLE')
+          }
+          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const home = await service.sftpHome(tab.sessionId)
+          // 跨平台提取安全文件名，避免 Windows/POSIX 路径分隔符混入远端路径。
+          const baseName = attachment.name.replace(/^.*[/\\]/, '') || 'file'
+          const rawTarget = typeof args.remotePath === 'string' ? args.remotePath.trim() : ''
+          let targetPath: string
+          if (!rawTarget || rawTarget === '.' || rawTarget === '~') {
+            targetPath = posix.join(home, baseName)
+          } else {
+            const normalized = normalizeRemotePath(rawTarget, home)
+            if (!normalized) return fail('远端目标路径格式无效。', 'INVALID_ARGUMENT')
+            if (rawTarget.endsWith('/')) {
+              targetPath = posix.join(normalized, baseName)
+            } else {
+              // 若目标已存在且为目录，自动拼接文件名上传到该目录内
+              const probe = await service.sftpList(tab.sessionId, normalized)
+              targetPath = probe.success ? posix.join(normalized, baseName) : normalized
+            }
+          }
+          ctx.progress(`正在上传 ${baseName} → ${targetPath}`, cleanText(tab.title))
+          const uploaded = await service.sftpUpload(
+            tab.sessionId,
+            attachment.path,
+            targetPath,
+            baseName,
+            (transferred, total) => {
+              const pct = total > 0 ? Math.round((transferred / total) * 100) : 0
+              ctx.progress(`正在上传 ${baseName}（${pct}%）`, cleanText(tab.title))
+            }
+          )
+          if (!uploaded.success) {
+            return fail(uploaded.error ?? '文件上传失败。', 'SFTP_UPLOAD_FAILED')
+          }
+          return ok(`已上传 ${baseName} 到 ${targetPath}`, {
+            tabId: tab.id,
+            fileName: baseName,
+            remotePath: targetPath,
+            size: attachment.size
+          })
+        }
+      },
+
+      navigate: {
+        title: '定位 SFTP 文件面板路径',
+        access: 'write',
+        fields: {
+          tabId: str(128),
+          path: str(2048)
+        },
+        required: ['path'],
+        run: async (ctx, args) => {
+          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const home = await service.sftpHome(tab.sessionId)
+          const remotePath = normalizeRemotePath(args.path, home)
+          if (!remotePath) return fail('远端路径格式无效。', 'INVALID_ARGUMENT')
+          await ctx.ui({ type: 'activate', tabId: tab.id })
+          const view = (await ctx.ui({
+            type: 'sftp',
+            action: 'dock',
+            sessionId: tab.sessionId
+          })) as AiSftpView | null | false
+          if (!view || typeof view !== 'object' || !('viewId' in view)) {
+            return fail('无法打开该终端的 SFTP 文件面板。', 'SFTP_PANEL_UNAVAILABLE')
+          }
+          const navigated = await ctx.ui({
+            type: 'sftp',
+            action: 'navigate',
+            view,
+            path: remotePath
+          })
+          if (!navigated) {
+            return fail(`SFTP 面板无法定位到 ${remotePath}。`, 'SFTP_NAVIGATE_FAILED')
+          }
+          return ok(`已在 SFTP 面板定位到 ${remotePath}`, { tabId: tab.id, path: remotePath })
+        }
+      },
+
+      open_window: {
+        title: '打开独立文件管理窗口',
+        access: 'write',
+        run: () => {
+          access.openFiles()
+          return ok('已打开独立文件管理窗口')
+        }
+      }
+    }
   }
 }

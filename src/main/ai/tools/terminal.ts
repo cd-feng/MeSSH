@@ -1,455 +1,531 @@
-import type { AiTerminalUiResult } from '../../../shared/ai-terminal'
-import { isTerminalCommand, type TerminalCommandResult } from '../../services/terminal-commands'
+import { randomUUID } from 'node:crypto'
+import type { AiTab } from '../../../shared/ai'
+import type { AiTerminalUiCommand, AiTerminalUiResult } from '../../../shared/ai-terminal'
+import { matchRestrictedCommands } from '../../../shared/ai-commands'
+import type { ConnectionSummary, ConnectResult } from '../../../shared/store'
+import type { SSHService } from '../../services/ssh.service'
+import {
+  isTerminalCommand,
+  TERMINAL_KEY_SEQUENCES,
+  type TerminalCommandOptions,
+  type TerminalCommandResult
+} from '../../services/terminal-commands'
 import { cleanText, MAX_SHARED_BYTES, redactSecrets, shareText } from '../privacy'
-import { bindTerminal, canWrite, type BoundTerminal, type TerminalAccess } from './terminal-target'
-import { selectionRefs, terminalExtensions } from './terminal-extra'
 import {
   choice,
-  denyTarget,
   fail,
   flag,
   integer,
-  list,
-  object,
   ok,
   str,
   type ActionContext,
   type ActionResult,
   type Args,
-  type ToolGroups
+  type ToolGroup
 } from './registry'
 
-type TerminalAction = (
+const KEY_NAMES = Object.keys(TERMINAL_KEY_SEQUENCES)
+
+export interface TerminalToolAccess {
+  service: Pick<
+    SSHService,
+    | 'describeSession'
+    | 'disconnect'
+    | 'waitForShell'
+    | 'canRunVisibleCommand'
+    | 'runVisibleCommand'
+    | 'sendTerminalKey'
+    | 'sendTerminalText'
+  >
+  getConnection: (id: string) => ConnectionSummary | undefined
+  login: (
+    target: ConnectionSummary,
+    sessionId: string,
+    signal: AbortSignal,
+    progress: (status: string) => void
+  ) => Promise<ConnectResult>
+}
+
+export function formatDestination(
+  target: Pick<ConnectionSummary, 'host' | 'username' | 'port'>
+): string {
+  const host = target.host.includes(':') ? `[${target.host}]` : target.host
+  return `${target.username ? target.username + '@' : ''}${host}:${target.port}`
+}
+
+export async function listUiTabs(ctx: ActionContext): Promise<AiTab[]> {
+  const tabs = await ctx.ui({ type: 'tabs' })
+  if (!Array.isArray(tabs)) throw new Error('无法获取当前终端标签列表')
+  return tabs.filter(
+    (t): t is AiTab =>
+      !!t &&
+      typeof t === 'object' &&
+      typeof (t as AiTab).id === 'string' &&
+      typeof (t as AiTab).sessionId === 'string' &&
+      typeof (t as AiTab).connectionId === 'string' &&
+      typeof (t as AiTab).title === 'string' &&
+      typeof (t as AiTab).active === 'boolean'
+  )
+}
+
+async function resolveTab(
   ctx: ActionContext,
-  target: BoundTerminal,
-  args: Args
-) => Promise<ActionResult>
-interface Observation {
-  sessionId: string
-  original: string
-  done: Promise<TerminalCommandResult>
-  result?: TerminalCommandResult
-  share: boolean
-}
-const ref = str(64)
-const limit = integer(1, MAX_SHARED_BYTES)
-const timeoutMs = integer(1, 60_000)
-const targetField = { terminalRef: ref }
-const busy = (): ActionResult =>
-  fail('终端尚未就绪、已由用户接管或正在交互。请使用新建的 Bash 任务终端。', 'TERMINAL_BUSY')
-const viewErrors: Record<string, string> = {
-  INVALID_ARGUMENT: '请检查终端操作的范围与参数。',
-  CURSOR_EXPIRED: '内容已滚出缓冲区，请重新选择范围。',
-  TERMINAL_BUSY: '当前有交互提示或全屏应用，已暂停读取。',
-  NO_SELECTION: '请先选中要分享的终端内容。',
-  SELECTION_TOO_LARGE: '选区超出本次读取上限，请缩小范围。',
-  NO_DATA: '本次连接还没有可读内容。',
-  INACTIVE_TAB: '请先激活对应的终端标签。',
-  TIMEOUT: '等待终端输出超时。',
-  OUTPUT_LIMIT: '新增内容超出读取范围，请重新选择。'
-}
-function unavailable(view?: AiTerminalUiResult): ActionResult {
-  const code = view?.sensitive ? 'TERMINAL_BUSY' : view?.errorCode
-  if (code === 'BINDING_EXPIRED') return denyTarget()
-  if (code === 'CANCELLED') return { status: 'cancelled', errorCode: code, summary: '读取已取消' }
-  if (code && Object.hasOwn(viewErrors, code)) return fail(viewErrors[code], code)
-  return fail('无法安全读取当前终端，请检查目标、交互提示和读取范围。', 'VIEW_UNAVAILABLE')
-}
-const invalid = (): ActionResult => fail('请检查工具参数及内容范围。', 'INVALID_ARGUMENT')
-
-function commandResult(
-  result: TerminalCommandResult,
-  commandRef: string,
-  share: boolean,
-  command?: string
-): ActionResult {
-  const summary =
-    result.status === 'ok'
-      ? '命令已完成'
-      : result.status === 'unknown'
-        ? '命令结果未知，请手动核对，不能自动重试'
-        : result.errorCode === 'INTERRUPTED'
-          ? '已中断命令'
-          : result.status === 'cancelled'
-            ? '已取消'
-            : result.exitCode !== undefined
-              ? '命令退出码 ' + result.exitCode
-              : '命令未能执行'
-  const output = share && result.exitCode !== undefined ? shareText(result.output) : undefined
-  return {
-    status: result.status,
-    summary,
-    exitCode: result.exitCode,
-    errorCode: result.errorCode,
-    data: {
-      commandRef,
-      state: result.status === 'unknown' ? 'unknown' : 'finished',
-      exitCode: result.exitCode,
-      truncated: result.truncated || !!output?.truncated,
-      ...(output ? { output: output.text } : {})
-    },
-    detail: command
+  tabIdArg?: unknown,
+  requireConnected = true
+): Promise<{ tab: AiTab } | { error: ActionResult }> {
+  const tabs = await listUiTabs(ctx)
+  const wantedId = typeof tabIdArg === 'string' ? tabIdArg : ctx.tabId
+  let tab: AiTab | undefined
+  if (wantedId) {
+    tab = tabs.find((t) => t.id === wantedId)
+    if (!tab)
+      return { error: fail('未找到指定的终端标签，请先调用 terminal.list 查看。', 'TAB_NOT_FOUND') }
+  } else {
+    const candidates = requireConnected ? tabs.filter((t) => t.status === 'connected') : tabs
+    tab = candidates.find((t) => t.active) ?? (candidates.length === 1 ? candidates[0] : undefined)
+    if (!tab) {
+      return {
+        error: fail(
+          candidates.length === 0
+            ? '当前没有已连接的终端，请先打开或连接一个会话。'
+            : '存在多个已连接终端，请传入 tabId 指定目标标签。',
+          candidates.length === 0 ? 'NO_CONNECTED_TERMINAL' : 'AMBIGUOUS_TERMINAL'
+        )
+      }
+    }
   }
+  if (requireConnected && tab.status !== 'connected') {
+    return {
+      error: fail(
+        `终端「${cleanText(tab.title)}」当前状态为 ${tab.status}，尚未连接就绪。`,
+        'TERMINAL_NOT_READY'
+      )
+    }
+  }
+  return { tab }
 }
 
-/** 用户先看到具体要分享的本机快照，批准后发送这一份，不能再追加新输出。 */
-async function shareSnapshot(
+type TerminalUiPayload<C = AiTerminalUiCommand> = C extends AiTerminalUiCommand
+  ? Omit<C, 'type' | 'tabId' | 'sessionId' | 'runId'>
+  : never
+
+async function queryTerminalUi(
   ctx: ActionContext,
-  target: BoundTerminal,
-  view: AiTerminalUiResult,
-  cap: number
-): Promise<ActionResult> {
-  if (!view.ok || view.sensitive || typeof view.text !== 'string') return unavailable(view)
-  const filtered = shareText(view.text, cap)
-  const truncated = view.truncated || filtered.truncated
-  if (filtered.text) {
-    await ctx.ask({
-      kind: 'approve',
-      title: '分享终端内容',
-      description:
-        target.label +
-        '\n只把下方内容发送给当前模型。请确认没有敏感信息。' +
-        (truncated ? ' 内容已截断。' : ''),
-      detail: filtered.text,
-      confirmText: '分享本次内容'
-    })
-    await ctx.checkpoint()
+  tab: AiTab,
+  payload: TerminalUiPayload
+): Promise<AiTerminalUiResult> {
+  const raw = await ctx.ui({
+    ...payload,
+    type: 'terminal',
+    tabId: tab.id,
+    sessionId: tab.sessionId,
+    runId: ctx.runId
+  } as AiTerminalUiCommand)
+  if (!raw || typeof raw !== 'object' || !('ok' in raw)) {
+    return { ok: false, errorCode: 'VIEW_UNAVAILABLE', error: '终端视图暂时不可用' }
   }
-  if (!target.current()) return denyTarget()
-  return ok(filtered.text ? '已分享经过核对的内容' : '选定范围没有内容', {
-    source: view.source,
-    start: view.start,
-    end: view.end,
-    cursor: view.cursor,
-    text: filtered.text,
-    truncated: !!truncated
-  })
+  return raw as AiTerminalUiResult
 }
 
-function waitWithin(
-  entry: Observation,
-  signal: AbortSignal,
-  ms: number
-): Promise<TerminalCommandResult | undefined> {
-  if (signal.aborted) return Promise.resolve(undefined)
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
   return new Promise((resolve) => {
-    const stop = (): void => finish()
-    const timer = setTimeout(stop, ms)
-    const finish = (value?: TerminalCommandResult): void => {
+    const onAbort = (): void => {
       clearTimeout(timer)
-      signal.removeEventListener('abort', stop)
-      resolve(value)
+      resolve()
     }
-    signal.addEventListener('abort', stop, { once: true })
-    void entry.done.then(finish, stop)
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
   })
 }
 
-export function terminalTools(service: TerminalAccess): ToolGroups {
-  const extra = terminalExtensions(service)
-  // 命令输出只在本轮任务内可取，任务结束即释放。超时、断线和接管不会导致重发。
-  const commands = new Map<string, Observation>()
-  const onTerminal =
-    (action: TerminalAction) =>
-    async (ctx: ActionContext, args: Args): Promise<ActionResult> => {
-      const target = await bindTerminal(ctx, service, args.terminalRef)
-      if (!('tab' in target)) return target
-      return action(ctx, target, args)
+export function terminalTool(access: TerminalToolAccess): ToolGroup {
+  const { service } = access
+
+  const describeTab = (tab: AiTab): Args => {
+    const live = service.describeSession(tab.sessionId)
+    return {
+      tabId: tab.id,
+      connectionId: tab.connectionId,
+      title: cleanText(tab.title),
+      status: tab.status,
+      active: tab.active,
+      ...(live
+        ? {
+            host: live.host,
+            port: live.port,
+            username: live.username,
+            shellReady: live.shellReady
+          }
+        : {})
     }
-  function prior(
-    ctx: ActionContext,
-    target: BoundTerminal,
-    commandRef: unknown
-  ): Observation | undefined {
-    const original = ctx.refs.resolve('command', commandRef)
-    const entry = original ? commands.get(original) : undefined
-    return entry?.sessionId === target.tab.sessionId ? entry : undefined
-  }
-  const run: TerminalAction = async (ctx, target, args) => {
-    const command = args.command
-    if (!isTerminalCommand(command) || redactSecrets(command) !== command) return invalid()
-    const shell = target.shell
-    if (!shell || !(await canWrite(ctx, target, true))) return busy()
-    const selected = await ctx.ask({
-      kind: 'approve',
-      title: '执行终端命令',
-      description: target.label + '\n请核对将要提交的实际命令。默认只回传退出状态。',
-      detail: command,
-      confirmText: '执行一次',
-      items: [
-        {
-          id: 'share',
-          label: '分享本次命令输出',
-          description: '运行结束后，向模型发送经本机过滤的有限输出。'
-        }
-      ]
-    })
-    if (!(await canWrite(ctx, target))) return busy()
-    ctx.progress('命令已发出，等待远端回执', target.label)
-    const share = selected.includes('share')
-    const done = shell.run(command, {
-      signal: ctx.signal,
-      timeoutMs: Number(args.timeoutMs ?? 60_000),
-      outputLimit: Number(args.outputLimit ?? MAX_SHARED_BYTES)
-    })
-    const original = shell.commandRef
-    if (!original) {
-      const result = await done
-      return commandResult(result, ctx.refs.bind('command', result.commandRef), share, command)
-    }
-    const commandRef = ctx.refs.bind('command', original)
-    const entry: Observation = { sessionId: target.tab.sessionId, original, done, share }
-    commands.set(original, entry)
-    ctx.onFinish(() => {
-      commands.delete(original)
-      ctx.refs.revoke('command', original)
-    })
-    ctx.interrupt?.(() => shell.interrupt(original))
-    const completion = done.then((result) => {
-      entry.result = result
-      ctx.interrupt?.()
-      return commandResult(result, commandRef, share, command)
-    })
-    if (args.wait === false)
-      return { ...ok('命令已提交，尚未收到退出结果', { commandRef, state: 'running' }), completion }
-    return completion
   }
 
   return {
-    terminal_view: {
-      description:
-        '查询指定 terminalRef。read 按范围分享，search 只返回匹配位置。命令结果仅在本任务有效，等待不等于成功。',
-      actions: {
-        ...extra.view,
-        status: {
-          title: '查看终端状态',
-          access: 'query',
-          fields: { ...targetField, include: list(str(48)) },
-          required: ['terminalRef'],
-          run: onTerminal(async (ctx, target, args) => {
-            const view = await target.view({
-              action: 'status',
-              include: args.include as string[] | undefined
-            })
-            if (!view.ok) return unavailable(view)
-            const state: Args = {
-              status: view.status,
-              encoding: 'UTF-8',
-              protocol: 'SSH2',
-              canInput:
-                target.shell?.state === 'ready' &&
-                !!view.active &&
-                view.buffer === 'normal' &&
-                !view.sensitive,
-              rows: view.rows,
-              cols: view.cols,
-              active: view.active,
-              gpu: view.gpu,
-              buffer: view.buffer,
-              network: view.network,
-              sensitive: view.sensitive,
-              hasSelection: view.hasSelection,
-              ...selectionRefs(ctx, target, view),
-              shellState: target.shell?.state ?? 'manual'
-            }
-            const include = args.include as string[] | undefined
-            if (include?.some((key) => !Object.hasOwn(state, key))) return invalid()
-            return ok(
-              '已读取终端状态',
-              include ? Object.fromEntries(include.map((key) => [key, state[key]])) : state
-            )
+    description:
+      '操作可见 SSH 终端（省略 tabId 默认当前活动已连接终端）。run 实时执行命令；read 读屏（source=tail 看输出末尾，screen 看 htop/vim 等全屏界面）；send 发按键(key)或文本(text)；open 按 connectionId 建连。',
+    actions: {
+      list: {
+        title: '查看终端标签',
+        access: 'read',
+        run: async (ctx) => {
+          const tabs = await listUiTabs(ctx)
+          return ok(`找到 ${tabs.length} 个终端标签`, {
+            tabs: tabs.map(describeTab)
           })
+        }
+      },
+
+      read: {
+        title: '读取终端内容',
+        access: 'read',
+        fields: {
+          tabId: str(128),
+          source: choice('screen', 'tail'),
+          lines: integer(1, 500)
         },
-        read: {
-          title: '读取终端内容',
-          access: 'read',
-          fields: {
-            ...targetField,
-            source: choice('screen', 'tail', 'selection', 'range', 'since', 'command'),
-            lines: integer(1, 500),
-            range: object({ start: integer(1, 1_000_000), end: integer(1, 1_000_000) }, [
-              'start',
-              'end'
-            ]),
-            cursor: str(),
-            maxBytes: limit,
-            commandRef: ref
-          },
-          required: ['terminalRef', 'source'],
-          run: onTerminal(async (ctx, target, args) => {
-            const cap = Number(args.maxBytes ?? MAX_SHARED_BYTES)
-            if (args.source === 'command') {
-              const entry = prior(ctx, target, args.commandRef)
-              if (!entry?.result || entry.result.exitCode === undefined) return unavailable()
-              return shareSnapshot(
-                ctx,
-                target,
-                {
-                  ok: true,
-                  source: 'command',
-                  text: entry.result.output,
-                  truncated: entry.result.truncated
-                },
-                cap
-              )
-            }
-            if (
-              (args.source === 'range') !== !!args.range ||
-              (args.source === 'since') !== !!args.cursor ||
-              args.commandRef
-            )
-              return invalid()
-            const view = await target.view({
-              action: 'read',
-              source: args.source as 'screen' | 'selection' | 'tail' | 'range' | 'since',
-              cursor: args.cursor as string | undefined,
-              lines: args.lines as number | undefined,
-              range: args.range as { start: number; end: number } | undefined,
-              maxBytes: cap
-            })
-            return shareSnapshot(ctx, target, view, cap)
+        run: async (ctx, args) => {
+          const resolved = await resolveTab(ctx, args.tabId, true)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const source = (args.source as 'screen' | 'tail' | undefined) ?? 'tail'
+          const lines = typeof args.lines === 'number' ? args.lines : 80
+          const view = await queryTerminalUi(ctx, tab, {
+            action: 'read',
+            source,
+            lines,
+            maxBytes: MAX_SHARED_BYTES
           })
-        },
-        search: {
-          title: '检索终端',
-          access: 'read',
-          fields: {
-            ...targetField,
-            query: str(160),
-            direction: choice('first', 'next', 'previous', 'close'),
-            reveal: flag,
-            limit: integer(1, 50)
-          },
-          required: ['terminalRef'],
-          run: onTerminal(async (ctx, target, args) => {
-            if (args.direction !== 'close') {
-              if (!args.query || cleanText(String(args.query)) !== args.query) return invalid()
-              await ctx.ask({
-                kind: 'approve',
-                title: '允许查找终端内容？',
-                description: target.label + '\n只返回匹配数量和位置。',
-                detail: String(args.query),
-                confirmText: '允许查找'
+          if (!view.ok) {
+            if (view.sensitive || view.errorCode === 'TERMINAL_BUSY') {
+              return ok('当前终端正处于密码或敏感输入提示中，已跳过内容读取', {
+                tabId: tab.id,
+                sensitive: true
               })
             }
-            const view = await target.view({
-              action: 'search',
-              query: args.query as string | undefined,
-              direction: args.direction as 'first' | 'next' | 'previous' | 'close' | undefined,
-              reveal: args.reveal !== false,
-              limit: args.limit as number | undefined
-            })
-            if (!view.ok || view.sensitive) return unavailable(view)
-            return ok('已完成终端检索', {
-              count: view.count,
-              index: view.index,
-              matches: view.matches
-            })
-          })
-        },
-        wait: {
-          title: '等待终端回执',
-          access: 'read',
-          fields: {
-            ...targetField,
-            until: choice('command_end', 'new_output', 'text'),
-            cursor: str(),
-            text: str(160),
-            commandRef: ref,
-            timeoutMs
-          },
-          required: ['terminalRef', 'until'],
-          run: onTerminal(async (ctx, target, args) => {
-            const ms = Number(args.timeoutMs ?? 15000)
-            if (args.until === 'command_end') {
-              const entry = prior(ctx, target, args.commandRef)
-              if (!entry) return denyTarget()
-              const result = await waitWithin(entry, ctx.signal, ms)
-              if (!result) return fail('等待超时，不能据此重复提交命令。', 'WAIT_TIMEOUT')
-              return commandResult(result, String(args.commandRef), entry.share)
-            }
-            if (args.until === 'text' && !args.text) return invalid()
-            await ctx.ask({
-              kind: 'approve',
-              title: '等待终端输出？',
-              description: target.label + '\n仅告知模型是否出现新输出或指定文字。',
-              detail: args.text as string | undefined,
-              confirmText: '开始等待'
-            })
-            const result = await target.view({
-              action: 'wait',
-              until: args.until as 'new_output' | 'text',
-              text: args.text as string | undefined,
-              cursor: args.cursor as string | undefined,
-              timeoutMs: ms
-            })
-            if (!result.ok || result.sensitive) return unavailable(result)
-            return ok('等待结束', { matched: result.matched, cursor: result.cursor })
+            return fail(view.error ?? '无法读取当前终端内容', view.errorCode ?? 'VIEW_UNAVAILABLE')
+          }
+          const filtered = shareText(view.text ?? '', MAX_SHARED_BYTES)
+          return ok('已读取终端内容', {
+            tabId: tab.id,
+            title: cleanText(tab.title),
+            buffer: view.buffer ?? 'normal',
+            source: view.source ?? source,
+            text: filtered.text,
+            truncated: Boolean(view.truncated || filtered.truncated)
           })
         }
-      }
-    },
-    terminal_input: {
-      description:
-        '仅可操作已就绪的可见 Bash 任务终端。run 只执行一行，默认等待退出，wait=false 可再用 commandRef 查询或中断。type 仅填入并交给用户。',
-      actions: {
-        ...extra.input,
-        run: {
-          title: '执行终端命令',
-          access: 'confirm',
-          fields: {
-            ...targetField,
-            command: str(4095),
-            wait: flag,
-            timeoutMs: integer(100, 600000),
-            outputLimit: limit
-          },
-          required: ['terminalRef', 'command'],
-          run: onTerminal(run)
+      },
+
+      run: {
+        title: '执行终端命令',
+        access: 'write',
+        fields: {
+          tabId: str(128),
+          command: str(4096),
+          timeoutMs: integer(1000, 60_000)
         },
-        type: {
-          title: '填入终端文字',
-          access: 'confirm',
-          fields: { ...targetField, text: str(4095) },
-          required: ['terminalRef', 'text'],
-          run: onTerminal(async (ctx, target, args) => {
-            if (!isTerminalCommand(args.text) || redactSecrets(args.text) !== args.text)
-              return invalid()
-            if (!(await canWrite(ctx, target, true))) return busy()
-            await ctx.ask({
-              kind: 'approve',
-              title: '仅填入，不运行',
-              description: target.label + '\n输入后将控制权交给你，不发送回车。',
-              detail: args.text,
-              confirmText: '填入终端'
+        required: ['command'],
+        run: async (ctx, args) => {
+          const command = String(args.command)
+          if (!isTerminalCommand(command) || redactSecrets(command) !== command) {
+            return fail('命令格式无效或包含敏感凭据，已拒绝执行。', 'INVALID_ARGUMENT')
+          }
+          const resolved = await resolveTab(ctx, args.tabId, true)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const live = service.describeSession(tab.sessionId)
+          if (!live?.connected || !live.shellReady) {
+            return fail('终端 Shell 尚未就绪，请稍后重试。', 'TERMINAL_NOT_READY')
+          }
+          const label = `${cleanText(tab.title)} · ${formatDestination(live)}`
+          if (!tab.active) {
+            await ctx.ui({ type: 'activate', tabId: tab.id })
+          }
+          const status = await queryTerminalUi(ctx, tab, { action: 'status' })
+          if (status.ok && status.sensitive) {
+            return ok('终端正等待用户输入密码或敏感口令，请先由用户手动完成输入', {
+              tabId: tab.id,
+              state: 'waiting_input'
             })
-            if (
-              !(await canWrite(ctx, target)) ||
-              !service.typeTaskText(target.tab.sessionId, args.text)
+          }
+          if (status.ok && status.buffer === 'alternate') {
+            return fail(
+              '当前终端正运行全屏交互程序（如 htop/vim/less）。请先用 terminal.read 查看画面，或用 terminal.send 发送退出键（如 q 或 Ctrl+C）。',
+              'ALTERNATE_SCREEN',
+              { tabId: tab.id, buffer: 'alternate' }
             )
-              return busy()
-            return ok('已填入，未提交，请手动核对', { submitted: false })
-          })
-        },
-        interrupt: {
-          title: '中断当前命令',
-          access: 'confirm',
-          fields: { ...targetField, commandRef: ref },
-          required: ['terminalRef', 'commandRef'],
-          run: onTerminal(async (ctx, target, args) => {
-            const entry = prior(ctx, target, args.commandRef)
-            if (!entry || target.shell?.commandRef !== entry.original) return denyTarget()
-            await ctx.ask({
-              kind: 'approve',
-              title: '中断当前命令？',
-              description: target.label + '\n发送一次 Ctrl+C，再检查远端状态。',
-              confirmText: '中断命令'
+          }
+          const restricted = matchRestrictedCommands(command, ctx.confirmCommands)
+          if (restricted.length) {
+            await ctx.ask(
+              {
+                kind: 'approve',
+                title: '受限命令确认',
+                description: `${label}\n命中受限命令（${restricted.join('、')}），请确认后执行。`,
+                detail: command,
+                confirmText: '确认执行'
+              },
+              { forceConfirm: true }
+            )
+          }
+          if (!service.canRunVisibleCommand(tab.sessionId)) {
+            return fail('当前终端正有另一条命令在执行，请等待完成或发送中断。', 'TERMINAL_BUSY')
+          }
+          ctx.trackTerminal(tab.sessionId, tab.id, label)
+          ctx.progress(`执行命令：${command}`, label)
+          const runOptions: TerminalCommandOptions = {
+            signal: ctx.signal,
+            timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : 15_000
+          }
+          const { done, interrupt } = service.runVisibleCommand(tab.sessionId, command, runOptions)
+          ctx.setInterrupt(interrupt)
+          let result: TerminalCommandResult
+          try {
+            result = await done
+          } finally {
+            ctx.setInterrupt(undefined)
+          }
+          if (result.status === 'failed') {
+            return fail(
+              result.errorCode === 'TERMINAL_BUSY'
+                ? '当前终端正忙碌，请稍后再试。'
+                : '命令未能成功发送到终端。',
+              result.errorCode ?? 'COMMAND_FAILED'
+            )
+          }
+          if (result.status === 'cancelled') {
+            return { status: 'cancelled', summary: '已取消命令等待', detail: command }
+          }
+          if (result.state === 'interactive') {
+            const screenView = await queryTerminalUi(ctx, tab, {
+              action: 'read',
+              source: 'screen',
+              maxBytes: MAX_SHARED_BYTES
             })
-            await ctx.checkpoint()
-            if (!target.current() || !target.shell.interrupt(entry.original))
-              return fail('这条命令已经结束或无法中断')
-            return ok('已发出中断请求，请等待实际退出状态', { commandRef: args.commandRef })
+            const screen =
+              screenView.ok && !screenView.sensitive
+                ? shareText(screenView.text ?? '', MAX_SHARED_BYTES)
+                : undefined
+            return {
+              ...ok('已启动全屏交互程序', {
+                tabId: tab.id,
+                command,
+                state: 'interactive',
+                buffer: 'alternate',
+                ...(screen ? { screen: screen.text, truncated: screen.truncated } : {})
+              }),
+              detail: command
+            }
+          }
+          const filtered = shareText(result.output, MAX_SHARED_BYTES)
+          const summaryMap: Record<TerminalCommandResult['state'], string> = {
+            completed: '命令执行完成',
+            waiting_input: '命令正在等待用户手动输入（如密码）',
+            running: '命令仍在运行，已返回当前输出',
+            interrupted: '命令已中断',
+            taken_over: '用户已手动接管终端',
+            interactive: '已启动全屏交互程序',
+            closed: '终端连接已关闭',
+            rejected: '命令未发送'
+          }
+          return {
+            ...ok(summaryMap[result.state], {
+              tabId: tab.id,
+              command,
+              state: result.state,
+              output: filtered.text,
+              truncated: Boolean(result.truncated || filtered.truncated)
+            }),
+            detail: command
+          }
+        }
+      },
+
+      send: {
+        title: '向终端发送按键或文本',
+        access: 'write',
+        fields: {
+          tabId: str(128),
+          key: choice(...KEY_NAMES),
+          repeat: integer(1, 10),
+          text: str(4096)
+        },
+        run: async (ctx, args) => {
+          const hasKey = typeof args.key === 'string'
+          const hasText = typeof args.text === 'string'
+          if (hasKey === hasText) {
+            return fail('请只传 key 或 text 其中之一。', 'INVALID_ARGUMENT')
+          }
+          if (hasText) {
+            const text = String(args.text)
+            if (!isTerminalCommand(text) || redactSecrets(text) !== text) {
+              return fail('文本格式无效或包含敏感凭据，已拒绝发送。', 'INVALID_ARGUMENT')
+            }
+          }
+          const resolved = await resolveTab(ctx, args.tabId, true)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          const live = service.describeSession(tab.sessionId)
+          if (!live?.connected || !live.shellReady) {
+            return fail('终端 Shell 尚未就绪。', 'TERMINAL_NOT_READY')
+          }
+          if (!tab.active) {
+            await ctx.ui({ type: 'activate', tabId: tab.id })
+          }
+          const before = await queryTerminalUi(ctx, tab, { action: 'status' })
+          const allowOnSensitive = hasKey && (args.key === 'Ctrl+C' || args.key === 'Escape')
+          if (before.ok && before.sensitive && !allowOnSensitive) {
+            return fail('终端正处于密码或敏感提示中，禁止自动输入内容。', 'SENSITIVE_PROMPT')
+          }
+          if (hasText) {
+            const restricted = matchRestrictedCommands(String(args.text), ctx.confirmCommands)
+            if (restricted.length) {
+              await ctx.ask(
+                {
+                  kind: 'approve',
+                  title: '受限命令确认',
+                  description: `${cleanText(tab.title)}\n填入内容命中受限命令（${restricted.join('、')}），请确认。`,
+                  detail: String(args.text),
+                  confirmText: '确认填入'
+                },
+                { forceConfirm: true }
+              )
+            }
+          }
+          const sent = hasKey
+            ? service.sendTerminalKey(
+                tab.sessionId,
+                String(args.key),
+                typeof args.repeat === 'number' ? args.repeat : 1
+              )
+            : service.sendTerminalText(tab.sessionId, String(args.text))
+          if (!sent) return fail('发送失败，请检查终端连接状态。', 'INPUT_REJECTED')
+          ctx.trackTerminal(
+            tab.sessionId,
+            tab.id,
+            `${cleanText(tab.title)} · ${formatDestination(live)}`
+          )
+          await delay(250, ctx.signal)
+          const after = await queryTerminalUi(ctx, tab, { action: 'status' })
+          return ok(hasKey ? `已发送按键 ${String(args.key)}` : '已向终端填入文本', {
+            tabId: tab.id,
+            ...(after.ok ? { buffer: after.buffer, sensitive: after.sensitive } : {})
           })
+        }
+      },
+
+      open: {
+        title: '连接并打开终端',
+        access: 'write',
+        fields: {
+          connectionId: str(128),
+          focus: flag
+        },
+        required: ['connectionId'],
+        run: async (ctx, args) => {
+          const target = access.getConnection(String(args.connectionId))
+          if (!target) return fail('未找到指定的保存会话，请先用 sessions.list 核对。', 'NOT_FOUND')
+          const sessionId = randomUUID()
+          const tabId = randomUUID()
+          const label = `${cleanText(target.name || target.host)} · ${formatDestination(target)}`
+          ctx.progress('正在建立 SSH 连接', label)
+          const loginResult = await access.login(target, sessionId, ctx.signal, (line) => {
+            if (!ctx.signal.aborted) ctx.progress(line, label)
+          })
+          if (!loginResult.success) {
+            return loginResult.cancelled
+              ? { status: 'cancelled', summary: '已取消连接' }
+              : {
+                  ...fail('SSH 连接未完成，请检查网络或认证信息。', 'LOGIN_FAILED'),
+                  detail: loginResult.error
+                }
+          }
+          let attached = false
+          try {
+            await ctx.checkpoint()
+            attached =
+              (await ctx.ui({
+                type: 'attach',
+                tabId,
+                sessionId,
+                connectionId: target.id,
+                title: target.name || target.host,
+                focus: args.focus !== false
+              })) === true
+            if (!attached) return fail('无法在窗口中打开终端标签。', 'ATTACH_FAILED')
+            const shellReady = await service.waitForShell(sessionId, ctx.signal)
+            if (!shellReady) {
+              service.disconnect(sessionId)
+              return fail('终端 Shell 初始化超时。', 'TERMINAL_NOT_READY')
+            }
+            // 短暂等待欢迎语和首个提示符输出，避免首条命令撞上 MOTD
+            await delay(300, ctx.signal)
+            ctx.trackTerminal(sessionId, tabId, label)
+            return ok('终端已连接就绪', {
+              tabId,
+              connectionId: target.id,
+              title: cleanText(target.name || target.host),
+              host: target.host,
+              port: target.port,
+              username: target.username,
+              status: 'connected'
+            })
+          } finally {
+            if (!attached) service.disconnect(sessionId)
+          }
+        }
+      },
+
+      activate: {
+        title: '切换活动终端标签',
+        access: 'write',
+        fields: {
+          tabId: str(128)
+        },
+        required: ['tabId'],
+        run: async (ctx, args) => {
+          const resolved = await resolveTab(ctx, args.tabId, false)
+          if ('error' in resolved) return resolved.error
+          const okSwitch = await ctx.ui({ type: 'activate', tabId: resolved.tab.id })
+          if (!okSwitch) return fail('无法切换到指定终端标签。')
+          return ok(`已切换到「${cleanText(resolved.tab.title)}」`, { tabId: resolved.tab.id })
+        }
+      },
+
+      close: {
+        title: '关闭终端标签',
+        access: 'write',
+        fields: {
+          tabId: str(128)
+        },
+        required: ['tabId'],
+        run: async (ctx, args) => {
+          const resolved = await resolveTab(ctx, args.tabId, false)
+          if ('error' in resolved) return resolved.error
+          const { tab } = resolved
+          if (tab.status === 'connected') {
+            await ctx.ask(
+              {
+                kind: 'approve',
+                title: '确认关闭终端',
+                description: `即将断开并关闭「${cleanText(tab.title)}」。`,
+                confirmText: '关闭终端'
+              },
+              { forceConfirm: true }
+            )
+          }
+          const closed = await ctx.ui({
+            type: 'close',
+            targets: [{ tabId: tab.id, sessionId: tab.sessionId, status: tab.status }]
+          })
+          if (!closed) {
+            return fail('关闭终端失败，标签状态可能已变化。', 'CLOSE_FAILED')
+          }
+          return ok(`已关闭终端「${cleanText(tab.title)}」`, { tabId: tab.id })
         }
       }
     }

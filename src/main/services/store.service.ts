@@ -1,5 +1,12 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import type { AiAuditEntry, AiConfig, AiConfigChange, AiConfigView } from '../../shared/ai'
+import type {
+  AiAuditEntry,
+  AiConfig,
+  AiConfigChange,
+  AiConfigView,
+  AiConversation,
+  AiQuickPatch
+} from '../../shared/ai'
 import { AiStore } from './ai-store'
 import {
   DEFAULT_SETTINGS,
@@ -109,12 +116,36 @@ export class StoreService {
     return this.ai.save(input)
   }
 
+  saveAiMode(mode: AiConfig['mode']): AiConfigView {
+    return this.ai.saveMode(mode)
+  }
+
+  saveAiQuick(patch: AiQuickPatch): AiConfigView {
+    return this.ai.saveQuick(patch)
+  }
+
   saveAiOperation(entry: AiAuditEntry): void {
     this.ai.saveOperation(entry)
   }
 
   listAiOperations(limit?: number): AiAuditEntry[] {
     return this.ai.operations(limit)
+  }
+
+  listAiConversations(limit?: number): AiConversation[] {
+    return this.ai.listConversations(limit)
+  }
+
+  saveAiConversation(conversation: AiConversation): void {
+    this.ai.saveConversation(conversation)
+  }
+
+  deleteAiConversation(id: string): void {
+    this.ai.deleteConversation(id)
+  }
+
+  clearAiConversations(): void {
+    this.ai.clearConversations()
   }
 
   private readConnection(row: Row): StoredConnection {

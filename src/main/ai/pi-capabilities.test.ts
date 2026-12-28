@@ -214,7 +214,7 @@ describe('Pi 能力目录的实际请求', () => {
       'anthropic-messages',
       'claude-haiku-4-5',
       'high',
-      { thinking: { type: 'enabled', budget_tokens: 7168 } }
+      { thinking: { type: 'enabled', budget_tokens: 16384 } }
     ],
     ['mistral-conversations', 'magistral-medium-latest', 'off', { reasoning_effort: 'none' }],
     ['openai-responses', 'gpt-5.2', 'xhigh', { reasoning: { effort: 'xhigh' } }],

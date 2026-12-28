@@ -162,6 +162,26 @@ class TerminalObserver {
     }
   }
 
+  private readAlternate(input: ReadCommand, buffer: IBuffer): AiTerminalUiResult {
+    const terminal = this.binding.terminal
+    const bytes = input.maxBytes ?? MAX_BYTES
+    const lines = input.lines ?? terminal.rows
+    if (!limited(bytes, MAX_BYTES) || !limited(lines, 1000)) return invalid()
+    const first = Math.max(0, buffer.viewportY)
+    const last = Math.min(lastLine(buffer), first + Math.min(terminal.rows, lines) - 1)
+    if (first > last) return error('NO_DATA', '当前全屏界面没有可读内容')
+    const result = excerpt(buffer, first, last, bytes, false)
+    return {
+      ok: true,
+      text: result.text,
+      truncated: result.truncated,
+      source: 'screen',
+      buffer: 'alternate',
+      start: 1,
+      end: Math.max(1, result.last - first + 1)
+    }
+  }
+
   private read(input: ReadCommand, buffer: IBuffer, floor: number | undefined): AiTerminalUiResult {
     const terminal = this.binding.terminal
     const bytes = input.maxBytes ?? MAX_BYTES
@@ -364,8 +384,15 @@ class TerminalObserver {
           : {})
       }
     }
-    if (sensitive || buffer.type !== 'normal') return busy()
-    if (command.action === 'read') return this.read(command, buffer, floor)
+    if (sensitive) return busy()
+    if (command.action === 'read') {
+      if (buffer.type !== 'normal') {
+        if (command.source !== 'screen' && command.source !== 'tail') return busy()
+        return this.readAlternate(command, buffer)
+      }
+      return this.read(command, buffer, floor)
+    }
+    if (buffer.type !== 'normal') return busy()
     if (floor === undefined) return stale()
     if (command.action === 'search') return this.search(command, buffer, floor, state.active)
     if (

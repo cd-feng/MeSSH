@@ -124,7 +124,7 @@ export async function withAssistant({ page }, test) {
           model,
           enabled: true,
           auth: 'none',
-          mode: 'confirm',
+          mode: 'full',
           reasoning: 'default',
           allowInsecureHttp: false,
           revision

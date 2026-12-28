@@ -387,10 +387,16 @@ describe('终端读取（真实 xterm 缓冲区）', () => {
     expect((await read({ action: 'read', source: 'tail' })).errorCode).toBe('CURSOR_EXPIRED')
   })
 
-  it('备用屏幕转人工，不回传显示内容，回到普通模式后可继续', async () => {
-    await write('original\x1b[?1049hPRIVATE')
+  it('备用屏幕支持只读当前屏幕快照，搜索/滚动等仍受限，回到普通模式后可继续', async () => {
+    await write('original\x1b[?1049h\x1b[HHTOP-CPU-12%')
     expect((await read({ action: 'status' })).buffer).toBe('alternate')
-    expect((await read({ action: 'read', source: 'screen' })).errorCode).toBe('TERMINAL_BUSY')
+    expect(await read({ action: 'read', source: 'screen' })).toMatchObject({
+      ok: true,
+      buffer: 'alternate',
+      source: 'screen',
+      text: 'HTOP-CPU-12%'
+    })
+    expect((await read({ action: 'search', query: 'HTOP' })).errorCode).toBe('TERMINAL_BUSY')
     await write('\x1b[?1049l')
     expect((await read({ action: 'read', source: 'tail' })).text).toBe('original')
   })

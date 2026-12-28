@@ -1,5 +1,6 @@
 import type { AiTerminalUiCommand } from './ai-terminal'
 import { DEFAULT_PROTOCOL, type AiProtocol } from './ai-protocol'
+import { DEFAULT_AI_CONFIRM_COMMANDS } from './ai-commands'
 import type { AiSftpUiCommand } from './ai-sftp'
 import type { AiApplicationUiCommand } from './ai-application'
 
@@ -15,7 +16,7 @@ export const AI_REASONING = [
   'max'
 ] as const
 export type AiReasoning = (typeof AI_REASONING)[number]
-export const AI_MODES = ['preview', 'confirm', 'auto'] as const
+export const AI_MODES = ['readonly', 'full'] as const
 export type AiMode = (typeof AI_MODES)[number]
 
 export interface AiConfig {
@@ -25,6 +26,7 @@ export interface AiConfig {
   model: string
   reasoning: AiReasoning
   mode: AiMode
+  confirmCommands: string[]
   auth: 'none' | 'key'
   allowInsecureHttp: boolean
 }
@@ -47,7 +49,8 @@ export const DEFAULT_AI_CONFIG: AiConfigView = {
   model: '',
   auth: 'key',
   reasoning: 'default',
-  mode: 'confirm',
+  mode: 'readonly',
+  confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS],
   allowInsecureHttp: false,
   hasKey: false,
   revision: 0
@@ -74,11 +77,17 @@ export interface AiAuditEntry {
   exitCode?: number
 }
 
+export interface AiQuickPatch {
+  model?: string
+  reasoning?: AiReasoning
+  mode?: AiMode
+}
+
 export interface AiSettingsAPI {
   getConfig: () => Promise<AiConfigView>
   saveConfig: (input: AiConfigChange) => Promise<AiConfigView>
   reasoningLevels: (protocol: AiProtocol, model: string) => Promise<AiReasoning[] | undefined>
-  listModels: (input: AiConfigChange) => Promise<string[]>
+  listModels: (input?: AiConfigChange) => Promise<string[]>
   testConfig: (input: AiConfigChange) => Promise<AiTestResult>
   cancelTest: () => Promise<void>
   onConfigChanged: (callback: (config: AiConfigView) => void) => () => void
@@ -98,11 +107,23 @@ export const AI_PAGES = [
 ] as const
 export type AiPage = (typeof AI_PAGES)[number]
 
+export interface AiAttachmentInput {
+  path: string
+  name?: string
+}
+
+export interface AiAttachmentView {
+  id: string
+  name: string
+  size: number
+}
+
 export interface AiMessage {
   kind: 'message'
   id: string
   role: 'user' | 'assistant' | 'notice'
   text: string
+  attachments?: AiAttachmentView[]
   at: number
 }
 
@@ -156,6 +177,7 @@ export interface AiPrompt {
   tabId?: string
   tabSessionId?: string
   connectionId?: string
+  attachments?: AiAttachmentInput[]
 }
 
 export interface AiDecision {
@@ -222,12 +244,23 @@ export interface AiViewApi {
   reply: (id: string, value: unknown) => void
   ready: () => void
 }
+export interface AiSelectedFile {
+  path: string
+  name: string
+  size: number
+}
+
 export interface AiApi extends AiSettingsAPI {
+  setMode: (mode: AiMode) => Promise<AiConfigView>
+  updateQuick: (patch: AiQuickPatch) => Promise<AiConfigView>
+  getFilePath: (file: File) => string
+  selectFiles: () => Promise<AiSelectedFile[]>
   getState: () => Promise<AiState>
   start: (input: AiPrompt) => Promise<string>
   control: (runId: string, command: AiControl) => Promise<void>
   decide: (input: AiDecision) => Promise<void>
   forget: (id: string) => Promise<void>
+  forgetAll: () => Promise<void>
   operations: () => Promise<AiAuditEntry[]>
   onState: (callback: (state: AiState) => void) => () => void
 }

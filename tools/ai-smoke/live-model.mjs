@@ -86,7 +86,7 @@ export async function withLiveModel({ page }, test) {
           protocol,
           enabled: true,
           auth: 'none',
-          mode: 'confirm',
+          mode: 'full',
           reasoning: 'default',
           allowInsecureHttp: false,
           revision

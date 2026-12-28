@@ -6,6 +6,11 @@ import type {
   AiReasoning
 } from '../../../../shared/ai'
 import { aiEndpoint, sameApiKeyScope } from '../../../../shared/ai-protocol'
+import {
+  isValidConfirmCommand,
+  MAX_CONFIRM_COMMANDS,
+  normalizeConfirmCommands
+} from '../../../../shared/ai-commands'
 
 /** 保持草稿和已保存视图分离。密钥原文只能来自用户本次输入。 */
 export interface AiDraft {
@@ -15,11 +20,32 @@ export interface AiDraft {
 }
 
 export function startAiDraft(saved: AiConfigView): AiDraft {
-  const { protocol, baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision } =
-    saved
+  const {
+    protocol,
+    baseUrl,
+    model,
+    auth,
+    enabled,
+    reasoning,
+    mode,
+    confirmCommands,
+    allowInsecureHttp,
+    revision
+  } = saved
   return {
     saved,
-    value: { protocol, baseUrl, model, auth, enabled, reasoning, mode, allowInsecureHttp, revision }
+    value: {
+      protocol,
+      baseUrl,
+      model,
+      auth,
+      enabled,
+      reasoning,
+      mode,
+      confirmCommands: [...confirmCommands],
+      allowInsecureHttp,
+      revision
+    }
   }
 }
 
@@ -54,8 +80,12 @@ export function editAiDraft(draft: AiDraft, patch: Partial<AiConfigChange>): AiD
   return { ...draft, value }
 }
 
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
 export function aiChanged({ saved, value }: AiDraft): boolean {
-  const fields: (keyof AiConfig)[] = [
+  const fields: Exclude<keyof AiConfig, 'confirmCommands'>[] = [
     'enabled',
     'protocol',
     'baseUrl',
@@ -65,7 +95,11 @@ export function aiChanged({ saved, value }: AiDraft): boolean {
     'auth',
     'allowInsecureHttp'
   ]
-  return fields.some((key) => saved[key] !== value[key]) || value.apiKey !== undefined
+  return (
+    fields.some((key) => saved[key] !== value[key]) ||
+    !sameStringList(saved.confirmCommands, value.confirmCommands) ||
+    value.apiKey !== undefined
+  )
 }
 
 export function needsHttpConsent(text: string): boolean {
@@ -76,10 +110,12 @@ export function needsHttpConsent(text: string): boolean {
 }
 
 export function aiChange(draft: AiDraft): AiConfigChange {
+  const normalized = normalizeConfirmCommands(draft.value.confirmCommands)
   const result = {
     ...draft.value,
     baseUrl: draft.value.baseUrl.trim(),
-    model: draft.value.model.trim()
+    model: draft.value.model.trim(),
+    confirmCommands: normalized ?? draft.value.confirmCommands
   }
   if (result.auth === 'none' && draft.saved.hasKey) result.apiKey = null
   return result
@@ -119,6 +155,11 @@ export function aiIssue(draft: AiDraft, purpose: 'save' | 'test' | 'list'): stri
   if (required && purpose !== 'list' && !change.model) return '请填写模型 ID 或获取模型列表'
   if (required && purpose !== 'list' && draft.levels && !draft.levels.includes(change.reasoning))
     return '所选模型不支持此推理等级，请改用「跟随模型」或选择可用等级'
+  if (
+    draft.value.confirmCommands.length > MAX_CONFIRM_COMMANDS ||
+    draft.value.confirmCommands.some((cmd) => !isValidConfirmCommand(cmd))
+  )
+    return '受限命令仅支持命令名称（字母、数字、点、下划线、连字符），最多 100 项'
   return undefined
 }
 

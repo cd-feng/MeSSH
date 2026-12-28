@@ -1,37 +1,127 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode, type CSSProperties } from 'react'
-import { App as AntApp, Tooltip } from 'antd'
+import { App as AntApp, Dropdown, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowUpOutlined,
+  CheckOutlined,
   CheckCircleOutlined,
   CloseOutlined,
   CloseCircleOutlined,
   DeleteOutlined,
+  FileOutlined,
   HistoryOutlined,
   LoadingOutlined,
   MessageOutlined,
   PauseOutlined,
   PlayCircleOutlined,
   PlusOutlined,
+  ReloadOutlined,
+  RightOutlined,
   SettingOutlined,
   StopOutlined,
   WarningOutlined
 } from '@ant-design/icons'
-import type {
-  AiApproval,
-  AiAuditEntry,
-  AiControl,
-  AiMode,
-  AiRun,
-  AiStep
+import {
+  AI_REASONING,
+  type AiApproval,
+  type AiControl,
+  type AiMessage,
+  type AiMode,
+  type AiQuickPatch,
+  type AiReasoning,
+  type AiRun,
+  type AiStep
 } from '../../../../shared/ai'
 import { aiError, useAiStore } from '../../stores/aiStore'
 import { useTerminalStore } from '../../stores/terminalStore'
 import { Sparkle } from './AiButton'
+import { AiMarkdown } from './AiMarkdown'
 import { AiTarget } from './AiTarget'
+import { defaultQuickPromptDeck, type QuickPrompt } from './quick-prompts'
 import { promptTarget } from './target'
 import './AiPanel.css'
 
-const modes: Record<AiMode, string> = { preview: '仅预览', confirm: '确认执行', auto: '任务授权' }
+const MODES: Record<AiMode, string> = { readonly: '只读', full: '完全控制' }
+const MODE_DESC: Record<AiMode, string> = {
+  readonly: '仅查询与读屏，禁止命令与修改',
+  full: '自主执行操作，受限命令需确认'
+}
+const REASONING_LABELS: Record<AiReasoning, string> = {
+  default: '默认',
+  off: '关闭',
+  minimal: '最低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '很高',
+  max: '最高'
+}
+const REASONING_MENU_LABELS: Record<AiReasoning, string> = {
+  default: '默认（跟随模型）',
+  off: '关闭推理',
+  minimal: '最低',
+  low: '低',
+  medium: '中',
+  high: '高',
+  xhigh: '很高',
+  max: '最高'
+}
+
+function ChevronDownIcon(): JSX.Element {
+  return (
+    <svg
+      className="ai-pill-chevron"
+      width="11"
+      height="11"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 4.5 6 7.5 9 4.5" />
+    </svg>
+  )
+}
+
+function ReasoningIcon(): JSX.Element {
+  return (
+    <svg
+      className="ai-reasoning-icon"
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13 2 4 14h7l-1 8 10-12h-7l0-8Z" />
+    </svg>
+  )
+}
+
+function SendPlaneIcon(): JSX.Element {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21.2 3.4 10.6 14" />
+      <path d="M21.2 3.4 14.3 20.6 10.6 14 3.4 10.3 21.2 3.4Z" />
+    </svg>
+  )
+}
 const statuses: Record<AiStep['status'], string> = {
   running: '进行中',
   ok: '完成',
@@ -75,43 +165,84 @@ export function AiIconButton({
   )
 }
 
-function Step({ entry }: { entry: AiStep }): JSX.Element {
-  const icon =
-    entry.status === 'running' ? (
-      <LoadingOutlined />
-    ) : entry.status === 'ok' ? (
-      <CheckCircleOutlined />
-    ) : entry.status === 'failed' ? (
-      <CloseCircleOutlined />
-    ) : (
-      <WarningOutlined />
-    )
+function stepIcon(status: AiStep['status']): JSX.Element {
+  return status === 'running' ? (
+    <LoadingOutlined />
+  ) : status === 'ok' ? (
+    <CheckCircleOutlined />
+  ) : status === 'failed' ? (
+    <CloseCircleOutlined />
+  ) : (
+    <WarningOutlined />
+  )
+}
+
+function StepGroup({ steps }: { steps: AiStep[] }): JSX.Element {
+  const running = [...steps].reverse().find((s) => s.status === 'running')
+  const failed = steps.filter((s) => s.status === 'failed').length
+  const warned = steps.filter((s) =>
+    ['denied', 'partial', 'unknown', 'cancelled'].includes(s.status)
+  ).length
+  const overall: AiStep['status'] = running
+    ? 'running'
+    : failed
+      ? 'failed'
+      : warned
+        ? 'unknown'
+        : 'ok'
+  const label = running
+    ? `正在执行：${running.title}${steps.length > 1 ? `（共 ${steps.length} 步）` : ''}`
+    : steps.length === 1
+      ? steps[0].title
+      : `已调用 ${steps.length} 个工具`
+  const badge = running ? '进行中' : failed + warned > 0 ? `${failed + warned} 项异常` : statuses.ok
   return (
-    <details
-      className="ai-step"
-      data-status={entry.status}
-      open={
-        entry.tool === 'docker' ||
-        entry.status === 'unknown' ||
-        entry.status === 'partial' ||
-        entry.status === 'failed'
-      }
-    >
+    <details className="ai-step-group" data-status={overall}>
       <summary>
-        <span>{icon}</span>
-        <span>{entry.title}</span>
-        <small>{statuses[entry.status]}</small>
+        <span className="ai-step-icon">{stepIcon(overall)}</span>
+        <span className="ai-step-title">{label}</span>
+        <small>{badge}</small>
+        <RightOutlined className="ai-step-chevron" />
       </summary>
-      <div className="ai-step-body">
-        <code>
-          {entry.tool}.{entry.action}
-        </code>
-        <div>{entry.summary}</div>
-        {entry.detail && <pre>{entry.detail}</pre>}
-        {entry.exitCode !== undefined && <small>退出码 {entry.exitCode}</small>}
+      <div className="ai-step-list">
+        {steps.map((entry) => (
+          <div className="ai-step" data-status={entry.status} key={entry.operationId}>
+            <div className="ai-step-head">
+              <span className="ai-step-icon">{stepIcon(entry.status)}</span>
+              <span>{entry.title}</span>
+              <code>
+                {entry.tool}.{entry.action}
+              </code>
+              <small>{statuses[entry.status]}</small>
+            </div>
+            <div className="ai-step-body">
+              <div>{entry.summary}</div>
+              {entry.detail && <pre>{entry.detail}</pre>}
+              {entry.exitCode !== undefined && <small>退出码 {entry.exitCode}</small>}
+            </div>
+          </div>
+        ))}
       </div>
     </details>
   )
+}
+
+type FeedBlock =
+  | { kind: 'message'; entry: AiMessage }
+  | { kind: 'steps'; key: string; steps: AiStep[] }
+
+function groupEntries(entries: Array<AiMessage | AiStep>): FeedBlock[] {
+  const blocks: FeedBlock[] = []
+  for (const entry of entries) {
+    if (entry.kind === 'message') {
+      blocks.push({ kind: 'message', entry })
+      continue
+    }
+    const last = blocks.at(-1)
+    if (last?.kind === 'steps') last.steps.push(entry)
+    else blocks.push({ kind: 'steps', key: entry.operationId, steps: [entry] })
+  }
+  return blocks
 }
 
 function Approval({ approval, runId }: { approval: AiApproval; runId: string }): JSX.Element {
@@ -188,26 +319,50 @@ function Approval({ approval, runId }: { approval: AiApproval; runId: string }):
 function History({ close }: { close: () => void }): JSX.Element {
   const { message } = AntApp.useApp()
   const { state, select } = useAiStore()
-  const [audit, setAudit] = useState<AiAuditEntry[]>()
-  useEffect(() => {
-    let live = true
-    void window.api.ai
-      .operations()
-      .then((rows) => {
-        if (live) setAudit(rows)
-      })
-      .catch(() => {
-        if (live) setAudit([])
-      })
-    return () => {
-      live = false
+  const [confirmClear, setConfirmClear] = useState(false)
+  const hasThreads = state.conversations.length > 0
+  const clearAll = async (): Promise<void> => {
+    try {
+      await window.api.ai.forgetAll()
+      setConfirmClear(false)
+    } catch (e) {
+      message.error(aiError(e))
     }
-  }, [])
+  }
   return (
     <section className="ai-history">
       <div className="ai-history-head">
-        <h4>本次会话的对话</h4>
-        <button onClick={close}>返回</button>
+        <h4>对话记录</h4>
+        <div className="ai-history-actions">
+          {hasThreads &&
+            (confirmClear ? (
+              <>
+                <button
+                  type="button"
+                  className="ai-history-danger"
+                  disabled={!!state.run}
+                  onClick={() => void clearAll()}
+                >
+                  确认清空
+                </button>
+                <button type="button" onClick={() => setConfirmClear(false)}>
+                  取消
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="ai-history-danger"
+                disabled={!!state.run}
+                onClick={() => setConfirmClear(true)}
+              >
+                清空全部
+              </button>
+            ))}
+          <button type="button" onClick={close}>
+            返回
+          </button>
+        </div>
       </div>
       {!state.conversations.length && <p>暂无对话</p>}
       {state.conversations.map((thread) => (
@@ -232,52 +387,222 @@ function History({ close }: { close: () => void }): JSX.Element {
           />
         </div>
       ))}
-      <h4>本机操作记录 · 最近 7 天</h4>
-      {audit?.length === 0 && <p>暂无操作记录</p>}
-      {audit?.map((item) => (
-        <div className="ai-audit" key={item.operationId}>
-          <span>
-            <code>
-              {item.tool}.{item.action}
-            </code>
-            <small>{new Date(item.at).toLocaleString()}</small>
-          </span>
-          <span>{statuses[item.status]}</span>
-        </div>
-      ))}
     </section>
   )
+}
+
+interface DraftAttachment {
+  path: string
+  name: string
+  size: number
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
 function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const { state, thread, draft, config, select, show, width } = useAiStore()
   const { message, modal } = AntApp.useApp()
   const [history, setHistory] = useState(false)
-  const [mode, setMode] = useState(config.mode)
   const [sending, setSending] = useState(false)
   const [choosing, setChoosing] = useState(false)
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([])
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const [levels, setLevels] = useState<AiReasoning[] | undefined>(undefined)
+  const [examples, setExamples] = useState<QuickPrompt[]>(() => defaultQuickPromptDeck.next(5))
   const current = state.conversations.find((c) => c.id === thread)
   const run = state.run
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const follow = useRef(true)
   const enabled = config.enabled && !!config.baseUrl && !!config.model
+
+  // 拉取当前模型支持的推理等级，不重置已有对话。
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    void window.api.ai
+      .reasoningLevels(config.protocol, config.model)
+      .then((res) => {
+        if (alive) setLevels(res)
+      })
+      .catch(() => {
+        if (alive) setLevels(undefined)
+      })
+    return () => {
+      alive = false
+    }
+  }, [enabled, config.protocol, config.model])
+
+  // 自动根据输入内容平滑撑高输入框。
+  useEffect(() => {
+    const el = input.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(136, Math.max(40, el.scrollHeight))}px`
+  }, [draft, enabled, history])
+
+  const reasoningOptions: readonly AiReasoning[] = levels?.length ? levels : AI_REASONING
+  const activeReasoning: AiReasoning = reasoningOptions.includes(config.reasoning)
+    ? config.reasoning
+    : 'default'
+  const activeMode: AiMode = run?.mode ?? config.mode
+  const refreshExamples = (): void => setExamples(defaultQuickPromptDeck.next(5))
+
+  const appendAttachments = (incoming: DraftAttachment[]): void => {
+    if (!incoming.length) return
+    setAttachments((prev) => {
+      const merged = [...prev]
+      for (const item of incoming) {
+        if (merged.some((x) => x.path === item.path)) continue
+        if (merged.length >= 10) {
+          message.warning('单次最多附加 10 个文件')
+          break
+        }
+        merged.push(item)
+      }
+      return merged
+    })
+    input.current?.focus()
+  }
+
+  const pickLocalFiles = async (): Promise<void> => {
+    if (!enabled || run || sending) return
+    try {
+      const picked = await window.api.ai.selectFiles()
+      appendAttachments(picked)
+    } catch (error) {
+      message.error(aiError(error))
+    }
+  }
+
+  const reasoningMenu: MenuProps = {
+    selectable: true,
+    selectedKeys: [activeReasoning],
+    items: reasoningOptions.map((level) => ({
+      key: level,
+      label: (
+        <span className="ai-menu-row">
+          <span className="ai-menu-label">{REASONING_MENU_LABELS[level]}</span>
+          {level === activeReasoning && <CheckOutlined className="ai-menu-check" />}
+        </span>
+      )
+    })),
+    onClick: ({ key }) => {
+      const next = key as AiReasoning
+      if (next !== config.reasoning) void applyQuick({ reasoning: next })
+    }
+  }
+
+  const modeMenu: MenuProps = {
+    selectable: true,
+    selectedKeys: [activeMode],
+    items: (Object.keys(MODES) as AiMode[]).map((id) => ({
+      key: id,
+      label: (
+        <span className="ai-menu-mode-item">
+          <span className="ai-menu-row">
+            <span className="ai-menu-label">{MODES[id]}</span>
+            {id === activeMode && <CheckOutlined className="ai-menu-check" />}
+          </span>
+          <small className="ai-menu-desc">{MODE_DESC[id]}</small>
+        </span>
+      )
+    })),
+    onClick: ({ key }) => {
+      const next = key as AiMode
+      if (next !== config.mode) void applyQuick({ mode: next })
+    }
+  }
   const send = async (): Promise<void> => {
-    if (!draft.trim() || !enabled || run || sending) return
+    const text = draft.trim() || (attachments.length ? '请处理我附加的文件' : '')
+    if (!text || !enabled || run || sending) return
     setSending(true)
     follow.current = true
     try {
       const id = await window.api.ai.start({
         conversationId: thread,
-        text: draft.trim(),
-        mode,
+        text,
+        mode: config.mode,
+        ...(attachments.length
+          ? { attachments: attachments.map(({ path, name }) => ({ path, name })) }
+          : {}),
         ...promptTarget(draft)
       })
       useAiStore.setState({ thread: id, draft: '' })
+      setAttachments([])
     } catch (error) {
       message.error(aiError(error))
     } finally {
       setSending(false)
+    }
+  }
+  const hasFiles = (e: React.DragEvent): boolean =>
+    Array.from(e.dataTransfer?.types ?? []).includes('Files')
+  const handleDragEnter = (e: React.DragEvent): void => {
+    if (!enabled || !hasFiles(e)) return
+    e.preventDefault()
+    dragDepth.current++
+    setDragging(true)
+  }
+  const handleDragOver = (e: React.DragEvent): void => {
+    if (!enabled || !hasFiles(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }
+  const handleDragLeave = (e: React.DragEvent): void => {
+    if (!enabled || !hasFiles(e)) return
+    e.preventDefault()
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragging(false)
+  }
+  const handleDrop = (e: React.DragEvent): void => {
+    if (!enabled || !hasFiles(e)) return
+    e.preventDefault()
+    dragDepth.current = 0
+    setDragging(false)
+    const dropped = Array.from(e.dataTransfer.files ?? [])
+    if (!dropped.length) return
+    const incoming: DraftAttachment[] = []
+    for (const file of dropped) {
+      let filePath = ''
+      try {
+        filePath = window.api.ai.getFilePath(file)
+      } catch {
+        filePath = ''
+      }
+      if (!filePath) continue
+      incoming.push({
+        path: filePath,
+        name: file.name || filePath.replace(/^.*[/\\]/, ''),
+        size: file.size
+      })
+    }
+    if (!incoming.length) {
+      message.warning('无法读取拖入的本地文件路径')
+      return
+    }
+    appendAttachments(incoming)
+  }
+  const applyQuick = async (patch: AiQuickPatch): Promise<void> => {
+    if (run) return
+    useAiStore.setState((old) => ({ config: { ...old.config, ...patch } }))
+    try {
+      const saved = await window.api.ai.updateQuick(patch)
+      useAiStore.setState({ config: saved })
+    } catch (error) {
+      message.error(aiError(error))
+      try {
+        const latest = await window.api.ai.getConfig()
+        useAiStore.setState({ config: latest })
+      } catch {
+        // 忽略二次拉取异常
+      }
     }
   }
   const control = (cmd: AiControl): void => {
@@ -299,7 +624,6 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     resize.observe(el)
     return () => resize.disconnect()
   }, [enabled, history])
-  const examples = ['列出最近使用的 5 个会话', '整理我的会话分组', '查看已打开的终端']
   const setWidth = (value: number): void =>
     useAiStore.setState({ width: Math.min(660, Math.max(320, value)) })
   return (
@@ -332,6 +656,10 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
         aria-label="AI 助手面板"
         style={{ '--ai-width': width + 'px' } as CSSProperties}
         onKeyDown={(e) => e.stopPropagation()}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
       >
         <header className="ai-panel-header">
           <h3>
@@ -345,6 +673,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             click={() => {
               setHistory(false)
               select()
+              refreshExamples()
               input.current?.focus()
             }}
           />
@@ -363,8 +692,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             <div className="ai-emblem">
               <Sparkle size={30} />
             </div>
-            <h3>{config.baseUrl ? 'AI 助手未启用' : '连接你的模型'}</h3>
-            <p>在设置中填写接口地址并选择模型。启用后，可在这里管理会话和查看终端。</p>
+            <h3>{config.baseUrl ? 'AI 助手未启用' : '未配置 AI 模型'}</h3>
             <button className="ai-primary" onClick={configure}>
               配置 AI
             </button>
@@ -395,32 +723,64 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             >
               {!current?.entries.length && (
                 <section className="ai-start">
-                  <div className="ai-emblem">
-                    <Sparkle size={26} />
+                  <div className="ai-start-hero">
+                    <div className="ai-emblem">
+                      <Sparkle size={24} />
+                    </div>
+                    <div className="ai-start-heading">
+                      <h3>想完成什么任务？</h3>
+                      <button
+                        type="button"
+                        className="ai-start-refresh"
+                        onClick={refreshExamples}
+                        title="换一批推荐提示词"
+                      >
+                        <ReloadOutlined />
+                        换一批
+                      </button>
+                    </div>
                   </div>
-                  <h3>想完成什么任务？</h3>
-                  {examples.map((text) => (
-                    <button
-                      type="button"
-                      key={text}
-                      onClick={() => {
-                        useAiStore.setState({ draft: text })
-                        input.current?.focus()
-                      }}
-                    >
-                      {text}
-                      <ArrowUpOutlined rotate={45} />
-                    </button>
-                  ))}
+                  <div className="ai-start-list">
+                    {examples.map((item) => (
+                      <button
+                        type="button"
+                        key={item.text}
+                        className="ai-start-item"
+                        onClick={() => {
+                          useAiStore.setState({ draft: item.text })
+                          input.current?.focus()
+                        }}
+                      >
+                        <span className="ai-start-tag">{item.tag}</span>
+                        <span className="ai-start-text">{item.text}</span>
+                        <ArrowUpOutlined className="ai-start-arrow" rotate={45} />
+                      </button>
+                    ))}
+                  </div>
                 </section>
               )}
-              {current?.entries.map((entry) =>
-                entry.kind === 'message' ? (
-                  <div key={entry.id} className={'ai-message ai-message-' + entry.role}>
-                    {entry.text}
+              {groupEntries(current?.entries ?? []).map((block) =>
+                block.kind === 'message' ? (
+                  <div key={block.entry.id} className={'ai-message ai-message-' + block.entry.role}>
+                    {block.entry.attachments?.length ? (
+                      <div className="ai-message-files">
+                        {block.entry.attachments.map((file) => (
+                          <span key={file.id} className="ai-file-badge" title={file.name}>
+                            <FileOutlined />
+                            <span className="ai-file-name">{file.name}</span>
+                            <small>{formatSize(file.size)}</small>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {block.entry.role === 'assistant' ? (
+                      <AiMarkdown text={block.entry.text} />
+                    ) : (
+                      block.entry.text
+                    )}
                   </div>
                 ) : (
-                  <Step key={entry.operationId} entry={entry} />
+                  <StepGroup key={block.key} steps={block.steps} />
                 )
               )}
             </div>
@@ -471,14 +831,36 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                 />
               </div>
             )}
-            <div className="ai-compose">
+            {attachments.length > 0 && (
+              <div className="ai-attachments" aria-label="已附加文件">
+                {attachments.map((file) => (
+                  <div key={file.path} className="ai-attachment-chip" title={file.path}>
+                    <FileOutlined className="ai-attachment-icon" />
+                    <span className="ai-attachment-name">{file.name}</span>
+                    <small className="ai-attachment-size">{formatSize(file.size)}</small>
+                    <button
+                      type="button"
+                      className="ai-attachment-remove"
+                      aria-label={`移除 ${file.name}`}
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((item) => item.path !== file.path))
+                      }
+                    >
+                      <CloseOutlined />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="ai-compose" data-dragging={dragging || undefined}>
+              {dragging && <div className="ai-drop-hint">松开以添加文件到对话</div>}
               <textarea
                 aria-label="发给 AI 助手"
-                placeholder="描述任务，输入 @ 选择目标…"
-                maxLength={8000}
+                placeholder="向 AI 助手提问，输入 @ 选择目标，可拖入本地文件…"
+                maxLength={100000}
                 value={draft}
                 ref={input}
-                rows={3}
+                rows={1}
                 readOnly={sending}
                 onChange={(e) => {
                   if (!run && e.target.value === draft + '@' && (!draft || /\s$/.test(draft))) {
@@ -500,33 +882,69 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                 }}
               />
               <div className="ai-controls">
-                <select
-                  aria-label="本次执行模式"
-                  value={run?.mode ?? mode}
-                  disabled={!!run}
-                  onChange={(e) => setMode(e.target.value as AiMode)}
-                >
-                  {Object.entries(modes).map(([id, text]) => (
-                    <option key={id} value={id}>
-                      {text}
-                    </option>
-                  ))}
-                </select>
-                <button className="ai-model" title={config.model} onClick={configure}>
-                  {config.model}
-                </button>
-                <button
-                  type="button"
-                  aria-label="发送"
-                  className="ai-send ai-primary"
-                  disabled={!draft.trim() || sending || !!run}
-                  onClick={() => void send()}
-                >
-                  <ArrowUpOutlined />
-                </button>
+                <div className="ai-controls-left">
+                  <Tooltip title="添加本地文件">
+                    <button
+                      type="button"
+                      aria-label="添加本地文件"
+                      className="ai-attach-btn"
+                      disabled={!!run || sending}
+                      onClick={() => void pickLocalFiles()}
+                    >
+                      <PlusOutlined />
+                    </button>
+                  </Tooltip>
+                  <Dropdown
+                    menu={reasoningMenu}
+                    trigger={['click']}
+                    placement="topLeft"
+                    disabled={!!run || reasoningOptions.length <= 1}
+                    overlayClassName="ai-composer-dropdown"
+                  >
+                    <button
+                      type="button"
+                      aria-label="推理等级"
+                      title={`推理等级：${REASONING_MENU_LABELS[activeReasoning]}`}
+                      className="ai-select-pill ai-ghost-pill ai-reasoning-pill"
+                      disabled={!!run || reasoningOptions.length <= 1}
+                    >
+                      <ReasoningIcon />
+                      <span className="ai-pill-label">{REASONING_LABELS[activeReasoning]}</span>
+                      <ChevronDownIcon />
+                    </button>
+                  </Dropdown>
+                </div>
+                <div className="ai-controls-right">
+                  <Dropdown
+                    menu={modeMenu}
+                    trigger={['click']}
+                    placement="topRight"
+                    disabled={!!run}
+                    overlayClassName="ai-composer-dropdown ai-mode-dropdown"
+                  >
+                    <button
+                      type="button"
+                      aria-label="执行模式"
+                      className="ai-select-pill ai-mode-pill"
+                      data-mode={activeMode}
+                      disabled={!!run}
+                    >
+                      <span className="ai-pill-label">{MODES[activeMode]}</span>
+                      <ChevronDownIcon />
+                    </button>
+                  </Dropdown>
+                  <button
+                    type="button"
+                    aria-label="发送"
+                    className="ai-send"
+                    disabled={(!draft.trim() && attachments.length === 0) || sending || !!run}
+                    onClick={() => void send()}
+                  >
+                    <SendPlaneIcon />
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="ai-privacy">请勿在对话中填写密码或密钥</div>
           </>
         )}
       </aside>
@@ -536,6 +954,5 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
 
 export function AiPanel({ configure }: { configure: () => void }): JSX.Element | null {
   const open = useAiStore((s) => s.open)
-  const version = useAiStore((s) => s.config.revision)
-  return open ? <Assistant key={version} configure={configure} /> : null
+  return open ? <Assistant configure={configure} /> : null
 }

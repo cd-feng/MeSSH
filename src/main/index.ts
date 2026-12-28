@@ -34,7 +34,10 @@ let managerWindow: BrowserWindow | null = null
 let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
 let resetAssistant: () => void
-const macVibrancy = process.platform === 'darwin'
+// macOS 在 Electron 44 / Chromium 152 下启用 under-window vibrancy + #00000000 透明底
+// 会导致合成器局部重绘不清空旧帧，开关侧栏或切换皮肤时出现重影与背景断层。
+// 改用不透明原生窗口基底并由应用内四套液态玻璃渐变与卡片毛玻璃渲染，可根除合成残影。
+const macVibrancy = false
 const windowsAcrylic = process.platform === 'win32' && Number(release().split('.')[2]) >= 22621
 
 const exitConfirmation = createExitConfirmation({

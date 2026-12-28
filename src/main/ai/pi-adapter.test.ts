@@ -369,11 +369,27 @@ describe('Pi 协议适配器（本机 HTTP + SSE）', () => {
     expect(requests).toHaveLength(1)
   })
 
-  it('流式请求超时会终止，但等待用户授权不使用模型超时', async () => {
+  it('流式请求静默超时会终止，但持续有输出或等待用户授权均不触发超时', async () => {
     respond = (_req, res) => delta(res, { role: 'assistant', content: '等待' })
     await expect(runPi({ ...options, timeoutMs: 75 })).rejects.toMatchObject({ code: 'TIMEOUT' })
+
+    // 只要模型持续流式吐字，总耗时远超 timeoutMs 也不会误判超时
     respond = (_req, res) => {
-      if (requests.length >= 3) return reply(res)
+      void (async () => {
+        for (const chunk of ['A', 'B', 'C', 'D', 'E']) {
+          delta(res, { role: 'assistant', content: chunk })
+          await delay(35)
+        }
+        end(res)
+      })()
+    }
+    await expect(runPi({ ...options, timeoutMs: 90 })).resolves.toMatchObject({
+      text: 'ABCDE',
+      turns: 1
+    })
+
+    respond = (_req, res) => {
+      if (requests.length >= 4) return reply(res)
       call(res, 0, ping.name, ['{"action":"ping"}'])
       end(res, 'tool_calls')
     }

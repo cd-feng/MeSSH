@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { DEFAULT_AI_CONFIRM_COMMANDS } from '../../shared/ai-commands'
 
 export const DATABASE_FILENAME = 'messh.sqlite3'
+const DEFAULT_CONFIRM_COMMANDS_SQL = JSON.stringify(DEFAULT_AI_CONFIRM_COMMANDS)
 
 // 只在空库中初始化，建表、默认分组和版本号一起提交。
 const schema = `
@@ -70,6 +72,16 @@ const migrateWindows = `
   UPDATE settings SET remember_window_size = 1;
 `
 
+const aiConversationsSchema = `
+  CREATE TABLE IF NOT EXISTS ai_conversations (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    entries TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS ai_conversations_updated ON ai_conversations(updated_at DESC);
+`
+
 const aiSchema = `
   CREATE TABLE ai_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -79,6 +91,7 @@ const aiSchema = `
     model TEXT NOT NULL,
     reasoning TEXT NOT NULL,
     mode TEXT NOT NULL,
+    confirm_commands TEXT NOT NULL DEFAULT '${DEFAULT_CONFIRM_COMMANDS_SQL}',
     auth TEXT NOT NULL CHECK (auth IN ('none', 'key')),
     allow_insecure_http INTEGER NOT NULL CHECK (allow_insecure_http IN (0, 1)),
     api_key BLOB,
@@ -96,6 +109,7 @@ const aiSchema = `
     exit_code INTEGER
   ) STRICT;
   CREATE INDEX ai_operations_time ON ai_operations(at DESC);
+${aiConversationsSchema}
   PRAGMA user_version = 3;
 `
 
@@ -163,6 +177,24 @@ export function openStoreDatabase(userData: string): DatabaseSync {
             "ALTER TABLE ai_config ADD COLUMN protocol TEXT NOT NULL DEFAULT 'openai-completions'"
           )
         )
+      }
+      if (
+        !db
+          .prepare("SELECT 1 FROM pragma_table_info('ai_config') WHERE name='confirm_commands'")
+          .get()
+      ) {
+        transaction(db, () =>
+          db.exec(
+            `ALTER TABLE ai_config ADD COLUMN confirm_commands TEXT NOT NULL DEFAULT '${DEFAULT_CONFIRM_COMMANDS_SQL}'`
+          )
+        )
+      }
+      if (
+        !db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_conversations'")
+          .get()
+      ) {
+        transaction(db, () => db.exec(aiConversationsSchema))
       }
     } else {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')

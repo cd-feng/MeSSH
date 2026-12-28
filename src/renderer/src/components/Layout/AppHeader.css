@@ -48,19 +48,19 @@
 }
 .session-tools {
   width: fit-content;
-  gap: 3px;
-  height: 34px;
-  margin: 1px 10px 7px;
-  padding: 3px 5px;
+  gap: 2px;
+  height: 26px;
+  margin: 0 10px 4px;
+  padding: 2px 4px;
   border-radius: var(--radius-pill);
   background: var(--glass-sheen) var(--glass-control);
   box-shadow: var(--glass-polish), var(--shadow-sm);
 }
 .tool-divider {
   width: 1px;
-  height: 14px;
+  height: 12px;
   background: var(--glass-seam);
-  margin: 0 4px;
+  margin: 0 3px;
 }
 .header-btn {
   -webkit-app-region: no-drag;
@@ -79,10 +79,10 @@
     color var(--motion-fast);
 }
 .session-tools .header-btn {
-  width: 32px;
-  height: 28px;
+  width: 28px;
+  height: 22px;
   border-radius: var(--radius-pill);
-  font-size: 15px;
+  font-size: 14px;
   color: var(--text-primary);
 }
 .header-btn:hover {
@@ -99,21 +99,19 @@
   background: var(--active-bg);
 }
 .session-tools .ai-trigger {
-  display: inline-flex;
-  justify-content: center;
-  gap: 4px;
+  position: relative;
   color: var(--accent-color);
-  font: 650 12px var(--font-sans);
-  width: auto;
-  padding: 0 8px;
 }
 .ai-trigger[aria-expanded='true'] {
   background: var(--glass-sheen) var(--active-bg);
   box-shadow: var(--glass-polish);
 }
 .ai-trigger i {
-  width: 6px;
-  height: 6px;
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
   background: var(--success-color);
   border-radius: 50%;
 }

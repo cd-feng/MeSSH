@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { DEFAULT_AI_CONFIG, type AiAuditEntry, type AiConfigChange } from '../../shared/ai'
+import {
+  DEFAULT_AI_CONFIG,
+  type AiAuditEntry,
+  type AiConfigChange,
+  type AiConversation
+} from '../../shared/ai'
 import { DATABASE_FILENAME } from './store-database'
 import { StoreService } from './store.service'
 
@@ -135,7 +140,8 @@ describe('AI 配置与密钥', () => {
     const next = store.saveAiConfig({
       ...first,
       model: 'other',
-      mode: 'auto',
+      mode: 'full',
+      confirmCommands: ['rm', 'sudo', 'mkdir'],
       baseUrl: first.baseUrl + '/chat/completions/'
     })
     expect(next).toMatchObject({
@@ -143,7 +149,8 @@ describe('AI 配置与密钥', () => {
       hasKey: true,
       model: 'other',
       baseUrl: first.baseUrl,
-      mode: 'auto'
+      mode: 'full',
+      confirmCommands: ['rm', 'sudo', 'mkdir']
     })
     expect(vault.decryptString).not.toHaveBeenCalled()
     expect(vault.encryptString).toHaveBeenCalledTimes(1)
@@ -152,6 +159,17 @@ describe('AI 配置与密钥', () => {
     expect(store.resolveAiConfig().apiKey).toBe(key)
     expect(() => store.saveAiConfig(first)).toThrow('已变化')
     expect(() => store.resolveAiConfig(first)).toThrow('已变化')
+
+    const quick = store.saveAiQuick({ model: 'gpt-5', reasoning: 'high', mode: 'readonly' })
+    expect(quick).toMatchObject({
+      model: 'gpt-5',
+      reasoning: 'high',
+      mode: 'readonly',
+      hasKey: true,
+      revision: 3
+    })
+    expect(() => store.saveAiQuick({ model: '   ' })).toThrow()
+    expect(() => store.saveAiQuick({ reasoning: 'invalid' as never })).toThrow()
   })
 
   it('临时列表和连接测试可使用禁用状态、新 Key 或未选模型的草稿，不持久化', () => {
@@ -220,6 +238,35 @@ describe('AI 配置与密钥', () => {
     )
   })
 
+  it('saveAiMode 可单独切换模式并保留加密密钥，拒绝非法模式', () => {
+    store.saveAiConfig(profile)
+    vault.isEncryptionAvailable.mockReturnValue(false)
+    const full = store.saveAiMode('full')
+    expect(full).toMatchObject({ mode: 'full', hasKey: true, revision: 2 })
+    expect(vault.decryptString).not.toHaveBeenCalled()
+    expect(() => store.saveAiMode('other' as 'full')).toThrow(/执行模式/)
+    vault.isEncryptionAvailable.mockReturnValue(true)
+    expect(store.resolveAiConfig().apiKey).toBe(key)
+  })
+
+  it('升级受限命令列并兼容旧版执行模式值', () => {
+    store.saveAiConfig({ ...profile, mode: 'full', confirmCommands: ['rm', 'sudo'] })
+    store.close()
+    withDb((db) => {
+      db.exec('ALTER TABLE ai_config DROP COLUMN confirm_commands')
+      db.exec("UPDATE ai_config SET mode='confirm'")
+    })
+    restart()
+    expect(store.getAiConfig()).toMatchObject({
+      mode: 'readonly',
+      confirmCommands: DEFAULT_AI_CONFIG.confirmCommands
+    })
+    withDb((db) => db.exec("UPDATE ai_config SET mode='auto'"))
+    expect(store.getAiConfig().mode).toBe('full')
+    withDb((db) => db.exec("UPDATE ai_config SET mode='preview'"))
+    expect(store.getAiConfig().mode).toBe('readonly')
+  })
+
   it.each([
     { baseUrl: 'https://operator@api.test/v1' },
     { baseUrl: 'https://api.test/v1?token=fixture' },
@@ -227,6 +274,8 @@ describe('AI 配置与密钥', () => {
     { baseUrl: '' },
     { model: '  ' },
     { mode: 'other' },
+    { confirmCommands: ['rm -rf'] },
+    { confirmCommands: 'rm' },
     { reasoning: 'bad' },
     { auth: 'password' },
     { apiKey: null },
@@ -303,6 +352,138 @@ describe('AI 最小操作记录', () => {
     clock.mockReturnValue(now + 7 * 24 * 60 * 60 * 1000)
     expect(store.listAiOperations()).toEqual([])
     withDb((db) => expect(db.prepare('SELECT COUNT(*) AS n FROM ai_operations').get()?.n).toBe(0))
+  })
+})
+
+describe('AI 对话记录 SQLite 持久化', () => {
+  const sample: AiConversation = {
+    id: 'conv-1',
+    title: '排查 Docker 状态',
+    updatedAt: 1_700_000_000_000,
+    entries: [
+      {
+        kind: 'message',
+        role: 'user',
+        id: 'm1',
+        text: '帮我看下 Docker 状态',
+        attachments: [{ id: 'att_1', name: 'nginx.conf', size: 128 }],
+        at: 1_700_000_000_001
+      },
+      {
+        kind: 'step',
+        operationId: 'op-1',
+        runId: 'run-1',
+        tool: 'terminal',
+        action: 'run',
+        title: '执行终端命令',
+        status: 'ok',
+        summary: '已执行',
+        exitCode: 0,
+        at: 1_700_000_000_002
+      },
+      {
+        kind: 'message',
+        role: 'assistant',
+        id: 'm2',
+        text: '### 容器状态\n- **nginx**：运行中',
+        at: 1_700_000_000_003
+      }
+    ]
+  }
+
+  it('保存、更新与删除对话均持久化到 SQLite，重启后完整恢复且可继续追加', () => {
+    store.saveAiConversation(sample)
+    restart()
+    expect(store.listAiConversations()).toEqual([sample])
+
+    const updated: AiConversation = {
+      ...sample,
+      updatedAt: sample.updatedAt + 1000,
+      entries: [
+        ...sample.entries,
+        {
+          kind: 'message',
+          role: 'user',
+          id: 'm3',
+          text: '再看看磁盘空间',
+          at: sample.updatedAt + 1000
+        }
+      ]
+    }
+    store.saveAiConversation(updated)
+    restart()
+    expect(store.listAiConversations()).toEqual([updated])
+
+    store.deleteAiConversation(sample.id)
+    restart()
+    expect(store.listAiConversations()).toEqual([])
+
+    store.saveAiConversation(sample)
+    store.saveAiConversation({ ...sample, id: 'conv-2', updatedAt: sample.updatedAt + 2000 })
+    store.clearAiConversations()
+    restart()
+    expect(store.listAiConversations()).toEqual([])
+  })
+
+  it('升级旧版 v3 库自动补建 ai_conversations 表，不生成备份快照', () => {
+    store.close()
+    withDb((db) => db.exec('DROP TABLE ai_conversations'))
+    restart()
+    expect(backups()).toEqual([])
+    store.saveAiConversation(sample)
+    restart()
+    expect(store.listAiConversations()).toEqual([sample])
+  })
+
+  it('重启后自动将未结算的 running 步骤转为 unknown，并跳过损坏行', () => {
+    store.saveAiConversation({
+      ...sample,
+      entries: [
+        {
+          kind: 'step',
+          operationId: 'op-stuck',
+          runId: 'run-2',
+          tool: 'terminal',
+          action: 'run',
+          title: '执行终端命令',
+          status: 'running',
+          summary: '正在处理',
+          at: 1_700_000_000_100
+        }
+      ]
+    })
+    withDb((db) =>
+      db
+        .prepare(
+          "INSERT INTO ai_conversations (id, title, entries, updated_at) VALUES ('corrupt', '坏数据', '{bad-json', 1700000000200)"
+        )
+        .run()
+    )
+    restart()
+    const list = store.listAiConversations()
+    expect(list).toHaveLength(1)
+    expect(list[0].id).toBe('conv-1')
+    expect(list[0].entries[0]).toMatchObject({
+      kind: 'step',
+      status: 'unknown',
+      summary: '上次会话异常中断'
+    })
+  })
+
+  it('超过 50 条对话时按最近更新时间自动裁剪旧记录', () => {
+    for (let i = 0; i < 55; i++) {
+      store.saveAiConversation({
+        id: `conv-${i}`,
+        title: `对话 ${i}`,
+        updatedAt: 1_700_000_000_000 + i,
+        entries: []
+      })
+    }
+    restart()
+    const list = store.listAiConversations()
+    expect(list).toHaveLength(50)
+    expect(list[0].id).toBe('conv-54')
+    expect(list.at(-1)?.id).toBe('conv-5')
   })
 })
 

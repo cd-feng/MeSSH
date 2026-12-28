@@ -1,6 +1,6 @@
-/* 增加 AI 配置区高度；900×600 窗口仍可看到保存、取消和待确认项。 */
+/* 适配 AI 配置区高度；900×600 窗口仍可看到保存、取消和待确认项。 */
 .settings-layout:has(.ai-settings) {
-  height: clamp(320px, calc(100vh - 190px), 494px);
+  height: clamp(320px, calc(100vh - 190px), 460px);
 }
 .settings-content:has(.ai-settings) {
   padding: 18px 22px;
@@ -46,15 +46,8 @@
 .ai-settings-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
+  gap: 10px;
   padding: 14px 16px;
-}
-.ai-settings-route {
-  color: var(--text-secondary);
-  font-size: 11px;
-  margin: -4px 0 0 78px;
-  overflow-wrap: anywhere;
-  line-height: 1.4;
 }
 .ai-settings-line > label:first-child {
   flex: 0 0 68px;
@@ -74,15 +67,17 @@
   padding-inline: 2px;
   color: var(--accent-color);
 }
-.ai-settings-options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px;
-  border-top: 1px solid var(--glass-seam);
-  padding-top: 12px;
+.ai-settings-commands {
+  align-items: flex-start;
+  padding-top: 2px;
+}
+.ai-settings-commands > label:first-child {
+  padding-top: 5px;
+}
+.ai-settings-commands .ant-btn-link {
+  height: 28px;
 }
 .ai-settings-warning,
-.ai-settings-hint,
 .ai-settings-result {
   line-height: 1.6;
   font-size: 12px;
@@ -92,9 +87,6 @@
 .ai-settings-warning {
   margin-left: 78px;
   color: var(--warning-color);
-}
-.ai-settings-fields .ai-settings-hint {
-  margin-left: 78px;
 }
 .ai-settings-test {
   margin-block: 14px 10px;
@@ -117,10 +109,6 @@
   .ai-settings-line,
   .ai-settings-test {
     flex-wrap: wrap;
-  }
-  .ai-settings-options {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
   }
   .ai-settings-line > .ant-input,
   .ai-settings-line > .ant-select {

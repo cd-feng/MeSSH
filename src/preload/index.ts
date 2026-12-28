@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { AiApi, AiViewApi } from '../shared/ai'
@@ -44,6 +44,10 @@ const role: WindowRole = process.argv.includes('--messh-window=files')
 const ai: AiApi = {
   getConfig: () => ipcRenderer.invoke('ai:getConfig'),
   saveConfig: (input) => ipcRenderer.invoke('ai:saveConfig', input),
+  setMode: (mode) => ipcRenderer.invoke('ai:setMode', mode),
+  updateQuick: (patch) => ipcRenderer.invoke('ai:updateQuick', patch),
+  getFilePath: (file) => webUtils.getPathForFile(file),
+  selectFiles: () => ipcRenderer.invoke('ai:selectFiles'),
   listModels: (input) => ipcRenderer.invoke('ai:listModels', input),
   reasoningLevels: (protocol, model) => ipcRenderer.invoke('ai:reasoningLevels', protocol, model),
   testConfig: (input) => ipcRenderer.invoke('ai:testConfig', input),
@@ -54,6 +58,7 @@ const ai: AiApi = {
   control: (id, command) => ipcRenderer.invoke('ai:control', id, command),
   decide: (input) => ipcRenderer.invoke('ai:decide', input),
   forget: (id) => ipcRenderer.invoke('ai:forget', id),
+  forgetAll: () => ipcRenderer.invoke('ai:forgetAll'),
   operations: () => ipcRenderer.invoke('ai:operations'),
   onState: (cb) => subscribe('ai:state', cb)
 }

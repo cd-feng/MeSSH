@@ -46,7 +46,7 @@ function modelContext(context: Context, tools: PiTool[]): Context {
 
 export type PiHistoryEntry =
   | { role: 'user' | 'assistant'; text: string }
-  | { role: 'step'; tool: string; action: string; status: string }
+  | { role: 'step'; tool: string; action: string; status: string; summary?: string }
 
 export interface PiRunOptions {
   config: PiConfig
@@ -233,8 +233,9 @@ async function makeModel(config: PiConfig): Promise<Model<AiProtocol>> {
   const id = google ? config.model.trim().replace(/^models\//, '') : config.model.trim()
   if (google && !/^[a-zA-Z0-9_-][\w.-]{0,255}$/.test(id)) throw new PiError('CONFIG')
   const baseUrl = endpoint(config)
-  const { getModelCapabilities } = await import('./pi-capabilities')
+  const { getModelCapabilities, getModelLimits } = await import('./pi-capabilities')
   const known = getModelCapabilities(api, id)
+  const limits = getModelLimits(api, id)
   if (known && !known.levels.includes(level)) throw new PiError('REASONING')
   return {
     id,
@@ -243,8 +244,8 @@ async function makeModel(config: PiConfig): Promise<Model<AiProtocol>> {
     provider: providerId,
     baseUrl,
     input: ['text'],
-    contextWindow: 128000,
-    maxTokens: 8192,
+    contextWindow: limits?.contextWindow ?? 1_000_000,
+    maxTokens: limits?.maxTokens ?? 32_768,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     reasoning: level !== 'default',
     thinkingLevelMap: known
@@ -301,7 +302,15 @@ function transcript(options: PiRunOptions, model: Model<AiProtocol>): Message[] 
           toolName: entry.tool,
           timestamp,
           isError: entry.status !== 'ok',
-          content: [{ type: 'text', text: JSON.stringify({ status: entry.status }) }]
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                status: entry.status,
+                ...(entry.summary ? { summary: entry.summary } : {})
+              })
+            }
+          ]
         }
       ]
     }
@@ -313,7 +322,7 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   if (options.signal?.aborted) throw new PiError('ABORTED')
   // 本轮的地址、模型和鉴权一起快照。等待本机交互期间修改配置不应影响正在运行的请求。
   const config = { ...options.config }
-  const { tools = [], maxTurns = 12, maxToolCalls = 30, timeoutMs = 60_000 } = options
+  const { tools = [], maxTurns = 100, maxToolCalls = 200, timeoutMs = 0 } = options
   const model = await makeModel(config)
   const [{ Agent }, { createModels, createProvider }, api] = await Promise.all([
     import('@earendil-works/pi-agent-core'),
@@ -337,8 +346,19 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   let turns = 0
   let toolCalls = 0
   let status = 0
-  let deadline: AbortSignal | undefined
+  let idleAbort: AbortController | undefined
+  let idleTimer: NodeJS.Timeout | undefined
   let failure: PiError | undefined
+  const clearIdle = (): void => {
+    if (idleTimer) clearTimeout(idleTimer)
+    idleTimer = undefined
+  }
+  const touchIdle = (): void => {
+    if (!timeoutMs || timeoutMs <= 0 || !idleAbort || idleAbort.signal.aborted) return
+    clearIdle()
+    const current = idleAbort
+    idleTimer = setTimeout(() => current.abort(), timeoutMs)
+  }
   const seen = new Set<string>()
   const write = textStream(config.apiKey, options.onText)
   const agentTools: AgentTool[] = tools.map((tool) => ({
@@ -372,11 +392,13 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
       const signal = opts?.signal ?? new AbortController().signal
       await options.beforeTurn?.(signal)
       signal.throwIfAborted()
-      deadline = AbortSignal.timeout(timeoutMs)
+      clearIdle()
+      idleAbort = timeoutMs > 0 ? new AbortController() : undefined
+      touchIdle()
       status = 0
       return models.streamSimple(current, modelContext(context, tools), {
         ...opts,
-        signal: AbortSignal.any([deadline, signal]),
+        signal: idleAbort ? AbortSignal.any([idleAbort.signal, signal]) : signal,
         maxRetries: 0,
         env: {
           AZURE_OPENAI_BASE_URL: model.baseUrl,
@@ -428,12 +450,19 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   const abort = (): void => agent.abort()
   const unsubscribe = agent.subscribe((event) => {
     if (options.signal?.aborted || failure) return
-    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-      write(event.assistantMessageEvent.delta)
+    if (event.type === 'message_start') touchIdle()
+    if (event.type === 'message_update') {
+      touchIdle()
+      if (event.assistantMessageEvent.type === 'text_delta') {
+        write(event.assistantMessageEvent.delta)
+      }
     }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
+      const timedOut = idleAbort?.signal.aborted === true
+      clearIdle()
+      idleAbort = undefined
       const msg = event.message
-      if (deadline?.aborted) failure = new PiError('TIMEOUT')
+      if (timedOut) failure = new PiError('TIMEOUT')
       else if (msg.stopReason === 'error' || msg.stopReason === 'aborted') {
         failure = status === 200 ? new PiError('RESPONSE') : responseError(status, msg.errorMessage)
       } else if (msg.stopReason === 'length') failure = new PiError('RESPONSE')
@@ -469,6 +498,7 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     if (!text.trim()) throw new PiError('RESPONSE')
     return { text: redact(text, config.apiKey), turns, toolCalls }
   } finally {
+    clearIdle()
     unsubscribe()
     options.signal?.removeEventListener('abort', abort)
   }

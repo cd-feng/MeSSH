@@ -6,13 +6,7 @@ import {
   ReloadOutlined,
   WarningOutlined
 } from '@ant-design/icons'
-import {
-  AI_MODES,
-  AI_REASONING,
-  type AiConfigChange,
-  type AiMode,
-  type AiReasoning
-} from '../../../../shared/ai'
+import { AI_REASONING, type AiConfigChange, type AiReasoning } from '../../../../shared/ai'
 import {
   aiChange,
   aiFailure,
@@ -25,12 +19,8 @@ import {
   type AiDraft
 } from './ai-settings'
 import './AiSettingsSection.css'
-import {
-  AI_PROTOCOLS,
-  PROTOCOL_IDS,
-  aiEndpoint,
-  type AiProtocol
-} from '../../../../shared/ai-protocol'
+import { AI_PROTOCOLS, PROTOCOL_IDS, type AiProtocol } from '../../../../shared/ai-protocol'
+import { DEFAULT_AI_CONFIRM_COMMANDS } from '../../../../shared/ai-commands'
 
 const LEVELS: Record<AiReasoning, string> = {
   default: '跟随模型',
@@ -41,16 +31,6 @@ const LEVELS: Record<AiReasoning, string> = {
   high: '高',
   xhigh: '很高',
   max: '最高'
-}
-const MODES: Record<AiMode, string> = {
-  preview: '预览',
-  confirm: '确认执行',
-  auto: '按任务授权'
-}
-const DESCRIPTIONS: Record<AiMode, string> = {
-  preview: '仅分析并拟定计划，不登录服务器或执行变更。',
-  confirm: '执行命令和修改数据前，先核对目标和操作。',
-  auto: '只在本次任务已批准的目标和范围内连续操作。'
 }
 
 type Operation = 'list' | 'test'
@@ -142,10 +122,6 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
   const levels = draft.levels ?? AI_REASONING
   const unsupported = !levels.includes(value.reasoning)
   const protocol = AI_PROTOCOLS[value.protocol]
-  const endpoint = aiEndpoint(value.baseUrl, value.protocol)
-  const path =
-    (endpoint ?? protocol.example) +
-    protocol.route.replace('{model}', value.model.trim().replace(/^models\//, '') || '{model}')
   const keyless = value.auth === 'none'
   const sameKey = canKeepKey(draft)
   const removed = value.apiKey === null
@@ -153,7 +129,7 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
   const update = (patch: Partial<AiConfigChange>): void => {
     if ('baseUrl' in patch || 'protocol' in patch || 'auth' in patch || 'apiKey' in patch)
       setModels([])
-    if (!('enabled' in patch || 'mode' in patch)) setNotice(undefined)
+    if (!('enabled' in patch || 'mode' in patch || 'confirmCommands' in patch)) setNotice(undefined)
     onChange(editAiDraft(draft, patch))
   }
 
@@ -274,9 +250,6 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
             onChange={(e) => update({ baseUrl: e.target.value })}
           />
         </div>
-        <div className="ai-settings-route" title={path}>
-          {endpoint ? '请求路径' : '地址示例'} {path}
-        </div>
         {needsHttpConsent(value.baseUrl) && (
           <div className="ai-settings-warning">
             <Checkbox
@@ -373,31 +346,20 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
             </Button>
           )}
         </div>
-        <div className="ai-settings-options">
-          <div className="ai-settings-line">
-            <label htmlFor="settings-ai-reasoning">推理等级</label>
-            <Select<AiReasoning>
-              id="settings-ai-reasoning"
-              virtual={false}
-              disabled={!!pending}
-              value={value.reasoning}
-              status={unsupported ? 'warning' : undefined}
-              labelRender={() => LEVELS[value.reasoning]}
-              options={levels.map((level) => ({ value: level, label: LEVELS[level] }))}
-              onChange={(reasoning) => update({ reasoning })}
-            />
-          </div>
-          <div className="ai-settings-line">
-            <label htmlFor="settings-ai-mode">执行模式</label>
-            <Select<AiMode>
-              id="settings-ai-mode"
-              value={value.mode}
-              options={AI_MODES.map((mode) => ({ value: mode, label: MODES[mode] }))}
-              onChange={(mode) => update({ mode })}
-            />
-          </div>
+        <div className="ai-settings-line">
+          <label htmlFor="settings-ai-reasoning">推理等级</label>
+          <Select<AiReasoning>
+            id="settings-ai-reasoning"
+            virtual={false}
+            disabled={!!pending}
+            value={value.reasoning}
+            status={unsupported ? 'warning' : undefined}
+            labelRender={() => LEVELS[value.reasoning]}
+            options={levels.map((level) => ({ value: level, label: LEVELS[level] }))}
+            onChange={(reasoning) => update({ reasoning })}
+          />
         </div>
-        {unsupported ? (
+        {unsupported && (
           <div className="ai-settings-warning" role="alert">
             所选模型不支持此推理等级。
             <Button
@@ -408,9 +370,35 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
               改用跟随模型
             </Button>
           </div>
-        ) : (
-          <p className="ai-settings-hint">{DESCRIPTIONS[value.mode]}</p>
         )}
+        <div className="ai-settings-line ai-settings-commands">
+          <label htmlFor="settings-ai-confirm-commands">受限命令</label>
+          <Select<string[]>
+            id="settings-ai-confirm-commands"
+            aria-label="受限命令"
+            mode="tags"
+            disabled={!!pending}
+            value={value.confirmCommands}
+            tokenSeparators={[',', '，', ' ', ';', '；']}
+            placeholder="输入命令名后回车，如 rm、sudo、mkdir"
+            open={false}
+            suffixIcon={null}
+            onChange={(items) =>
+              update({
+                confirmCommands: Array.from(
+                  new Set(items.map((item) => item.trim().toLowerCase()).filter(Boolean))
+                )
+              })
+            }
+          />
+          <Button
+            type="link"
+            disabled={!!pending}
+            onClick={() => update({ confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS] })}
+          >
+            恢复默认
+          </Button>
+        </div>
       </div>
       <div className="ai-settings-test">
         {pending ? (
@@ -425,7 +413,7 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
         <div className="ai-settings-result" role="status" data-state={notice?.type}>
           {pending ? (
             pending === 'test' ? (
-              '正在验证流式对话和工具调用…'
+              '正在测试连接…'
             ) : (
               '正在获取模型列表…'
             )
@@ -438,9 +426,7 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
               )}
               <span>{notice.text}</span>
             </>
-          ) : (
-            '使用当前填写的配置测试，可能产生 API 费用。'
-          )}
+          ) : null}
         </div>
         {notice?.tested && !value.enabled && (
           <Button aria-label="启用 AI" onClick={() => update({ enabled: true })}>
@@ -448,9 +434,6 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
           </Button>
         )}
       </div>
-      <p className="ai-settings-hint">
-        仅向所选服务发送对话和获准的操作摘要。不会自动发送 SSH 登录凭据或完整终端记录。
-      </p>
     </section>
   )
 }

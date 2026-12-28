@@ -9,16 +9,11 @@ import {
 import { connectStored } from '../../services/connection-coordinator'
 import { sshService, type SSHService } from '../../services/ssh.service'
 import type { StoreService } from '../../services/store.service'
-import { testPi } from '../pi-adapter'
-import { applicationTools } from './application'
-import { catalogTools } from './catalog'
-import { addCatalogViews } from './catalog-views'
-import { dockerTools } from './docker'
-import { keyTools } from './keys'
-import { sftpTools } from './sftp'
-import { tabTools } from './tabs'
-import { terminalTools } from './terminal'
+import { appTool } from './app'
 import { ToolRegistry } from './registry'
+import { sessionsTool } from './sessions'
+import { sftpTool } from './sftp'
+import { terminalTool } from './terminal'
 
 export interface AiDesktop {
   window: (role: WindowRole) => BrowserWindow | null
@@ -31,7 +26,7 @@ export interface AiDesktop {
   quit: () => void
 }
 
-/** 工具只持有完成业务所需的依赖。窗口、登录和本机对话框均在运行时再次定位。 */
+/** 将精简后的 4 组工具（terminal / sessions / sftp / app）注册到统一 ToolRegistry。 */
 export function desktopTools(store: StoreService, desktop: AiDesktop): ToolRegistry {
   const notify = (): void => desktop.notify('connections')
   const login =
@@ -61,47 +56,33 @@ export function desktopTools(store: StoreService, desktop: AiDesktop): ToolRegis
         }
       })
     }
-  const { tabs, connect } = tabTools({
-    service: sshService,
-    prepare: (id) => sshService.prepareTaskShell(id),
-    reusable: (id) => sshService.commandsFor(id)?.state === 'ready',
-    ready: async (id, signal) => (await sshService.commandsFor(id)?.waitReady({ signal })) ?? false,
-    get: (id) => store.getConnectionSummary(id),
-    all: () => store.getConnections(),
-    login: login('main', sshService)
-  })
-  const catalog = catalogTools({ store, notify, connect })
-  addCatalogViews(catalog, store, desktop)
-  const registry: ToolRegistry = new ToolRegistry({
-    ...applicationTools({
+
+  return new ToolRegistry({
+    terminal: terminalTool({
+      service: sshService,
+      getConnection: (id) => store.getConnectionSummary(id),
+      login: login('main', sshService)
+    }),
+    sessions: sessionsTool({
+      store,
+      notify
+    }),
+    sftp: sftpTool({
+      service: sshService,
+      openFiles: desktop.openFiles
+    }),
+    app: appTool({
       platform: process.platform,
       version: app.getVersion(),
-      window: desktop.window,
-      editSession: desktop.editSession,
       config: () => store.getAiConfig(),
       settings: () => store.getSettings() ?? DEFAULT_SETTINGS,
       saveSettings: (patch) => {
         store.updateSettings(patch)
         desktop.notify('theme')
       },
-      quit: desktop.quit,
-      openExternal: desktop.openExternal,
-      test: (signal) => testPi(store.resolveAiConfig(), signal),
-      describe: (name, action) => registry.describe(name, action)
-    }),
-    ...catalog,
-    tabs,
-    ...terminalTools(sshService),
-    docker: dockerTools(sshService),
-    keys: keyTools(store, desktop),
-    sftp: sftpTools({
-      store,
-      main: sshService,
-      files: desktop.filesService,
-      window: desktop.window,
-      openFiles: async () => desktop.openFiles(),
-      login: login('files', desktop.filesService)
+      keys: () => store.getKeys(),
+      openManager: desktop.openManager,
+      openFiles: desktop.openFiles
     })
   })
-  return registry
 }
