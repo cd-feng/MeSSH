@@ -13,6 +13,7 @@ import type {
   SessionRequest,
   StoreChange,
   SessionEditorTarget,
+  SessionManagerView,
   WindowRole,
   KeyInfo,
   StoredConnection,
@@ -323,6 +324,12 @@ const exposed =
           app: api.app,
           theme: api.theme,
           store: {
+            ...(role === 'manager' && {
+              getManagerView: (): Promise<SessionManagerView> =>
+                ipcRenderer.invoke('store:getManagerView'),
+              saveManagerView: (view: SessionManagerView): Promise<void> =>
+                ipcRenderer.invoke('store:saveManagerView', view)
+            }),
             onChanged: api.store.onChanged,
             getConnections: api.store.getConnections,
             getConnection: api.store.getConnection,

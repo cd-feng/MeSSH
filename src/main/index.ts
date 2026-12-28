@@ -355,7 +355,7 @@ if (!gotTheLock) {
 
     // 注册 IPC 处理器
     registerSSHHandlers(storeService, () => notifyChange('connections'), sessionService)
-    registerStoreHandlers(storeService, notifyChange)
+    registerStoreHandlers(storeService, notifyChange, () => managerWindow)
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
     resetAssistant = registerAiHandlers(storeService, () => mainWindow, {

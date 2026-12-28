@@ -199,6 +199,14 @@ export function openStoreDatabase(userData: string): DatabaseSync {
     } else {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')
     }
+    // 窗口尺寸和通用设置会整行替换。单独保存会话管理偏好，避免被其它窗口的写入覆盖。
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS session_manager_view (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        mode TEXT NOT NULL CHECK (mode IN ('list', 'cards')),
+        collapsed TEXT NOT NULL
+      ) STRICT;
+    `)
     return db
   } catch (error) {
     db.close()

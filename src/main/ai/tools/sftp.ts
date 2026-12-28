@@ -38,6 +38,9 @@ async function resolveConnectedTab(
     return {
       error: fail('当前没有可用的已连接终端会话，请先连接服务器。', 'NO_CONNECTED_TERMINAL')
     }
+  if (tab.id === ctx.tabId && ctx.tabSessionId && tab.sessionId !== ctx.tabSessionId) {
+    return { error: fail('目标终端已重连，请重新选择目标。', 'BINDING_EXPIRED') }
+  }
   if (tab.status !== 'connected') {
     return { error: fail(`终端「${cleanText(tab.title)}」尚未连接。`, 'TERMINAL_NOT_READY') }
   }

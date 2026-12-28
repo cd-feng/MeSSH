@@ -22,7 +22,7 @@ import {
   type TerminalCommandOptions,
   type TerminalCommandResult
 } from './terminal-commands'
-import { isSensitivePrompt, isTerminalReply } from '../../shared/terminal-replies'
+import { isTerminalReply } from '../../shared/terminal-replies'
 import { TerminalOutputPump } from './terminal-output-pump'
 import { SFTP_FALLBACK_PATH, resolveSftpHomePath } from '../ipc/sftp-home'
 import { resolveKnownHostsPath } from './known-hosts'
@@ -648,11 +648,11 @@ export class SSHService {
 
   /**
    * 直接在当前已连接的原生可见终端 PTY 中发送干净命令，命令与实时输出均完整呈现在终端画面上。
-   * 同一终端一次只运行一条命令；用户键入时仅交还当次运行，不永久锁死后续指令。
+   * 同一终端一次只运行一条命令。传入 null 时只等待已有的人工输入提示。
    */
   runVisibleCommand(
     sessionId: string,
-    command: string,
+    command: string | null,
     options: TerminalCommandOptions = {}
   ): {
     commandRef: string
@@ -693,8 +693,7 @@ export class SSHService {
     const runner = new VisibleTerminalRunner(
       command,
       (text) => this.writeTask(session, text),
-      options,
-      isSensitivePrompt
+      options
     )
     if (runner.active) {
       session.activeCommand = runner
@@ -717,7 +716,13 @@ export class SSHService {
   /** 向可见终端写入单行文本（不自动回车），用于预填或交互输入。 */
   sendTerminalText(sessionId: string, text: string): boolean {
     const session = this.sessions.get(sessionId)
-    if (!session || !this.hasShell(session) || !session.input || !isTerminalCommand(text))
+    if (
+      !session ||
+      !this.hasShell(session) ||
+      !session.input ||
+      session.activeCommand?.active ||
+      !isTerminalCommand(text)
+    )
       return false
     return this.writeTask(session, text)
   }
@@ -725,7 +730,8 @@ export class SSHService {
   /** 向可见终端发送按键或控制序列（如 Ctrl+C、q、Enter、方向键等）。 */
   sendTerminalKey(sessionId: string, key: string, repeat = 1): boolean {
     const session = this.sessions.get(sessionId)
-    if (!session || !this.hasShell(session) || !session.input) return false
+    if (!session || !this.hasShell(session) || !session.input || session.activeCommand?.active)
+      return false
     const seq = resolveTerminalKey(key, repeat)
     if (!seq) return false
     return this.writeTask(session, seq)
@@ -841,9 +847,16 @@ export class SSHService {
     const session = this.sessions.get(sessionId)
     if (!session?.connected || !session.input || typeof data !== 'string' || !data) return
     const manualTask = !(source === 'reply' && isTerminalReply(data))
-    if (manualTask && session.activeCommand?.active) {
-      session.activeCommand.takeOver()
-      for (const listener of this.taskTakeOverListeners) listener(sessionId)
+    const command = session.activeCommand
+    if (manualTask && command?.active) {
+      // 普通字符、退格和粘贴仍走同一条 SSH 输入通路。多行输入和人工中断交还控制权。
+      // eslint-disable-next-line no-control-regex
+      if (command.waitingForInput && /^[^\r\n\x03\x04\x1a]*(?:\r\n?|\n)?$/.test(data)) {
+        if (data.endsWith('\r') || data.endsWith('\n')) command.submitted()
+      } else {
+        command.takeOver()
+        for (const listener of this.taskTakeOverListeners) listener(sessionId)
+      }
     }
     this.outputs.get(sessionId)?.noteInput()
     session.input.send(data)

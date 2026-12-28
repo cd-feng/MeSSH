@@ -15,6 +15,7 @@ import {
   type ConnectionPosition,
   type ConnectionSummary,
   type KeyInfo,
+  type SessionManagerView,
   type StoredConnection,
   type StoredGroup
 } from '../../shared/store'
@@ -326,6 +327,45 @@ export class StoreService {
         if (!update.run(groupId ?? 'default', index, id).changes) throw new Error('连接不存在')
       })
     })
+  }
+
+  private managerView(value: SessionManagerView): SessionManagerView {
+    if (
+      (value?.mode !== 'list' && value?.mode !== 'cards') ||
+      !Array.isArray(value.collapsed) ||
+      value.collapsed.some((id) => typeof id !== 'string')
+    )
+      throw new Error('会话视图设置无效')
+    const ids = new Set(value.collapsed)
+    return {
+      mode: value.mode,
+      collapsed: this.getGroups()
+        .filter((group) => ids.has(group.id))
+        .map((group) => group.id)
+    }
+  }
+
+  getManagerView(): SessionManagerView {
+    const row = this.db
+      .prepare('SELECT mode, collapsed FROM session_manager_view WHERE id = 1')
+      .get()
+    if (!row) return { mode: 'list', collapsed: [] }
+    return this.managerView({
+      mode: row.mode as SessionManagerView['mode'],
+      collapsed: JSON.parse(row.collapsed as string)
+    })
+  }
+
+  saveManagerView(value: SessionManagerView): void {
+    const { mode, collapsed } = this.managerView(value)
+    this.db
+      .prepare(
+        `
+      INSERT INTO session_manager_view (id, mode, collapsed) VALUES (1, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, collapsed=excluded.collapsed
+    `
+      )
+      .run(mode, JSON.stringify(collapsed))
   }
 
   getGroups(): StoredGroup[] {

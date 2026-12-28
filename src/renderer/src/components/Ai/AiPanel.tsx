@@ -1,9 +1,19 @@
-import { useEffect, useRef, useState, type JSX, type ReactNode, type CSSProperties } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+  type CSSProperties
+} from 'react'
 import { App as AntApp, Dropdown, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowUpOutlined,
   CheckOutlined,
   CheckCircleOutlined,
+  ClockCircleOutlined,
+  CodeOutlined,
   CloseOutlined,
   CloseCircleOutlined,
   DeleteOutlined,
@@ -33,8 +43,10 @@ import {
 } from '../../../../shared/ai'
 import { aiError, useAiStore } from '../../stores/aiStore'
 import { useTerminalStore } from '../../stores/terminalStore'
+import { focusTerminalInput } from '../Terminal/terminal-observer'
 import { Sparkle } from './AiButton'
 import { AiMarkdown } from './AiMarkdown'
+import { AiThoughtLine } from './AiThoughtLine'
 import { AiTarget } from './AiTarget'
 import { defaultQuickPromptDeck, type QuickPrompt } from './quick-prompts'
 import { promptTarget } from './target'
@@ -139,6 +151,14 @@ const phases: Record<AiRun['phase'], string> = {
   stopping: '正在停止'
 }
 
+function moveSpotlight(event: React.PointerEvent<HTMLButtonElement>): void {
+  if (event.pointerType !== 'mouse') return
+  const card = event.currentTarget
+  const bounds = card.getBoundingClientRect()
+  card.style.setProperty('--spot-x', `${event.clientX - bounds.left}px`)
+  card.style.setProperty('--spot-y', `${event.clientY - bounds.top}px`)
+}
+
 export function AiIconButton({
   label,
   icon,
@@ -177,8 +197,9 @@ function stepIcon(status: AiStep['status']): JSX.Element {
   )
 }
 
-function StepGroup({ steps }: { steps: AiStep[] }): JSX.Element {
+function StepGroup({ steps, run }: { steps: AiStep[]; run?: AiRun }): JSX.Element {
   const running = [...steps].reverse().find((s) => s.status === 'running')
+  const waiting = running && running.runId === run?.id && run.terminalInput?.stage === 'waiting'
   const failed = steps.filter((s) => s.status === 'failed').length
   const warned = steps.filter((s) =>
     ['denied', 'partial', 'unknown', 'cancelled'].includes(s.status)
@@ -191,15 +212,23 @@ function StepGroup({ steps }: { steps: AiStep[] }): JSX.Element {
         ? 'unknown'
         : 'ok'
   const label = running
-    ? `正在执行：${running.title}${steps.length > 1 ? `（共 ${steps.length} 步）` : ''}`
+    ? `${running.title}${steps.length > 1 ? `（共 ${steps.length} 步）` : ''}`
     : steps.length === 1
       ? steps[0].title
       : `已调用 ${steps.length} 个工具`
-  const badge = running ? '进行中' : failed + warned > 0 ? `${failed + warned} 项异常` : statuses.ok
+  const badge = waiting
+    ? '等待输入'
+    : running
+      ? '进行中'
+      : failed + warned > 0
+        ? `${failed + warned} 项异常`
+        : statuses.ok
   return (
     <details className="ai-step-group" data-status={overall}>
       <summary>
-        <span className="ai-step-icon">{stepIcon(overall)}</span>
+        <span className="ai-step-icon">
+          {waiting ? <ClockCircleOutlined /> : stepIcon(overall)}
+        </span>
         <span className="ai-step-title">{label}</span>
         <small>{badge}</small>
         <RightOutlined className="ai-step-chevron" />
@@ -229,13 +258,14 @@ function StepGroup({ steps }: { steps: AiStep[] }): JSX.Element {
 
 type FeedBlock =
   | { kind: 'message'; entry: AiMessage }
+  | { kind: 'thinking'; entry: AiMessage }
   | { kind: 'steps'; key: string; steps: AiStep[] }
 
 function groupEntries(entries: Array<AiMessage | AiStep>): FeedBlock[] {
   const blocks: FeedBlock[] = []
   for (const entry of entries) {
     if (entry.kind === 'message') {
-      blocks.push({ kind: 'message', entry })
+      blocks.push({ kind: entry.role === 'thinking' ? 'thinking' : 'message', entry })
       continue
     }
     const last = blocks.at(-1)
@@ -243,6 +273,36 @@ function groupEntries(entries: Array<AiMessage | AiStep>): FeedBlock[] {
     else blocks.push({ kind: 'steps', key: entry.operationId, steps: [entry] })
   }
   return blocks
+}
+
+function CommandPreview({ command }: { command: NonNullable<AiApproval['command']> }): JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <div className="ai-command-preview">
+      <div className="ai-command-source" data-expanded={expanded}>
+        <CodeOutlined aria-hidden="true" />
+        <code dir="ltr">{command.text}</code>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={expanded ? '收起完整命令' : '展开完整命令'}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? '收起' : '展开'} <RightOutlined />
+        </button>
+      </div>
+      <div className="ai-command-purpose">
+        <strong>{command.fromModel ? 'AI 说明' : '命令用途'}</strong>
+        <p>{command.purpose}</p>
+      </div>
+      <div className="ai-command-matches">
+        <WarningOutlined /> 命中受限命令
+        {command.restricted.map((name) => (
+          <code key={name}>{name}</code>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 function Approval({ approval, runId }: { approval: AiApproval; runId: string }): JSX.Element {
@@ -266,6 +326,7 @@ function Approval({ approval, runId }: { approval: AiApproval; runId: string }):
       <h4>{approval.title}</h4>
       <div className="ai-approval-info">
         <p>{approval.description}</p>
+        {approval.command && <CommandPreview command={approval.command} />}
         {approval.items?.map((item) => (
           <label key={item.id}>
             <input
@@ -405,10 +466,20 @@ function formatSize(bytes: number): string {
 }
 
 function Assistant({ configure }: { configure: () => void }): JSX.Element {
-  const { state, thread, draft, config, select, show, width } = useAiStore()
+  const {
+    state,
+    thread,
+    draft,
+    config,
+    select,
+    show,
+    width,
+    history,
+    setHistory,
+    sending,
+    target
+  } = useAiStore()
   const { message, modal } = AntApp.useApp()
-  const [history, setHistory] = useState(false)
-  const [sending, setSending] = useState(false)
   const [choosing, setChoosing] = useState(false)
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
   const [dragging, setDragging] = useState(false)
@@ -417,10 +488,19 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const [examples, setExamples] = useState<QuickPrompt[]>(() => defaultQuickPromptDeck.next(5))
   const current = state.conversations.find((c) => c.id === thread)
   const run = state.run
+  const currentRun = run?.conversationId === thread ? run : undefined
+  const thinkingId = currentRun?.thinkingId
+  const hasMessages = !!current?.entries.length
+  const showingHistory = history && !run?.approval && !run?.terminalInput
+  const waitingForInput = run?.terminalInput?.stage === 'waiting'
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const follow = useRef(true)
   const enabled = config.enabled && !!config.baseUrl && !!config.model
+
+  useEffect(() => {
+    if (target && !useAiStore.getState().state.run) input.current?.focus()
+  }, [target])
 
   // 拉取当前模型支持的推理等级，不重置已有对话。
   useEffect(() => {
@@ -522,7 +602,9 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const send = async (): Promise<void> => {
     const text = draft.trim() || (attachments.length ? '请处理我附加的文件' : '')
     if (!text || !enabled || run || sending) return
-    setSending(true)
+    const assistant = useAiStore.getState()
+    if (assistant.sending || assistant.state.run) return
+    useAiStore.setState({ sending: true })
     follow.current = true
     try {
       const id = await window.api.ai.start({
@@ -539,7 +621,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     } catch (error) {
       message.error(aiError(error))
     } finally {
-      setSending(false)
+      useAiStore.setState({ sending: false })
     }
   }
   const hasFiles = (e: React.DragEvent): boolean =>
@@ -608,22 +690,23 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const control = (cmd: AiControl): void => {
     if (run) void window.api.ai.control(run.id, cmd).catch((error) => message.error(aiError(error)))
   }
-  useEffect(() => {
+  // 允许用户在流式输出时向上阅读。摘要折叠和本轮结束后，在绘制前定位到最新回复。
+  useLayoutEffect(() => {
     follow.current = true
-  }, [thread])
+  }, [thread, showingHistory, currentRun?.id, thinkingId])
+  useLayoutEffect(() => {
+    const el = log.current
+    if (el && follow.current) el.scrollTop = hasMessages ? el.scrollHeight : 0
+  }, [current, hasMessages, showingHistory, enabled, currentRun?.id, thinkingId])
   useEffect(() => {
     const el = log.current
-    if (el && follow.current) el.scrollTop = el.scrollHeight
-  }, [current, history])
-  useEffect(() => {
-    const el = log.current
-    if (!el) return
+    if (!el || !hasMessages) return
     const resize = new ResizeObserver(() => {
       if (follow.current) el.scrollTop = el.scrollHeight
     })
     resize.observe(el)
     return () => resize.disconnect()
-  }, [enabled, history])
+  }, [enabled, showingHistory, hasMessages])
   const setWidth = (value: number): void =>
     useAiStore.setState({ width: Math.min(660, Math.max(320, value)) })
   return (
@@ -661,56 +744,57 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
+        <div className="ai-aurora" aria-hidden="true" />
         <header className="ai-panel-header">
           <h3>
             <Sparkle />
-            AI 助手
+            <span className="ai-gradient-text">AI 助手</span>
           </h3>
-          <AiIconButton
-            label="新对话"
-            icon={<PlusOutlined />}
-            disabled={!!run}
-            click={() => {
-              setHistory(false)
-              select()
-              refreshExamples()
-              input.current?.focus()
-            }}
-          />
-          <AiIconButton
-            label="对话记录"
-            icon={<HistoryOutlined />}
-            click={() => setHistory(!history)}
-          />
-          <AiIconButton label="AI 设置" icon={<SettingOutlined />} click={configure} />
-          <AiIconButton label="收起 AI 助手" icon={<CloseOutlined />} click={() => show(false)} />
+          <div className="ai-target-slot">
+            {enabled && !showingHistory && (
+              <AiTarget open={choosing} onOpen={setChoosing} run={run} sending={sending} />
+            )}
+          </div>
+          <div className="ai-header-actions">
+            <AiIconButton
+              label="新对话"
+              icon={<PlusOutlined />}
+              disabled={!!run || sending}
+              click={() => {
+                setHistory(false)
+                select()
+                refreshExamples()
+                input.current?.focus()
+              }}
+            />
+            <AiIconButton
+              label="对话记录"
+              icon={<HistoryOutlined />}
+              disabled={!!run?.terminalInput || !!run?.approval}
+              click={() => setHistory(!history)}
+            />
+            <AiIconButton label="收起 AI 助手" icon={<CloseOutlined />} click={() => show(false)} />
+          </div>
         </header>
-        {history && !run?.approval ? (
+        {showingHistory ? (
           <History close={() => setHistory(false)} />
         ) : !enabled ? (
           <div className="ai-empty">
             <div className="ai-emblem">
               <Sparkle size={30} />
             </div>
-            <h3>{config.baseUrl ? 'AI 助手未启用' : '未配置 AI 模型'}</h3>
-            <button className="ai-primary" onClick={configure}>
-              配置 AI
+            <h3>{config.baseUrl ? 'AI 助手未启用' : '连接你的 AI 模型'}</h3>
+            <p>配置模型后，即可在这里查询会话、查看终端输出或处理远端文件。</p>
+            <button type="button" className="ai-primary" onClick={configure}>
+              <SettingOutlined />
+              {config.baseUrl ? '前往设置' : '配置 AI'}
             </button>
           </div>
         ) : (
           <>
-            <div className="ai-context">
-              {run ? (
-                <span title={run.target}>
-                  {run.target ?? useAiStore.getState().target?.label ?? '应用 · MeSSH'}
-                </span>
-              ) : (
-                <AiTarget open={choosing} onOpen={setChoosing} />
-              )}
-              <button type="button" className="ai-show-files" onClick={() => show(false)}>
-                查看文件
-              </button>
-            </div>
+            <button type="button" className="ai-show-files" onClick={() => show(false)}>
+              查看文件
+            </button>
             <div
               className="ai-feed"
               ref={log}
@@ -721,7 +805,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                 follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 45
               }}
             >
-              {!current?.entries.length && (
+              {!hasMessages && (
                 <section className="ai-start">
                   <div className="ai-start-hero">
                     <div className="ai-emblem">
@@ -746,6 +830,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                         type="button"
                         key={item.text}
                         className="ai-start-item"
+                        onPointerMove={moveSpotlight}
                         onClick={() => {
                           useAiStore.setState({ draft: item.text })
                           input.current?.focus()
@@ -759,8 +844,19 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                   </div>
                 </section>
               )}
-              {groupEntries(current?.entries ?? []).map((block) =>
-                block.kind === 'message' ? (
+              {groupEntries(current?.entries ?? []).map((block) => {
+                if (block.kind === 'steps')
+                  return <StepGroup key={block.key} steps={block.steps} run={currentRun} />
+                if (block.kind === 'thinking') {
+                  return (
+                    <AiThoughtLine
+                      key={block.entry.id}
+                      entry={block.entry}
+                      active={block.entry.id === thinkingId}
+                    />
+                  )
+                }
+                return (
                   <div key={block.entry.id} className={'ai-message ai-message-' + block.entry.role}>
                     {block.entry.attachments?.length ? (
                       <div className="ai-message-files">
@@ -779,25 +875,46 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                       block.entry.text
                     )}
                   </div>
-                ) : (
-                  <StepGroup key={block.key} steps={block.steps} />
                 )
-              )}
+              })}
             </div>
             {run?.approval && (
               <Approval key={run.approval.id} runId={run.id} approval={run.approval} />
             )}
+            {run?.terminalInput && (
+              <div className="ai-terminal-input" role="status">
+                <strong>{waitingForInput ? '等待终端输入' : '已提交，等待终端响应'}</strong>
+                <span>
+                  {waitingForInput
+                    ? '请在终端输入并按回车，AI 助手会自动继续。'
+                    : '若终端再次提示，请在终端中重试。'}
+                </span>
+              </div>
+            )}
             {run && (
               <div className="ai-running">
-                <span role="status">{phases[run.phase]}</span>
+                <span role="status">
+                  {run.phase === 'working' && run.terminalInput
+                    ? null
+                    : run.phase === 'thinking' && run.thinkingId
+                      ? '正在思考'
+                      : phases[run.phase]}
+                </span>
                 {run.tabId && (
                   <button
                     onClick={() => {
                       const { tabs, setActiveTab } = useTerminalStore.getState()
-                      if (run.tabId && tabs.some((t) => t.id === run.tabId)) setActiveTab(run.tabId)
+                      const tab = tabs.find((item) => item.id === run.tabId)
+                      if (
+                        !tab ||
+                        (run.terminalInput && tab.sessionId !== run.terminalInput.sessionId)
+                      )
+                        return
+                      setActiveTab(tab.id)
+                      requestAnimationFrame(() => focusTerminalInput(tab.id, tab.sessionId))
                     }}
                   >
-                    目标终端
+                    {run.terminalInput ? '前往终端' : '目标终端'}
                   </button>
                 )}
                 {run.tabId && <button onClick={() => control('takeOver')}>接管</button>}
@@ -856,12 +973,12 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
               {dragging && <div className="ai-drop-hint">松开以添加文件到对话</div>}
               <textarea
                 aria-label="发给 AI 助手"
-                placeholder="向 AI 助手提问，输入 @ 选择目标，可拖入本地文件…"
+                placeholder="输入指令，@ 选择目标或拖入文件…"
                 maxLength={100000}
                 value={draft}
                 ref={input}
                 rows={1}
-                readOnly={sending}
+                readOnly={sending || !!run?.terminalInput}
                 onChange={(e) => {
                   if (!run && e.target.value === draft + '@' && (!draft || /\s$/.test(draft))) {
                     setChoosing(true)

@@ -16,19 +16,6 @@
  */
 import type { MenuItemConstructorOptions } from 'electron'
 
-/**
- * 禁止出现在菜单里的 role：它们的默认快捷键与应用自身快捷键冲突。
- * 改动模板时由 `menu-template.test.ts` 守住这条约束。
- */
-export const FORBIDDEN_MENU_ROLES = [
-  'close',
-  'reload',
-  'forceReload',
-  'zoomIn',
-  'zoomOut',
-  'resetZoom'
-] as const
-
 export interface MacAppMenuOptions {
   appName: string
   /** 开发环境额外提供开发者工具入口；生产环境不显示 */
@@ -85,18 +72,4 @@ export function buildMacAppMenuTemplate({
       ]
     }
   ]
-}
-
-/** 递归收集模板里出现的所有 role，供约束校验使用 */
-export function collectMenuRoles(template: MenuItemConstructorOptions[]): string[] {
-  const roles: string[] = []
-
-  for (const item of template) {
-    if (item.role) roles.push(item.role)
-    if (Array.isArray(item.submenu)) {
-      roles.push(...collectMenuRoles(item.submenu))
-    }
-  }
-
-  return roles
 }

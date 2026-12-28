@@ -2,13 +2,14 @@
  * 连接配置 IPC 处理器
  * 处理连接配置的 CRUD 操作
  */
-import { ipcMain, BrowserWindow } from 'electron'
+import { ipcMain, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import type { StoreService } from '../services/store.service'
 import type {
   AppSettings,
   ConnectionPosition,
   KeyInfo,
   ConnectionSummary,
+  SessionManagerView,
   StoreChange,
   StoredConnection,
   StoredGroup
@@ -22,8 +23,29 @@ import {
 
 export function registerStoreHandlers(
   storeService: StoreService,
-  notify: (change: StoreChange) => void
+  notify: (change: StoreChange) => void,
+  manager: () => BrowserWindow | null
 ): void {
+  function requireManager(event: IpcMainInvokeEvent): void {
+    const win = manager()
+    if (
+      !win ||
+      win.isDestroyed() ||
+      event.sender !== win.webContents ||
+      !event.senderFrame ||
+      event.senderFrame !== win.webContents.mainFrame
+    )
+      throw new Error('仅会话管理窗口可访问视图设置')
+  }
+  ipcMain.handle('store:getManagerView', (event): SessionManagerView => {
+    requireManager(event)
+    return storeService.getManagerView()
+  })
+  ipcMain.handle('store:saveManagerView', (event, view: SessionManagerView): void => {
+    requireManager(event)
+    storeService.saveManagerView(view)
+  })
+
   // ===== 连接管理 =====
 
   // 获取所有连接

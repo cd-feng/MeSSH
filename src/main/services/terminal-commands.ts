@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
+import type { TerminalInputStage } from '../../shared/terminal'
+import { isTerminalInputPrompt } from '../../shared/terminal-replies'
 
 const MAX_COMMAND_LENGTH = 4096
 const MAX_OUTPUT_BYTES = 64 * 1024
@@ -44,7 +46,6 @@ export type TerminalKeyName = keyof typeof TERMINAL_KEY_SEQUENCES
 export type TerminalRunState =
   | 'completed'
   | 'interactive'
-  | 'waiting_input'
   | 'running'
   | 'interrupted'
   | 'taken_over'
@@ -53,6 +54,7 @@ export type TerminalRunState =
 
 export interface TerminalCommandOptions {
   signal?: AbortSignal
+  onInputStage?: (stage: TerminalInputStage | undefined) => void
   timeoutMs?: number
   settleMs?: number
   interactiveSettleMs?: number
@@ -154,13 +156,22 @@ class BoundedBuffer {
   value(): string {
     return Buffer.concat(this.chunks, this.size).toString('utf8')
   }
+
+  /** 提示可能被拆成多帧，连同之前收到的半行一起丢弃，避免与后续结果拼接。 */
+  discardPromptLine(): void {
+    if (this.truncated || !this.size) return
+    const data = Buffer.concat(this.chunks, this.size)
+    this.size = data.lastIndexOf(0x0a) + 1
+    this.chunks.length = 0
+    if (this.size) this.chunks.push(data.subarray(0, this.size))
+  }
 }
 
 /**
  * 直接向已连接的原生可见 PTY 发送干净命令并观察输出，不注入任何 rcfile 或 OSC 包装。
  * - 普通命令：检测到提示符回显且输出静默后自动结束
  * - 全屏交互程序（htop/vim/less 等）：检测到进入备用屏幕并短暂停稳后返回 interactive
- * - 密码/敏感提示：立即返回 waiting_input 交由用户手动输入
+ * - 人工输入提示：挂起命令计时，用户提交后继续观察同一个 PTY，不重发命令
  * - 长运行命令（tail -f/ping 等）：超时后返回当前已捕获输出与 running 状态
  */
 export class VisibleTerminalRunner {
@@ -169,6 +180,8 @@ export class VisibleTerminalRunner {
   private sawNewline = false
   private enteredAlternate = false
   private interrupted = false
+  private inputStage?: TerminalInputStage
+  private readonly timeoutMs: number
   private tailRaw = ''
   private readonly output: BoundedBuffer
   private readonly settleMs: number
@@ -182,10 +195,9 @@ export class VisibleTerminalRunner {
   readonly done: Promise<TerminalCommandResult>
 
   constructor(
-    private readonly command: string,
+    private readonly command: string | null,
     private readonly send: (text: string) => boolean,
-    options: TerminalCommandOptions = {},
-    private readonly sensitivePrompt?: (text: string) => boolean
+    private readonly options: TerminalCommandOptions = {}
   ) {
     const {
       signal,
@@ -195,6 +207,7 @@ export class VisibleTerminalRunner {
       outputLimit = DEFAULT_OUTPUT_BYTES
     } = options
     this.signal = signal
+    this.timeoutMs = timeoutMs
     this.settleMs = settleMs
     this.interactiveSettleMs = interactiveSettleMs
     this.output = new BoundedBuffer(
@@ -210,7 +223,7 @@ export class VisibleTerminalRunner {
       return
     }
     if (
-      !isTerminalCommand(command) ||
+      (command !== null && !isTerminalCommand(command)) ||
       !validTimeout(timeoutMs) ||
       !Number.isSafeInteger(outputLimit) ||
       outputLimit < 1 ||
@@ -220,10 +233,13 @@ export class VisibleTerminalRunner {
       return
     }
     this.onAbort = () => this.finish('cancelled', 'closed', 'CANCELLED')
-    this.timeoutTimer = setTimeout(() => {
-      this.finish('ok', this.enteredAlternate ? 'interactive' : 'running')
-    }, timeoutMs)
     signal?.addEventListener('abort', this.onAbort, { once: true })
+    // 已有提示时只观察当前终端，不能把下一条命令当作用户的回答发送。
+    if (command === null) {
+      this.waitForInput()
+      return
+    }
+    this.startTimeout()
     try {
       if (!this.send(command + '\r')) {
         this.finish('failed', 'rejected', 'INPUT_REJECTED')
@@ -237,11 +253,40 @@ export class VisibleTerminalRunner {
     return this.phase === 'running'
   }
 
+  get waitingForInput(): boolean {
+    return this.active && this.inputStage === 'waiting'
+  }
+
+  private startTimeout(): void {
+    clearTimeout(this.timeoutTimer)
+    this.timeoutTimer = setTimeout(() => {
+      this.finish('ok', this.enteredAlternate ? 'interactive' : 'running')
+    }, this.timeoutMs)
+  }
+
+  private waitForInput(): void {
+    this.clearSettle()
+    clearTimeout(this.timeoutTimer)
+    this.tailRaw = ''
+    this.inputStage = 'waiting'
+    this.options.onInputStage?.('waiting')
+  }
+
+  /** SSH 输入通路只通知提交事件，不传递用户输入的内容。 */
+  submitted(): void {
+    if (!this.waitingForInput) return
+    this.inputStage = 'submitted'
+    this.tailRaw = ''
+    this.options.onInputStage?.('submitted')
+  }
+
   interrupt(): boolean {
     if (this.phase !== 'running' || this.interrupted) return false
     this.interrupted = true
     try {
-      return this.send('\x03')
+      const sent = this.send('\x03')
+      if (sent && this.inputStage) this.finish('ok', 'interrupted')
+      return sent
     } catch {
       this.finish('failed', 'closed', 'INPUT_ERROR')
       return false
@@ -250,6 +295,31 @@ export class VisibleTerminalRunner {
 
   observe(data: string): void {
     if (!data || this.phase !== 'running') return
+    if (this.inputStage) {
+      // 等待时的回显只显示在终端。提交后的第一个换行前也可能有延迟回显。
+      const lineBreak = data.indexOf('\n')
+      if (this.inputStage === 'waiting') {
+        if (
+          lineBreak >= 0 &&
+          looksLikeShellPrompt(stripTerminalEscapes(data.slice(data.lastIndexOf('\n') + 1)))
+        ) {
+          this.finish('failed', 'closed', 'INPUT_EXPIRED')
+        }
+        return
+      }
+      if (lineBreak < 0) {
+        const line = stripTerminalEscapes(data)
+        if (isTerminalInputPrompt(line)) this.waitForInput()
+        else if (looksLikeShellPrompt(line)) this.schedulePromptSettle()
+        return
+      }
+      data = data.slice(lineBreak + 1)
+      this.sawNewline = true
+      this.inputStage = undefined
+      this.options.onInputStage?.(undefined)
+      this.startTimeout()
+      if (!data) return
+    }
     const combined = this.tailRaw + data
     this.tailRaw = combined.slice(-2048)
 
@@ -271,14 +341,13 @@ export class VisibleTerminalRunner {
     }
 
     this.output.append(data)
-
-    if (!this.sawNewline) return
-
     const strippedTail = stripTerminalEscapes(this.tailRaw)
-    if (this.sensitivePrompt?.(strippedTail)) {
-      this.finish('ok', 'waiting_input')
+    if (!this.interrupted && isTerminalInputPrompt(strippedTail)) {
+      this.output.discardPromptLine()
+      this.waitForInput()
       return
     }
+    if (!this.sawNewline) return
 
     const lastNewline = strippedTail.lastIndexOf('\n')
     const currentLine = lastNewline >= 0 ? strippedTail.slice(lastNewline + 1) : strippedTail
@@ -328,6 +397,8 @@ export class VisibleTerminalRunner {
   ): void {
     if (this.phase === 'done') return
     this.phase = 'done'
+    if (this.inputStage) this.options.onInputStage?.(undefined)
+    this.inputStage = undefined
     if (this.timeoutTimer) clearTimeout(this.timeoutTimer)
     this.timeoutTimer = undefined
     this.clearSettle()
@@ -335,7 +406,7 @@ export class VisibleTerminalRunner {
     this.interactiveMaxTimer = undefined
     if (this.onAbort) this.signal?.removeEventListener('abort', this.onAbort)
     const raw = state === 'interactive' ? '' : this.output.value()
-    const output = cleanCommandOutput(raw, this.command)
+    const output = cleanCommandOutput(raw, this.command ?? '')
     this.resolve({
       status,
       state,

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { AiTab } from '../../../shared/ai'
+import type { AiApproval, AiTab } from '../../../shared/ai'
 import type { AiTerminalUiCommand, AiTerminalUiResult } from '../../../shared/ai-terminal'
 import { matchRestrictedCommands } from '../../../shared/ai-commands'
 import type { ConnectionSummary, ConnectResult } from '../../../shared/store'
@@ -25,6 +25,38 @@ import {
 } from './registry'
 
 const KEY_NAMES = Object.keys(TERMINAL_KEY_SEQUENCES)
+
+const purposeField = {
+  ...str(240),
+  description: '用用户的语言简述整条命令的目的、操作对象和可能的影响。不要复述命令或要求用户批准。'
+}
+
+const commandEffects = new Map([
+  ['sudo', '以其他用户的权限运行命令，通常为管理员'],
+  ['mkdir', '创建目录'],
+  ['rmdir', '移除空目录'],
+  ['rm', '删除文件或目录，可能无法恢复'],
+  ['dd', '按块复制数据，可能覆盖目标文件或设备'],
+  ['mkfs', '创建文件系统，可能清除原有数据'],
+  ['reboot', '重启主机，会中断当前连接'],
+  ['shutdown', '安排关机或重启，可能中断服务']
+])
+
+/** 解释用字段只参与展示，实际命令和命中规则始终由主进程独立提供。 */
+function commandPreview(
+  text: string,
+  restricted: string[],
+  purpose: unknown
+): AiApproval['command'] {
+  const explanation =
+    typeof purpose === 'string' ? cleanText(purpose).replace(/\s+/gu, ' ').trim() : ''
+  const fromModel =
+    !!explanation && explanation !== text && redactSecrets(explanation) === explanation
+  const fallback = restricted
+    .map((name) => commandEffects.get(name) ?? `调用受限命令 ${name}，请核对参数和影响范围`)
+    .join('。')
+  return { text, restricted, fromModel, purpose: fromModel ? explanation : fallback + '。' }
+}
 
 export interface TerminalToolAccess {
   service: Pick<
@@ -94,6 +126,9 @@ async function resolveTab(
       }
     }
   }
+  if (tab.id === ctx.tabId && ctx.tabSessionId && tab.sessionId !== ctx.tabSessionId) {
+    return { error: fail('目标终端已重连，请重新选择目标。', 'BINDING_EXPIRED') }
+  }
   if (requireConnected && tab.status !== 'connected') {
     return {
       error: fail(
@@ -144,6 +179,97 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 
 export function terminalTool(access: TerminalToolAccess): ToolGroup {
   const { service } = access
+
+  const runCommand = async (
+    ctx: ActionContext,
+    tab: AiTab,
+    label: string,
+    command: string | null,
+    timeoutMs = 15_000
+  ): Promise<ActionResult> => {
+    if (!service.canRunVisibleCommand(tab.sessionId)) {
+      return fail('当前终端正有另一条命令在执行，请等待完成或发送中断。', 'TERMINAL_BUSY')
+    }
+    ctx.trackTerminal(tab.sessionId, tab.id, label)
+    if (command) ctx.progress(`执行命令：${command}`, label)
+    const runOptions: TerminalCommandOptions = {
+      signal: ctx.signal,
+      timeoutMs,
+      onInputStage: ctx.setTerminalInput
+    }
+    const { done, interrupt } = service.runVisibleCommand(tab.sessionId, command, runOptions)
+    ctx.setInterrupt(interrupt)
+    let result: TerminalCommandResult
+    try {
+      result = await done
+    } finally {
+      ctx.setInterrupt(undefined)
+    }
+    if (result.status === 'failed') {
+      if (result.errorCode === 'INPUT_EXPIRED')
+        return fail('终端已退出输入提示，未自动重试。', result.errorCode)
+      if (result.errorCode === 'CONNECTION_CLOSED')
+        return fail('目标连接已断开，操作结果未知。', result.errorCode)
+      return fail(
+        result.errorCode === 'TERMINAL_BUSY'
+          ? '当前终端正忙碌，请稍后再试。'
+          : '命令未能成功发送到终端。',
+        result.errorCode ?? 'COMMAND_FAILED'
+      )
+    }
+    if (result.status === 'cancelled') {
+      return { status: 'cancelled', summary: '已取消命令等待', detail: command ?? undefined }
+    }
+    if (result.state === 'interactive') {
+      const screenView = await queryTerminalUi(ctx, tab, {
+        action: 'read',
+        source: 'screen',
+        maxBytes: MAX_SHARED_BYTES
+      })
+      const screen =
+        screenView.ok && !screenView.sensitive
+          ? shareText(screenView.text ?? '', MAX_SHARED_BYTES)
+          : undefined
+      return {
+        ...ok('已启动全屏交互程序', {
+          tabId: tab.id,
+          command,
+          state: 'interactive',
+          buffer: 'alternate',
+          ...(screen ? { screen: screen.text, truncated: screen.truncated } : {})
+        }),
+        detail: command ?? undefined
+      }
+    }
+    const filtered = shareText(result.output, MAX_SHARED_BYTES)
+    if (command === null) {
+      return ok('已等待终端中的人工输入，本次没有追加命令或按键。请依据返回状态和结果继续。', {
+        tabId: tab.id,
+        state: result.state,
+        output: filtered.text,
+        truncated: Boolean(result.truncated || filtered.truncated)
+      })
+    }
+    const summaryMap: Record<TerminalCommandResult['state'], string> = {
+      completed: '命令执行完成',
+      running: '命令仍在运行，已返回当前输出',
+      interrupted: '命令已中断',
+      taken_over: '用户已手动接管终端',
+      interactive: '已启动全屏交互程序',
+      closed: '终端连接已关闭',
+      rejected: '命令未发送'
+    }
+    return {
+      ...ok(summaryMap[result.state], {
+        tabId: tab.id,
+        command,
+        state: result.state,
+        output: filtered.text,
+        truncated: Boolean(result.truncated || filtered.truncated)
+      }),
+      detail: command
+    }
+  }
 
   const describeTab = (tab: AiTab): Args => {
     const live = service.describeSession(tab.sessionId)
@@ -226,6 +352,7 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
         fields: {
           tabId: str(128),
           command: str(4096),
+          purpose: purposeField,
           timeoutMs: integer(1000, 60_000)
         },
         required: ['command'],
@@ -246,13 +373,9 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
             await ctx.ui({ type: 'activate', tabId: tab.id })
           }
           const status = await queryTerminalUi(ctx, tab, { action: 'status' })
-          if (status.ok && status.sensitive) {
-            return ok('终端正等待用户输入密码或敏感口令，请先由用户手动完成输入', {
-              tabId: tab.id,
-              state: 'waiting_input'
-            })
-          }
-          if (status.ok && status.buffer === 'alternate') {
+          if (!status.ok) return fail('无法确认终端状态，请重新选择目标。', 'BINDING_EXPIRED')
+          if (status.sensitive || status.inputRequired) return runCommand(ctx, tab, label, null)
+          if (status.buffer === 'alternate') {
             return fail(
               '当前终端正运行全屏交互程序（如 htop/vim/less）。请先用 terminal.read 查看画面，或用 terminal.send 发送退出键（如 q 或 Ctrl+C）。',
               'ALTERNATE_SCREEN',
@@ -265,83 +388,25 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
               {
                 kind: 'approve',
                 title: '受限命令确认',
-                description: `${label}\n命中受限命令（${restricted.join('、')}），请确认后执行。`,
-                detail: command,
+                description: label,
+                command: commandPreview(command, restricted, args.purpose),
                 confirmText: '确认执行'
               },
               { forceConfirm: true }
             )
+            // 确认框打开期间用户可能在终端启动了交互程序，发送前重新核对原会话。
+            const current = await queryTerminalUi(ctx, tab, { action: 'status' })
+            if (!current.ok || !current.active || current.buffer === 'alternate')
+              return fail('终端状态已变化，请重新确认目标。', 'BINDING_EXPIRED')
+            if (current.sensitive || current.inputRequired) return runCommand(ctx, tab, label, null)
           }
-          if (!service.canRunVisibleCommand(tab.sessionId)) {
-            return fail('当前终端正有另一条命令在执行，请等待完成或发送中断。', 'TERMINAL_BUSY')
-          }
-          ctx.trackTerminal(tab.sessionId, tab.id, label)
-          ctx.progress(`执行命令：${command}`, label)
-          const runOptions: TerminalCommandOptions = {
-            signal: ctx.signal,
-            timeoutMs: typeof args.timeoutMs === 'number' ? args.timeoutMs : 15_000
-          }
-          const { done, interrupt } = service.runVisibleCommand(tab.sessionId, command, runOptions)
-          ctx.setInterrupt(interrupt)
-          let result: TerminalCommandResult
-          try {
-            result = await done
-          } finally {
-            ctx.setInterrupt(undefined)
-          }
-          if (result.status === 'failed') {
-            return fail(
-              result.errorCode === 'TERMINAL_BUSY'
-                ? '当前终端正忙碌，请稍后再试。'
-                : '命令未能成功发送到终端。',
-              result.errorCode ?? 'COMMAND_FAILED'
-            )
-          }
-          if (result.status === 'cancelled') {
-            return { status: 'cancelled', summary: '已取消命令等待', detail: command }
-          }
-          if (result.state === 'interactive') {
-            const screenView = await queryTerminalUi(ctx, tab, {
-              action: 'read',
-              source: 'screen',
-              maxBytes: MAX_SHARED_BYTES
-            })
-            const screen =
-              screenView.ok && !screenView.sensitive
-                ? shareText(screenView.text ?? '', MAX_SHARED_BYTES)
-                : undefined
-            return {
-              ...ok('已启动全屏交互程序', {
-                tabId: tab.id,
-                command,
-                state: 'interactive',
-                buffer: 'alternate',
-                ...(screen ? { screen: screen.text, truncated: screen.truncated } : {})
-              }),
-              detail: command
-            }
-          }
-          const filtered = shareText(result.output, MAX_SHARED_BYTES)
-          const summaryMap: Record<TerminalCommandResult['state'], string> = {
-            completed: '命令执行完成',
-            waiting_input: '命令正在等待用户手动输入（如密码）',
-            running: '命令仍在运行，已返回当前输出',
-            interrupted: '命令已中断',
-            taken_over: '用户已手动接管终端',
-            interactive: '已启动全屏交互程序',
-            closed: '终端连接已关闭',
-            rejected: '命令未发送'
-          }
-          return {
-            ...ok(summaryMap[result.state], {
-              tabId: tab.id,
-              command,
-              state: result.state,
-              output: filtered.text,
-              truncated: Boolean(result.truncated || filtered.truncated)
-            }),
-            detail: command
-          }
+          return runCommand(
+            ctx,
+            tab,
+            label,
+            command,
+            typeof args.timeoutMs === 'number' ? args.timeoutMs : 15_000
+          )
         }
       },
 
@@ -352,6 +417,7 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           tabId: str(128),
           key: choice(...KEY_NAMES),
           repeat: integer(1, 10),
+          purpose: purposeField,
           text: str(4096)
         },
         run: async (ctx, args) => {
@@ -378,8 +444,10 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           }
           const before = await queryTerminalUi(ctx, tab, { action: 'status' })
           const allowOnSensitive = hasKey && (args.key === 'Ctrl+C' || args.key === 'Escape')
-          if (before.ok && before.sensitive && !allowOnSensitive) {
-            return fail('终端正处于密码或敏感提示中，禁止自动输入内容。', 'SENSITIVE_PROMPT')
+          if (!before.ok) return fail('无法确认终端状态，请重新选择目标。', 'BINDING_EXPIRED')
+          const label = `${cleanText(tab.title)} · ${formatDestination(live)}`
+          if ((before.sensitive || before.inputRequired) && !allowOnSensitive) {
+            return runCommand(ctx, tab, label, null)
           }
           if (hasText) {
             const restricted = matchRestrictedCommands(String(args.text), ctx.confirmCommands)
@@ -387,13 +455,18 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
               await ctx.ask(
                 {
                   kind: 'approve',
-                  title: '受限命令确认',
-                  description: `${cleanText(tab.title)}\n填入内容命中受限命令（${restricted.join('、')}），请确认。`,
-                  detail: String(args.text),
+                  title: '确认填入命令',
+                  description: label,
+                  command: commandPreview(String(args.text), restricted, args.purpose),
                   confirmText: '确认填入'
                 },
                 { forceConfirm: true }
               )
+              const current = await queryTerminalUi(ctx, tab, { action: 'status' })
+              if (!current.ok || !current.active || current.buffer !== before.buffer)
+                return fail('终端状态已变化，请重新确认目标。', 'BINDING_EXPIRED')
+              if (current.sensitive || current.inputRequired)
+                return runCommand(ctx, tab, label, null)
             }
           }
           const sent = hasKey
@@ -404,13 +477,12 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
               )
             : service.sendTerminalText(tab.sessionId, String(args.text))
           if (!sent) return fail('发送失败，请检查终端连接状态。', 'INPUT_REJECTED')
-          ctx.trackTerminal(
-            tab.sessionId,
-            tab.id,
-            `${cleanText(tab.title)} · ${formatDestination(live)}`
-          )
+          ctx.trackTerminal(tab.sessionId, tab.id, label)
           await delay(250, ctx.signal)
           const after = await queryTerminalUi(ctx, tab, { action: 'status' })
+          if (after.ok && (after.sensitive || after.inputRequired) && !allowOnSensitive) {
+            return runCommand(ctx, tab, label, null)
+          }
           return ok(hasKey ? `已发送按键 ${String(args.key)}` : '已向终端填入文本', {
             tabId: tab.id,
             ...(after.ok ? { buffer: after.buffer, sensitive: after.sensitive } : {})

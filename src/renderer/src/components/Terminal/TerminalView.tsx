@@ -34,6 +34,7 @@ import { utf8ByteLength } from '../../utils/utf8ByteLength'
 import { SftpPanel } from '../Sftp/SftpPanel'
 import { registerSftpDock } from '../Sftp/ai-sftp'
 import { useAiStore } from '../../stores/aiStore'
+import { TerminalAiButton } from '../Ai/AiButton'
 import { SFTP_PANEL_DEFAULT_WIDTH, clampSftpPanelWidth } from '../Sftp/sftp-panel-geometry'
 import { getTerminalShortcutAction } from './terminal-shortcuts'
 import { pasteTerminalText } from './terminal-paste'
@@ -1095,6 +1096,7 @@ export function TerminalView({
                   <FolderOpenOutlined />
                 </button>
               </Tooltip>
+              {status === 'connected' && <TerminalAiButton tabId={tabId} sessionId={sessionId} />}
             </div>
           )}
 

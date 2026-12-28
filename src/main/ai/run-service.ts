@@ -101,13 +101,24 @@ interface ActiveRun {
   resume?: () => void
   answer?: (input?: AiDecision) => void
   buffer?: AiMessage
+  thoughts: Map<number, { entry: AiMessage; text: string; dirty: boolean }>
   textLength: number
   confirmCommands: string[]
   terminal?: string
+  inputTarget?: { tabId: string; sessionId: string }
   interrupt?: () => boolean
 }
 
 class UserDeclined extends Error {}
+
+/** 流式摘要按界面推送频率脱敏，取消和异常退出时也只保留可展示的内容。 */
+function flushThoughts(task: ActiveRun): void {
+  for (const thought of task.thoughts.values()) {
+    if (!thought.dirty) continue
+    thought.entry.text = redactSecrets(thought.text).trim()
+    thought.dirty = false
+  }
+}
 
 function buildHistory(thread: AiConversation): PiHistoryEntry[] {
   let budget = HISTORY_BUDGET
@@ -127,7 +138,8 @@ function buildHistory(thread: AiConversation): PiHistoryEntry[] {
       budget -= cost
       continue
     }
-    if (entry.role === 'notice') continue
+    // 思考内容只供本机回看，不能当作助手正文加入下一轮模型上下文。
+    if (entry.role === 'notice' || entry.role === 'thinking') continue
     const text =
       entry.role === 'user' && entry.attachments?.length
         ? entry.text + attachmentPromptSuffix(entry.attachments)
@@ -238,6 +250,7 @@ export class AiRunService {
     }
     if (this.flush) clearTimeout(this.flush)
     this.flush = undefined
+    if (this.active) flushThoughts(this.active)
     this.seq++
     this.deps.publish(this.state())
   }
@@ -336,6 +349,7 @@ export class AiRunService {
       modelPrompt: request.text + attachmentPromptSuffix(attachedViews ?? []),
       stop: new AbortController(),
       seen: new Set(),
+      thoughts: new Map(),
       confirmCommands: [...config.confirmCommands],
       textLength: 0
     }
@@ -350,7 +364,9 @@ export class AiRunService {
     config: AiConfig & { apiKey?: string },
     prior: PiHistoryEntry[]
   ): Promise<void> {
-    const { view, thread, stop, request } = task
+    const { view, thread, stop, request, thoughts } = task
+    // 展示用的摘要不占用正文预算，也不能因为摘要过长而中断工具调用。
+    let remainingThoughtChars = MAX_RESPONSE
     const scopeHint = request.tabId
       ? `\n\n指定目标：终端 tabId=${request.tabId}。`
       : request.connectionId
@@ -365,7 +381,8 @@ export class AiRunService {
           '- 操作当前活动已连接终端时，可直接调用 `terminal.run` / `terminal.read` / `sftp.list` / `sftp.upload`（省略 `tabId` 自动命中活动终端）；不确定或存在多标签时先查 `terminal.list`。未连接时先查 `sessions.list` 再 `terminal.open`。\n' +
           '- 做综合巡检或多项只读采集时，尽量合并为 1 条简洁的只读 Shell 命令一次取回，减少工具轮次；命令命中受限列表时系统会自动弹窗确认。\n' +
           '- `state=interactive`（如 htop/vim/less）直接据返回的 `screen` 简短汇报；需退出或按键用 `terminal.send`（如 `q`、`Ctrl+C`）。\n' +
-          '- `state=waiting_input`（如 sudo 密码）仅简短提醒用户在终端手动输入，完成后即可继续操作同一终端。\n' +
+          '- 终端需要人工输入时工具会等待用户在本机完成。收到结果后继续原任务，不要索取凭据或重复提交已经执行的命令。\n' +
+          '- 调用 `terminal.run` 或用 `terminal.send` 填入命令时，同时传入 `purpose`，用用户的语言简明说明命令会做什么、涉及哪些对象和可能产生的影响。写操作须指出变更或风险。\n' +
           '- 用户附带本地文件要求上传时，直接调用 `sftp.upload` 传入 `attachmentId` 与 `remotePath`。'
 
     try {
@@ -382,9 +399,37 @@ export class AiRunService {
         ),
         beforeTurn: async () => {
           await this.checkpoint(task)
+          // Pi 的 contentIndex 只在单次模型请求内唯一。
+          flushThoughts(task)
+          thoughts.clear()
+          view.thinkingId = undefined
           view.phase = 'thinking'
           view.activity = undefined
           this.publish()
+        },
+        onThinking: (update) => {
+          if (this.active !== task || stop.signal.aborted) return
+          const previous = thoughts.get(update.index)
+          const done = 'content' in update
+          const priorText = previous?.text ?? ''
+          const available = remainingThoughtChars + priorText.length
+          const text = done
+            ? update.content.slice(0, available)
+            : priorText + update.delta.slice(0, remainingThoughtChars)
+          if (!previous && !text.trim()) return
+          remainingThoughtChars = available - text.length
+          const entry = previous?.entry ?? makeMessage('thinking', '')
+          if (!previous) thread.entries.push(entry)
+          if (!done) {
+            thoughts.set(update.index, { entry, text, dirty: true })
+            view.thinkingId = entry.id
+          } else {
+            entry.text = redactSecrets(text).trim()
+            thoughts.delete(update.index)
+            if (view.thinkingId === entry.id) view.thinkingId = undefined
+            if (!entry.text) thread.entries = thread.entries.filter((item) => item !== entry)
+          }
+          this.publish(true)
         },
         onText: (delta) => {
           if (!delta || this.active !== task || stop.signal.aborted) return
@@ -393,6 +438,8 @@ export class AiRunService {
             stop.abort('limit')
             return
           }
+          // 部分协议直到正文结束才发出 thinking_end，显示正文时就应收起摘要。
+          view.thinkingId = undefined
           if (!task.buffer) {
             task.buffer = makeMessage('assistant', '')
             thread.entries.push(task.buffer)
@@ -418,6 +465,7 @@ export class AiRunService {
       }
     } finally {
       if (this.active === task) {
+        flushThoughts(task)
         if (stop.signal.aborted) {
           const notice =
             stop.signal.reason === 'limit'
@@ -465,6 +513,7 @@ export class AiRunService {
     }
 
     task.buffer = undefined
+    task.view.thinkingId = undefined
     const step: AiStep = {
       kind: 'step',
       operationId: randomUUID(),
@@ -488,7 +537,8 @@ export class AiRunService {
       signal,
       runId: task.view.id,
       operationId: step.operationId,
-      tabId: task.request.tabId,
+      tabId: task.inputTarget?.tabId ?? task.request.tabId,
+      tabSessionId: task.inputTarget?.sessionId ?? task.request.tabSessionId,
       connectionId: task.request.connectionId,
       prompt: task.request.text,
       checkpoint: () => this.checkpoint(task),
@@ -510,6 +560,20 @@ export class AiRunService {
         if (this.active !== task) return
         task.interrupt = action
         task.view.canInterrupt = !!action
+        this.publish()
+      },
+      setTerminalInput: (stage) => {
+        if (this.active !== task || signal.aborted) return
+        const { tabId } = task.view
+        if (stage && task.terminal && tabId) {
+          // 恢复后未指定目标的操作仍属于原终端，不能跟随用户切换到其它服务器。
+          task.inputTarget = { tabId, sessionId: task.terminal }
+          task.view.terminalInput = { sessionId: task.terminal, stage }
+          step.summary = stage === 'waiting' ? '等待用户在终端输入' : '已提交，等待终端响应'
+        } else {
+          task.view.terminalInput = undefined
+          step.summary = '正在等待命令结果'
+        }
         this.publish()
       },
       resolveAttachment: (attachmentId) => this.attachments.get(task.thread.id)?.get(attachmentId),
@@ -625,6 +689,11 @@ export class AiRunService {
     task.answer?.(input)
   }
 
+  takeOverTerminal(sessionId: string): void {
+    const task = this.active
+    if (task?.terminal === sessionId) this.control(task.view.id, 'takeOver')
+  }
+
   control(id: string, command: AiControl): void {
     const task = this.active
     if (!task || task.view.id !== id || task.stop.signal.aborted) return
@@ -638,6 +707,7 @@ export class AiRunService {
       task.resume?.()
       task.resume = undefined
     } else if (command === 'cancel' || command === 'takeOver') {
+      task.view.terminalInput = undefined
       task.stop.abort(command)
       if (command === 'takeOver' && task.terminal) this.deps.releaseTerminal?.(task.terminal)
       task.answer?.()
@@ -675,6 +745,7 @@ export class AiRunService {
     const task = this.active
     this.active = undefined
     if (task) {
+      flushThoughts(task)
       task.stop.abort('reset')
       task.answer?.()
       task.resume?.()

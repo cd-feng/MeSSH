@@ -61,6 +61,11 @@ export interface SessionEditorTarget {
 
 export type StoreChange = 'connections' | 'keys' | 'theme'
 
+export interface SessionManagerView {
+  mode: 'list' | 'cards'
+  collapsed: string[]
+}
+
 export type ConnectionPosition = Pick<StoredConnection, 'id' | 'groupId'>
 
 export interface StoredGroup {

@@ -10,6 +10,7 @@ import {
   HeartOutlined,
   SettingOutlined,
   FileAddOutlined,
+  ExportOutlined,
   FolderOpenOutlined,
   FullscreenOutlined,
   FullscreenExitOutlined
@@ -145,26 +146,7 @@ export function AppHeader({
       {main && (
         <div className="session-tools" role="group" aria-label="会话工具栏">
           <ToolButton label="新建会话" icon={<FileAddOutlined />} onClick={() => onNew()} />
-          <ToolButton
-            label="打开会话管理"
-            icon={
-              <svg
-                width="17"
-                height="17"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <rect x="3" y="4" width="18" height="13" rx="2" />
-                <path d="M8 21h8m-4-4v4M7 8l3 2.5L7 13m6 0h4" />
-              </svg>
-            }
-            onClick={onOpen}
-          />
+          <ToolButton label="打开会话管理" icon={<ExportOutlined />} onClick={onOpen} />
           <ToolButton
             label="密钥管理器"
             icon={

@@ -5,8 +5,7 @@
  * - `theme.css` 是纯样式侧的唯一来源（每套主题各一个 CSS 变量块）；
  * - 本模块提供给必须用 JS 的消费方：AntD `ConfigProvider` token、xterm 终端色板、设置页主题预览卡。
  *
- * **两边的取值必须保持一致**：改主题时同时改 `theme.css` 与这里。
- * `theme-contrast.test.ts` 会解析 `theme.css` 并对这里的 xterm 色板做 WCAG 对比度校验，防止出现"好看但看不清"。
+ * 调整配色时同步更新 `theme.css`，并检查终端文字在各主题下的对比度。
  */
 import type { ITheme } from '@xterm/xterm'
 import type { TerminalTypography } from '../components/Terminal/terminal-typography'
@@ -86,22 +85,22 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
     }
   },
 
-  /** 深色：中性炭黑与石墨灰，薄荷绿色强调。 */
+  /** 冷灰与蓝色 */
   dark: {
     label: '深色模式',
     antd: {
       algorithm: 'dark',
-      colorPrimary: '#85f4c5',
-      primaryColor: '#101010',
-      colorSuccess: '#96efba',
-      colorError: '#ffbaba',
-      colorWarning: '#ffdc97',
-      colorBgContainer: '#2c2c2c',
-      colorBgElevated: '#2c2c2c',
-      colorBgLayout: '#090909',
-      colorBorder: '#393939',
-      colorText: '#fafafa',
-      colorTextSecondary: '#dedede'
+      colorPrimary: '#91baff',
+      primaryColor: '#0f172a',
+      colorSuccess: '#38dca1',
+      colorError: '#ff8288',
+      colorWarning: '#ffc447',
+      colorBgContainer: '#2a2c35',
+      colorBgElevated: '#202129',
+      colorBgLayout: '#0f1115',
+      colorBorder: '#393c46',
+      colorText: '#f5f6fa',
+      colorTextSecondary: '#c6cad4'
     },
     terminalTypography: {
       fontFamily: "'MeSSH JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace",
@@ -111,26 +110,26 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
       letterSpacing: 0
     },
     xterm: {
-      background: '#151515',
-      foreground: '#fafafa',
-      cursor: '#85f4c5',
-      cursorAccent: '#151515',
-      selectionBackground: '#68d5a74d',
-      black: '#101010',
-      red: '#ffb5b5',
-      green: '#90e9ae',
-      yellow: '#ffdc97',
-      blue: '#abd4ff',
-      magenta: '#ebbeff',
-      cyan: '#86efef',
-      white: '#cdcdcd',
-      brightBlack: '#cccccc',
-      brightRed: '#ffb0ac',
-      brightGreen: '#a8e8b5',
-      brightYellow: '#ffe19b',
-      brightBlue: '#adcfff',
-      brightMagenta: '#e6c4ff',
-      brightCyan: '#a8ecec',
+      background: '#18191e',
+      foreground: '#f5f6fa',
+      cursor: '#91baff',
+      cursorAccent: '#18191e',
+      selectionBackground: '#3b82f666',
+      black: '#0f1115',
+      red: '#ff9099',
+      green: '#74dcaf',
+      yellow: '#ffd37c',
+      blue: '#91baff',
+      magenta: '#d4adf9',
+      cyan: '#71d9f0',
+      white: '#d4d7e0',
+      brightBlack: '#a5abb9',
+      brightRed: '#ffb3ba',
+      brightGreen: '#9ae9c7',
+      brightYellow: '#ffe0a1',
+      brightBlue: '#b3d1ff',
+      brightMagenta: '#e7c6ff',
+      brightCyan: '#a1ebff',
       brightWhite: '#ffffff'
     }
   },
@@ -189,47 +188,47 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
     label: '樱花粉',
     antd: {
       algorithm: 'default',
-      colorPrimary: '#920049',
+      colorPrimary: '#a01355',
       primaryColor: '#ffffff',
-      colorSuccess: '#064431',
-      colorError: '#920c2b',
-      colorWarning: '#6b3008',
-      colorBgContainer: '#fff6fc',
-      colorBgElevated: '#fff6fc',
-      colorBgLayout: '#ffd5eb',
-      colorBorder: '#eab4d0',
-      colorText: '#360d29',
-      colorTextSecondary: '#5c2548'
+      colorSuccess: '#07513a',
+      colorError: '#981432',
+      colorWarning: '#713506',
+      colorBgContainer: '#ffffff',
+      colorBgElevated: '#ffffff',
+      colorBgLayout: '#fff1f6',
+      colorBorder: '#e6c4d4',
+      colorText: '#271622',
+      colorTextSecondary: '#58394a'
     },
     terminalTypography: {
-      fontFamily: "'MeSSH IBM Plex Mono', Menlo, Consolas, 'Liberation Mono', monospace",
-      fontWeight: 400,
+      fontFamily: "'MeSSH JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace",
+      fontWeight: 500,
       fontWeightBold: 700,
-      lineHeight: 1.25,
+      lineHeight: 1.15,
       letterSpacing: 0
     },
     xterm: {
-      background: '#fff0f8',
-      foreground: '#360d29',
-      cursor: '#920049',
-      cursorAccent: '#fff0f8',
-      selectionBackground: '#ef4d9a47',
+      background: '#fffbfd',
+      foreground: '#271622',
+      cursor: '#a01355',
+      cursorAccent: '#fffbfd',
+      selectionBackground: '#d92c7738',
       black: '#290a23',
-      red: '#920c2b',
-      green: '#064431',
-      yellow: '#6b3008',
+      red: '#981432',
+      green: '#07513a',
+      yellow: '#713506',
       blue: '#253e88',
       magenta: '#762064',
       cyan: '#004450',
-      white: '#58324d',
-      brightBlack: '#5c2548',
+      white: '#44303e',
+      brightBlack: '#58394a',
       brightRed: '#a10031',
       brightGreen: '#024a3b',
       brightYellow: '#803200',
       brightBlue: '#333895',
       brightMagenta: '#8c1060',
       brightCyan: '#00505a',
-      brightWhite: '#663550'
+      brightWhite: '#493047'
     }
   }
 }

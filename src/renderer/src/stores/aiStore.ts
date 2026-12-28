@@ -3,6 +3,8 @@ import { DEFAULT_AI_CONFIG, type AiConfigView, type AiState } from '../../../sha
 
 interface AssistantState {
   open: boolean
+  history: boolean
+  sending: boolean
   thread?: string
   target?: { key: string; label: string; binding: string }
   draft: string
@@ -10,17 +12,21 @@ interface AssistantState {
   state: AiState
   width: number
   show: (open: boolean) => void
+  setHistory: (history: boolean) => void
   select: (thread?: string) => void
   update: (state: AiState) => void
 }
 
 export const useAiStore = create<AssistantState>((set) => ({
   open: false,
+  history: false,
+  sending: false,
   config: DEFAULT_AI_CONFIG,
   state: { seq: -1, conversations: [] },
   draft: '',
   width: 380,
-  show: (open) => set({ open }),
+  show: (open) => set({ open, history: false }),
+  setHistory: (history) => set({ history }),
   select: (thread) => set({ thread, draft: '', target: undefined }),
   update: (state) =>
     set((old) => {
@@ -50,7 +56,14 @@ export function listenForAssistant(): () => void {
     useAiStore.setState((old) => ({
       config: value,
       ...(!value.enabled || old.config.baseUrl !== value.baseUrl
-        ? { draft: '', target: undefined }
+        ? {
+            draft: '',
+            // 从终端入口首次配置助手后保留目标。切换已有模型端点时仍清空上下文。
+            target:
+              !old.config.enabled && value.enabled && old.target?.key.startsWith('tab:')
+                ? old.target
+                : undefined
+          }
         : {})
     }))
   }

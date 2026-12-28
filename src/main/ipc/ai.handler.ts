@@ -76,6 +76,7 @@ export function registerAiHandlers(
     deleteConversation: (id) => store.deleteAiConversation(id),
     clearConversations: () => store.clearAiConversations()
   })
+  sshService.onTaskTakeOver((sessionId) => runs.takeOverTerminal(sessionId))
 
   function handle<T extends unknown[]>(channel: string, execute: (...args: T) => unknown): void {
     ipcMain.handle('ai:' + channel, (event, ...args: T) => {

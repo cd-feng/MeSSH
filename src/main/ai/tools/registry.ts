@@ -2,6 +2,7 @@ import { compile } from '@earendil-works/pi-schema'
 import type { AiApproval, AiMode, AiOutcome, AiUiCommand } from '../../../shared/ai'
 import type { PiTool } from '../pi-adapter'
 import type { WindowRole } from '../../../shared/store'
+import type { TerminalInputStage } from '../../../shared/terminal'
 
 export type Args = Record<string, unknown>
 export type Access = 'read' | 'write'
@@ -20,6 +21,7 @@ export interface ActionContext {
   runId: string
   operationId: string
   tabId?: string
+  tabSessionId?: string
   connectionId?: string
   prompt: string
   checkpoint: () => Promise<void>
@@ -30,6 +32,7 @@ export interface ActionContext {
   progress: (summary: string, target?: string) => void
   trackTerminal: (sessionId?: string, tabId?: string, label?: string) => void
   setInterrupt: (action?: () => boolean) => void
+  setTerminalInput: (stage?: TerminalInputStage) => void
   resolveAttachment?: (id: string) => AiAttachmentRecord | undefined
   ui: (command: AiUiCommand, role?: WindowRole, timeoutMs?: number) => Promise<unknown>
 }

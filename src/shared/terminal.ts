@@ -8,3 +8,5 @@ export interface TerminalOutputFrame {
 
 /** 不含 xterm 根据远端模式添加的 bracketed-paste 标记。 */
 export const MAX_TERMINAL_PASTE_BYTES = 1024 * 1024
+
+export type TerminalInputStage = 'waiting' | 'submitted'

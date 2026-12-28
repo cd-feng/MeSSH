@@ -1,10 +1,14 @@
 import { MovableModal } from './movable-modal'
-import { useEffect, useState, type DragEvent, type JSX } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent, type JSX } from 'react'
+import type { SessionManagerView } from '../../../../shared/store'
 import { registerCatalogView } from '../Ai/catalog-view'
 import { Button, Empty, Tooltip, Dropdown, Modal, Input, App as AntApp } from 'antd'
 import type { MenuProps } from 'antd'
 import {
   PlusOutlined,
+  AppstoreOutlined,
+  UnorderedListOutlined,
+  ArrowRightOutlined,
   FolderOutlined,
   FolderAddOutlined,
   DesktopOutlined,
@@ -22,7 +26,7 @@ import {
   type ConnectionGroup
 } from '../../stores/connectionStore'
 
-import { sessionAddress } from './recent-sessions'
+import { sessionAddress, sessionHost } from './recent-sessions'
 import './SessionManager.css'
 
 interface SessionManagerProps {
@@ -30,6 +34,59 @@ interface SessionManagerProps {
   onNewConnection?: (groupId?: string) => void
   onEditConnection?: (id: string) => void
   onConnect: (id: string) => void
+}
+
+const initialView: SessionManagerView = { mode: 'list', collapsed: [] }
+
+function useManagerView(files: boolean): {
+  view: SessionManagerView | null
+  setCollapsed: (update: (ids: string[]) => string[]) => void
+  changeView: (update: (current: SessionManagerView) => SessionManagerView) => void
+} {
+  const { message } = AntApp.useApp()
+  const [view, setView] = useState<SessionManagerView | null>(files ? initialView : null)
+  const latest = useRef(view)
+  useEffect(() => {
+    if (files) return
+    let active = true
+    const apply = (value: SessionManagerView): void => {
+      if (!active) return
+      latest.current = value
+      setView(value)
+    }
+    void window.api.store.getManagerView().then(apply, (error) => {
+      if (!active) return
+      console.error('读取会话视图失败', error)
+      message.warning('无法读取上次的视图，已使用列表视图')
+      apply(initialView)
+    })
+    return () => {
+      active = false
+    }
+  }, [files, message])
+
+  // 在操作时即提交，确保随即关闭窗口时也能保留选择。搜索时的临时展开不写入。
+  const changeView = useCallback(
+    (update: (current: SessionManagerView) => SessionManagerView) => {
+      if (!latest.current) return
+      const next = update(latest.current)
+      latest.current = next
+      setView(next)
+      if (!files)
+        void window.api.store.saveManagerView(next).catch((error) => {
+          console.error('保存会话视图失败', error)
+          if (latest.current === next) message.warning('本次视图切换未能保存')
+        })
+    },
+    [files, message]
+  )
+  const setCollapsed = useCallback(
+    (update: (ids: string[]) => string[]) => {
+      changeView((current) => ({ ...current, collapsed: update(current.collapsed) }))
+    },
+    [changeView]
+  )
+  return { view, setCollapsed, changeView }
 }
 
 export function SessionManager({
@@ -40,7 +97,9 @@ export function SessionManager({
 }: SessionManagerProps): JSX.Element {
   const { connections, groups, loadState } = useConnectionStore()
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [collapsed, setCollapsed] = useState<string[]>([])
+  const { view, setCollapsed, changeView } = useManagerView(files)
+  const { mode, collapsed } = view ?? initialView
+  const cards = mode === 'cards'
   const [drag, setDrag] = useState<{ id: string; connection: boolean } | null>(null)
   const [drop, setDrop] = useState<{ id: string; position: 'before' | 'after' | 'inside' } | null>(
     null
@@ -77,7 +136,7 @@ export function SessionManager({
         }
         return true
       }),
-    []
+    [setCollapsed]
   )
   const query = search.trim().toLowerCase()
   const expandedKeys = groups
@@ -425,6 +484,7 @@ export function SessionManager({
     if (files || query) return {}
     const positionFor = (e: DragEvent<HTMLTableRowElement>): 'before' | 'after' => {
       const rect = e.currentTarget.getBoundingClientRect()
+      if (cards && connection) return e.clientX > rect.left + rect.width / 2 ? 'after' : 'before'
       return id === 'default' || e.clientY > rect.top + rect.height / 2 ? 'after' : 'before'
     }
     const allowed = drag && drag.id !== id && (drag.connection || !connection)
@@ -532,6 +592,8 @@ export function SessionManager({
       </main>
     )
 
+  if (!view) return <main className="session-manager" aria-busy="true" />
+
   return (
     <main className="session-manager">
       <div className="manager-controls">
@@ -551,6 +613,25 @@ export function SessionManager({
           <span className="file-picker-title">选择会话以浏览远程文件</span>
         ) : (
           <>
+            <div className="manager-view-switch" role="group" aria-label="会话视图">
+              {(['list', 'cards'] as const).map((value) => {
+                const label = value === 'list' ? '列表视图' : '卡片视图'
+                return (
+                  <Tooltip title={label} key={value}>
+                    <button
+                      type="button"
+                      aria-label={label}
+                      aria-pressed={value === mode}
+                      onClick={() => {
+                        if (value !== mode) changeView((current) => ({ ...current, mode: value }))
+                      }}
+                    >
+                      {value === 'list' ? <UnorderedListOutlined /> : <AppstoreOutlined />}
+                    </button>
+                  </Tooltip>
+                )
+              })}
+            </div>
             <Button icon={<FolderAddOutlined />} onClick={openCreateGroup}>
               新建分组
             </Button>
@@ -561,7 +642,10 @@ export function SessionManager({
         )}
       </div>
       <div className="manager-list">
-        <table className="session-table" aria-label={files ? '选择文件会话' : '全部会话'}>
+        <table
+          className={cards ? 'session-table session-cards' : 'session-table'}
+          aria-label={files ? '选择文件会话' : '全部会话'}
+        >
           <colgroup>
             <col style={{ width: '34%' }} />
             <col />
@@ -634,22 +718,34 @@ export function SessionManager({
                               onConnect(conn.id)
                           }}
                         >
-                          <td title={conn.name}>
+                          <td className="connection-identity" title={conn.name}>
                             <span className="session-cell">
-                              <DesktopOutlined
+                              <span
+                                className="session-symbol"
                                 style={{ color: conn.color || 'var(--accent-color)' }}
-                              />
+                              >
+                                <DesktopOutlined />
+                              </span>
                               <span className="connection-name">{conn.name}</span>
                             </span>
                           </td>
-                          <td className="connection-host" title={conn.host}>
-                            {conn.host}
+                          <td
+                            className="connection-host"
+                            title={cards ? sessionHost(conn) : conn.host}
+                          >
+                            {cards ? sessionHost(conn) : conn.host}
                           </td>
-                          <td className="connection-port">{conn.port}</td>
-                          <td>
+                          <td className="connection-port">
+                            {cards && '端口 '}
+                            {conn.port}
+                          </td>
+                          <td className="connection-transport">
                             <span className="connection-protocol">{files ? 'SFTP' : 'SSH'}</span>
                           </td>
-                          <td onDoubleClick={(e) => e.stopPropagation()}>
+                          <td
+                            className="connection-actions"
+                            onDoubleClick={(e) => e.stopPropagation()}
+                          >
                             {files ? (
                               <button
                                 type="button"
@@ -676,6 +772,19 @@ export function SessionManager({
                                   </button>
                                 </Tooltip>
                                 {moreActions('管理会话 ' + conn.name, actions)}
+                                {cards && (
+                                  <button
+                                    type="button"
+                                    className="card-connect"
+                                    aria-label={'连接 ' + conn.name}
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      onConnect(conn.id)
+                                    }}
+                                  >
+                                    连接 <ArrowRightOutlined />
+                                  </button>
+                                )}
                               </>
                             )}
                           </td>

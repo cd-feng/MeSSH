@@ -243,8 +243,25 @@
     color var(--motion-fast);
 }
 
-.terminal-toolbar-btn:hover,
-.terminal-toolbar-btn[aria-pressed='true'] {
+.terminal-ai-entry {
+  display: flex;
+}
+.terminal-ai-entry .terminal-toolbar-btn {
+  color: var(--accent-color);
+}
+.terminal-ai-entry .terminal-toolbar-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+  color: var(--text-secondary);
+}
+.terminal-ai-entry svg {
+  transition: transform var(--motion-base);
+}
+.terminal-ai-entry button:enabled:is(:hover, :focus-visible) svg {
+  transform: rotate(12deg) scale(1.12);
+}
+.terminal-toolbar-btn:enabled:hover,
+.terminal-toolbar-btn:enabled[aria-pressed='true'] {
   border-color: color-mix(in srgb, var(--accent-color) 40%, transparent);
   background: var(--accent-color-dim);
   color: var(--accent-color);

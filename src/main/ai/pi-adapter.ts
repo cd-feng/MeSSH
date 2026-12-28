@@ -48,6 +48,9 @@ export type PiHistoryEntry =
   | { role: 'user' | 'assistant'; text: string }
   | { role: 'step'; tool: string; action: string; status: string; summary?: string }
 
+/** Pi 在结束事件中给出该块的最终文本，可能修订或补齐已流出的片段。 */
+type ThinkingUpdate = { index: number; delta: string } | { index: number; content: string }
+
 export interface PiRunOptions {
   config: PiConfig
   systemPrompt: string
@@ -56,6 +59,7 @@ export interface PiRunOptions {
   tools?: PiTool[]
   showTool?: (name: string) => boolean
   onText?: (delta: string) => void
+  onThinking?: (update: ThinkingUpdate) => void
   beforeTurn?: (signal: AbortSignal) => Promise<void>
   signal?: AbortSignal
   maxTurns?: number
@@ -361,6 +365,8 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   }
   const seen = new Set<string>()
   const write = textStream(config.apiKey, options.onText)
+  // 各块独立过滤跨片段的 API Key，签名、加密载荷和已遮蔽的内容不传给界面。
+  const thinkingStreams = new Map<number, ReturnType<typeof textStream>>()
   const agentTools: AgentTool[] = tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
@@ -391,6 +397,7 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
       if (++turns > maxTurns) throw (failure = new PiError('LIMIT'))
       const signal = opts?.signal ?? new AbortController().signal
       await options.beforeTurn?.(signal)
+      thinkingStreams.clear()
       signal.throwIfAborted()
       clearIdle()
       idleAbort = timeoutMs > 0 ? new AbortController() : undefined
@@ -453,8 +460,28 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     if (event.type === 'message_start') touchIdle()
     if (event.type === 'message_update') {
       touchIdle()
-      if (event.assistantMessageEvent.type === 'text_delta') {
-        write(event.assistantMessageEvent.delta)
+      const part = event.assistantMessageEvent
+      if (part.type === 'text_delta') {
+        write(part.delta)
+      } else if (
+        options.onThinking &&
+        (part.type === 'thinking_delta' || part.type === 'thinking_end')
+      ) {
+        const index = part.contentIndex
+        const block = part.partial.content[index]
+        const visible = block?.type === 'thinking' && !block.redacted
+        if (part.type === 'thinking_end') {
+          thinkingStreams.delete(index)
+          const content = visible && typeof part.content === 'string' ? part.content : ''
+          options.onThinking({ index, content: redact(content, config.apiKey) })
+        } else if (visible && typeof part.delta === 'string' && part.delta) {
+          let stream = thinkingStreams.get(index)
+          if (!stream) {
+            stream = textStream(config.apiKey, (delta) => options.onThinking?.({ index, delta }))
+            thinkingStreams.set(index, stream)
+          }
+          stream(part.delta)
+        }
       }
     }
     if (event.type === 'message_end' && event.message.role === 'assistant') {

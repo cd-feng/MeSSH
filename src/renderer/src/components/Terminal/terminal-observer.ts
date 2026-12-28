@@ -1,5 +1,6 @@
 import type { IBuffer, IMarker, Terminal } from '@xterm/xterm'
 import type { AiTerminalUiCommand, AiTerminalUiResult } from '../../../../shared/ai-terminal'
+import { isTerminalInputPrompt } from '../../../../shared/terminal-replies'
 import { TerminalLocal, type LocalClipboard } from './terminal-local'
 import {
   MAX_BYTES,
@@ -104,6 +105,11 @@ class TerminalObserver {
   cancel(id: string): void {
     this.local.cancel(id)
     this.waiting.get(id)?.(cancelled())
+  }
+
+  focus(sessionId: string): void {
+    if (!this.disposed && this.binding.sessionId === sessionId && this.binding.current()?.active)
+      this.binding.terminal.focus()
   }
 
   private floor(): number | undefined {
@@ -371,6 +377,7 @@ class TerminalObserver {
         ...state,
         status: 'connected',
         sensitive,
+        inputRequired: buffer.type === 'normal' && sensitiveLine(buffer, isTerminalInputPrompt),
         buffer: buffer.type,
         cols: terminal.cols,
         rows: terminal.rows,
@@ -470,4 +477,9 @@ export async function executeTerminalUi(command: AiTerminalUiCommand): Promise<A
 
 export function cancelTerminalUi(runId: string): void {
   for (const observer of bindings.values()) observer.cancel(runId)
+}
+
+/** 只响应用户点击，远程提示不能主动抢走其它输入框的焦点。 */
+export function focusTerminalInput(tabId: string, sessionId: string): void {
+  bindings.get(tabId)?.focus(sessionId)
 }

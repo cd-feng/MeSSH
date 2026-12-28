@@ -16,7 +16,7 @@ export function lastLine(buffer: IBuffer): number {
   return end
 }
 
-export function sensitiveLine(buffer: IBuffer): boolean {
+export function sensitiveLine(buffer: IBuffer, matches = isSensitivePrompt): boolean {
   let row = buffer.baseY + buffer.cursorY
   let line = buffer.getLine(row)
   if (!line) return true
@@ -30,7 +30,7 @@ export function sensitiveLine(buffer: IBuffer): boolean {
     text = part + text
   }
   // 部分程序写出提示后用回车把光标移回行首。
-  return isSensitivePrompt(text) || isSensitivePrompt(prefix + visible)
+  return matches(text) || matches(prefix + visible)
 }
 
 /** 每次只取预算内的完整 Unicode 码点。尾部读取优先返回最近内容。 */

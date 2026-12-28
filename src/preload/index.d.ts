@@ -12,6 +12,7 @@ import type {
   SessionRequest,
   StoreChange,
   SessionEditorTarget,
+  SessionManagerView,
   WindowRole,
   KeyInfo,
   StoredConnection,
@@ -81,6 +82,8 @@ interface SSHAPI {
 }
 
 interface StoreAPI {
+  getManagerView: () => Promise<SessionManagerView>
+  saveManagerView: (view: SessionManagerView) => Promise<void>
   onChanged: (callback: (change: StoreChange) => void) => () => void
   getConnections: () => Promise<ConnectionSummary[]>
   getConnection: (id: string) => Promise<StoredConnection | undefined>

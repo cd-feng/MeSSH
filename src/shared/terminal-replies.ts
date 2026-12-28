@@ -29,3 +29,19 @@ export function isSensitivePrompt(text: string): boolean {
     line
   )
 }
+
+/** 只匹配明确要求用户作答的行尾，避免把普通日志中的问号或冒号当成输入。 */
+export function isTerminalInputPrompt(text: string): boolean {
+  const line = text
+    .slice(text.lastIndexOf('\n') + 1)
+    .slice(-512)
+    .trimEnd()
+  return (
+    isSensitivePrompt(line) ||
+    /(?:\[(?:y\/n|yes\/no|是\/否)\]|\((?:y\/n|yes\/no|是\/否)\))\s*[:：?？]?$/i.test(line) ||
+    /(?:press\s+(?:the\s+)?(?:enter|return)\b|按(?:下)?回车|按(?:下)?回車)[^\n]{0,48}$/iu.test(
+      line
+    ) ||
+    /(?:请输入|請輸入|please enter\b|^enter\b)[^\n:：]{0,96}[:：]$/iu.test(line)
+  )
+}

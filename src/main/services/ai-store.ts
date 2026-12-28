@@ -24,7 +24,7 @@ const MAX_CONVERSATIONS = 50
 const VALID_KEY = /^[\x21-\x7e]{1,4096}$/
 const REF = /^[a-zA-Z0-9:_-]{1,192}$/
 const ACTION = /^[a-z][a-z0-9_]{0,63}$/
-const MESSAGE_ROLES = new Set<AiMessage['role']>(['user', 'assistant', 'notice'])
+const MESSAGE_ROLES = new Set<AiMessage['role']>(['user', 'assistant', 'notice', 'thinking'])
 const STEP_STATUSES = new Set<AiStep['status']>([
   'running',
   'ok',

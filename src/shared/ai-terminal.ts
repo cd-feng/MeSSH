@@ -81,6 +81,7 @@ export interface AiTerminalUiResult {
   url?: string
   viewportLine?: number
   sensitive?: boolean
+  inputRequired?: boolean
   gpu?: string
   network?: { scope: 'application'; rxSpeed: number; txSpeed: number }
 }

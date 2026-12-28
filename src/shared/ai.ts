@@ -1,4 +1,5 @@
 import type { AiTerminalUiCommand } from './ai-terminal'
+import type { TerminalInputStage } from './terminal'
 import { DEFAULT_PROTOCOL, type AiProtocol } from './ai-protocol'
 import { DEFAULT_AI_CONFIRM_COMMANDS } from './ai-commands'
 import type { AiSftpUiCommand } from './ai-sftp'
@@ -121,7 +122,7 @@ export interface AiAttachmentView {
 export interface AiMessage {
   kind: 'message'
   id: string
-  role: 'user' | 'assistant' | 'notice'
+  role: 'user' | 'assistant' | 'notice' | 'thinking'
   text: string
   attachments?: AiAttachmentView[]
   at: number
@@ -145,6 +146,12 @@ export interface AiApproval {
   id: string
   title: string
   description: string
+  command?: {
+    text: string
+    purpose: string
+    fromModel: boolean
+    restricted: string[]
+  }
   detail?: string
   confirmText?: string
   kind: 'approve' | 'select' | 'batch'
@@ -157,6 +164,9 @@ export interface AiRun {
   conversationId: string
   mode: AiMode
   phase: 'thinking' | 'working' | 'waiting' | 'paused' | 'stopping'
+  /** 仅本次运行中正在输出的思考片段自动展开，历史记录不保存展开状态。 */
+  thinkingId?: string
+  terminalInput?: { sessionId: string; stage: TerminalInputStage }
   target?: string
   approval?: AiApproval
   activity?: string
