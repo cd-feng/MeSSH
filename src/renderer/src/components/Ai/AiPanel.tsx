@@ -22,6 +22,7 @@ import {
   LoadingOutlined,
   MessageOutlined,
   PauseOutlined,
+  PictureOutlined,
   PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -31,11 +32,14 @@ import {
   WarningOutlined
 } from '@ant-design/icons'
 import {
+  AI_IMAGE_TYPES,
   AI_REASONING,
+  MAX_AI_IMAGES,
   type AiApproval,
   type AiControl,
   type AiMessage,
   type AiMode,
+  type AiModelCapabilities,
   type AiQuickPatch,
   type AiReasoning,
   type AiRun,
@@ -43,11 +47,14 @@ import {
 } from '../../../../shared/ai'
 import { aiError, useAiStore } from '../../stores/aiStore'
 import { useTerminalStore } from '../../stores/terminalStore'
+import { AiTerminalActions } from '../Terminal/AiTerminalControl'
 import { focusTerminalInput } from '../Terminal/terminal-observer'
 import { Sparkle } from './AiButton'
 import { AiMarkdown } from './AiMarkdown'
 import { AiThoughtLine } from './AiThoughtLine'
 import { AiTarget } from './AiTarget'
+import { AiDraftImages } from './AiDraftImages'
+import { addDraftImages } from './draft-images'
 import { defaultQuickPromptDeck, type QuickPrompt } from './quick-prompts'
 import { promptTarget } from './target'
 import './AiPanel.css'
@@ -192,25 +199,50 @@ function stepIcon(status: AiStep['status']): JSX.Element {
     <CheckCircleOutlined />
   ) : status === 'failed' ? (
     <CloseCircleOutlined />
+  ) : status === 'cancelled' ? (
+    <StopOutlined />
   ) : (
     <WarningOutlined />
   )
 }
 
+function stepDetail({ tool, action, detail }: AiStep): ReactNode {
+  if (!detail || tool !== 'web' || (action !== 'read' && action !== 'browse')) return detail
+  const source = /^来源：(https:\/\/[^\s\\]+)(?=\n|$)/.exec(detail)
+  if (!source) return detail
+  const url = URL.parse(source[1])
+  if (!url || url.protocol !== 'https:' || url.username || url.password) return detail
+  return (
+    <>
+      来源：
+      <a href={url.href} target="_blank" rel="noreferrer" className="ai-md-link">
+        {url.href}
+      </a>
+      {detail.slice(source[0].length)}
+    </>
+  )
+}
+
 function StepGroup({ steps, run }: { steps: AiStep[]; run?: AiRun }): JSX.Element {
   const running = [...steps].reverse().find((s) => s.status === 'running')
-  const waiting = running && running.runId === run?.id && run.terminalInput?.stage === 'waiting'
+  const waiting =
+    running &&
+    run?.phase === 'working' &&
+    running.runId === run.id &&
+    run.terminalInput?.stage === 'waiting'
   const failed = steps.filter((s) => s.status === 'failed').length
-  const warned = steps.filter((s) =>
-    ['denied', 'partial', 'unknown', 'cancelled'].includes(s.status)
-  ).length
+  const warned = steps.filter((s) => ['denied', 'partial', 'unknown'].includes(s.status)).length
+  // 主动接管会取消命令等待，不代表远端执行失败。
+  const cancelled = steps.filter((s) => s.status === 'cancelled').length
   const overall: AiStep['status'] = running
     ? 'running'
     : failed
       ? 'failed'
       : warned
         ? 'unknown'
-        : 'ok'
+        : cancelled
+          ? 'cancelled'
+          : 'ok'
   const label = running
     ? `${running.title}${steps.length > 1 ? `（共 ${steps.length} 步）` : ''}`
     : steps.length === 1
@@ -222,7 +254,9 @@ function StepGroup({ steps, run }: { steps: AiStep[]; run?: AiRun }): JSX.Elemen
       ? '进行中'
       : failed + warned > 0
         ? `${failed + warned} 项异常`
-        : statuses.ok
+        : cancelled && steps.length > 1
+          ? `${cancelled} 项取消`
+          : statuses[overall]
   return (
     <details className="ai-step-group" data-status={overall}>
       <summary>
@@ -246,7 +280,7 @@ function StepGroup({ steps, run }: { steps: AiStep[]; run?: AiRun }): JSX.Elemen
             </div>
             <div className="ai-step-body">
               <div>{entry.summary}</div>
-              {entry.detail && <pre>{entry.detail}</pre>}
+              {entry.detail && <pre>{stepDetail(entry)}</pre>}
               {entry.exitCode !== undefined && <small>退出码 {entry.exitCode}</small>}
             </div>
           </div>
@@ -470,6 +504,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     state,
     thread,
     draft,
+    draftImages,
     config,
     select,
     show,
@@ -479,12 +514,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     sending,
     target
   } = useAiStore()
-  const { message, modal } = AntApp.useApp()
+  const { message } = AntApp.useApp()
   const [choosing, setChoosing] = useState(false)
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false)
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
-  const [levels, setLevels] = useState<AiReasoning[] | undefined>(undefined)
+  const [capabilities, setCapabilities] = useState<AiModelCapabilities>()
   const [examples, setExamples] = useState<QuickPrompt[]>(() => defaultQuickPromptDeck.next(5))
   const current = state.conversations.find((c) => c.id === thread)
   const run = state.run
@@ -493,8 +529,12 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const hasMessages = !!current?.entries.length
   const showingHistory = history && !run?.approval && !run?.terminalInput
   const waitingForInput = run?.terminalInput?.stage === 'waiting'
+  const terminalControl =
+    run?.terminalControls?.find((control) => control.tabId === run.tabId) ??
+    run?.terminalControls?.at(-1)
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const imagePicker = useRef<HTMLInputElement>(null)
   const follow = useRef(true)
   const enabled = config.enabled && !!config.baseUrl && !!config.model
 
@@ -502,17 +542,17 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     if (target && !useAiStore.getState().state.run) input.current?.focus()
   }, [target])
 
-  // 拉取当前模型支持的推理等级，不重置已有对话。
+  // 只查询本地目录；未登记的兼容网关可尝试直接发送图片。
   useEffect(() => {
     if (!enabled) return
     let alive = true
     void window.api.ai
-      .reasoningLevels(config.protocol, config.model)
+      .modelCapabilities(config.protocol, config.model)
       .then((res) => {
-        if (alive) setLevels(res)
+        if (alive) setCapabilities(res)
       })
       .catch(() => {
-        if (alive) setLevels(undefined)
+        if (alive) setCapabilities(undefined)
       })
     return () => {
       alive = false
@@ -527,7 +567,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     el.style.height = `${Math.min(136, Math.max(40, el.scrollHeight))}px`
   }, [draft, enabled, history])
 
-  const reasoningOptions: readonly AiReasoning[] = levels?.length ? levels : AI_REASONING
+  const reasoningOptions: readonly AiReasoning[] = capabilities?.levels ?? AI_REASONING
   const activeReasoning: AiReasoning = reasoningOptions.includes(config.reasoning)
     ? config.reasoning
     : 'default'
@@ -559,6 +599,45 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     } catch (error) {
       message.error(aiError(error))
     }
+  }
+
+  const addImages = (files: File[]): void => {
+    void addDraftImages(files, (error) => message.error(error))
+    input.current?.focus()
+  }
+
+  const pasteImages = (event: React.ClipboardEvent<HTMLTextAreaElement>): void => {
+    const clipboard = event.clipboardData
+    const files = Array.from(clipboard.files).filter((file) => file.type.startsWith('image/'))
+    if (!files.length) {
+      for (const item of clipboard.items) {
+        if (item.kind !== 'file' || !item.type.startsWith('image/')) continue
+        const file = item.getAsFile()
+        if (file) files.push(file)
+      }
+    }
+    if (!files.length) return
+    event.preventDefault()
+    addImages(files)
+  }
+
+  const attachmentMenu: MenuProps = {
+    items: [
+      {
+        key: 'file',
+        icon: <FileOutlined />,
+        label: '上传文件',
+        title: '添加本地文件，供 SFTP 上传',
+        onClick: () => void pickLocalFiles()
+      },
+      {
+        key: 'image',
+        icon: <PictureOutlined />,
+        label: '上传图片',
+        title: `添加图片给 AI 分析，也可直接粘贴（最多 ${MAX_AI_IMAGES} 张）`,
+        onClick: () => imagePicker.current?.click()
+      }
+    ]
   }
 
   const reasoningMenu: MenuProps = {
@@ -599,24 +678,34 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
       if (next !== config.mode) void applyQuick({ mode: next })
     }
   }
+  const preparingImages = draftImages.some((item) => !item.image)
+  const unsupportedImages = draftImages.length > 0 && capabilities?.supportsImages === false
+  const canSend =
+    enabled &&
+    !run &&
+    !sending &&
+    !preparingImages &&
+    !unsupportedImages &&
+    (!!draft.trim() || attachments.length > 0 || draftImages.length > 0)
   const send = async (): Promise<void> => {
-    const text = draft.trim() || (attachments.length ? '请处理我附加的文件' : '')
-    if (!text || !enabled || run || sending) return
+    if (!canSend) return
     const assistant = useAiStore.getState()
-    if (assistant.sending || assistant.state.run) return
+    if (assistant.sending || assistant.state.run || assistant.draftImages !== draftImages) return
+    const images = draftImages.flatMap((item) => item.image ?? [])
     useAiStore.setState({ sending: true })
     follow.current = true
     try {
       const id = await window.api.ai.start({
         conversationId: thread,
-        text,
+        text: draft.trim(),
         mode: config.mode,
+        ...(images.length ? { images } : {}),
         ...(attachments.length
           ? { attachments: attachments.map(({ path, name }) => ({ path, name })) }
           : {}),
         ...promptTarget(draft)
       })
-      useAiStore.setState({ thread: id, draft: '' })
+      useAiStore.setState({ thread: id, draft: '', draftImages: [] })
       setAttachments([])
     } catch (error) {
       message.error(aiError(error))
@@ -649,9 +738,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     dragDepth.current = 0
     setDragging(false)
     const dropped = Array.from(e.dataTransfer.files ?? [])
-    if (!dropped.length) return
+    if (!dropped.length || showingHistory || sending || run?.approval || run?.terminalInput) return
+    const images = dropped.filter((file) => file.type.startsWith('image/'))
+    if (images.length) addImages(images)
+    if (images.length === dropped.length) return
     const incoming: DraftAttachment[] = []
     for (const file of dropped) {
+      if (file.type.startsWith('image/')) continue
       let filePath = ''
       try {
         filePath = window.api.ai.getFilePath(file)
@@ -738,7 +831,11 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
         className="ai-panel"
         aria-label="AI 助手面板"
         style={{ '--ai-width': width + 'px' } as CSSProperties}
-        onKeyDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          // Dropdown 在 window 上处理收起菜单和归还焦点，其余按键仍与终端快捷键隔离。
+          if (attachmentMenuOpen && (e.key === 'Escape' || e.key === 'Tab')) return
+          e.stopPropagation()
+        }}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -858,9 +955,18 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                 }
                 return (
                   <div key={block.entry.id} className={'ai-message ai-message-' + block.entry.role}>
-                    {block.entry.attachments?.length ? (
+                    {block.entry.attachments?.length || block.entry.imageCount ? (
                       <div className="ai-message-files">
-                        {block.entry.attachments.map((file) => (
+                        {block.entry.imageCount && (
+                          <span
+                            className="ai-file-badge"
+                            title="历史记录不保存图片，如需重新分析请再添加一次"
+                          >
+                            <PictureOutlined />
+                            {block.entry.imageCount} 张图片
+                          </span>
+                        )}
+                        {block.entry.attachments?.map((file) => (
                           <span key={file.id} className="ai-file-badge" title={file.name}>
                             <FileOutlined />
                             <span className="ai-file-name">{file.name}</span>
@@ -881,12 +987,12 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             {run?.approval && (
               <Approval key={run.approval.id} runId={run.id} approval={run.approval} />
             )}
-            {run?.terminalInput && (
+            {run?.phase === 'working' && run.terminalInput && (
               <div className="ai-terminal-input" role="status">
                 <strong>{waitingForInput ? '等待终端输入' : '已提交，等待终端响应'}</strong>
                 <span>
                   {waitingForInput
-                    ? '请在终端输入并按回车，AI 助手会自动继续。'
+                    ? '请直接在终端输入，无需接管。按回车后，AI 会自动继续。'
                     : '若终端再次提示，请在终端中重试。'}
                 </span>
               </div>
@@ -909,6 +1015,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                       const tab = tabs.find((item) => item.id === run.tabId)
                       if (
                         !tab ||
+                        (terminalControl && tab.sessionId !== terminalControl.sessionId) ||
                         (run.terminalInput && tab.sessionId !== run.terminalInput.sessionId)
                       )
                         return
@@ -919,22 +1026,8 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                     {run.terminalInput ? '前往终端' : '目标终端'}
                   </button>
                 )}
-                {run.tabId && <button onClick={() => control('takeOver')}>接管</button>}
-                {run.canInterrupt && (
-                  <button
-                    onClick={() =>
-                      modal.confirm({
-                        title: '尝试中断当前命令？',
-                        content: '向 ' + run.target + ' 发送一次 Ctrl+C。远端进程可能仍会继续。',
-                        okText: '发送中断',
-                        cancelText: '取消',
-                        autoFocusButton: 'cancel',
-                        onOk: () => control('interrupt')
-                      })
-                    }
-                  >
-                    中断
-                  </button>
+                {terminalControl && run.phase !== 'stopping' && (
+                  <AiTerminalActions runId={run.id} control={terminalControl} panel />
                 )}
                 {run.phase !== 'waiting' && run.phase !== 'stopping' && (
                   <AiIconButton
@@ -972,15 +1065,21 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
               </div>
             )}
             <div className="ai-compose" data-dragging={dragging || undefined}>
-              {dragging && <div className="ai-drop-hint">松开以添加文件到对话</div>}
+              {dragging && <div className="ai-drop-hint">图片供 AI 分析，其他文件供 SFTP 上传</div>}
+              <AiDraftImages unsupported={unsupportedImages} />
               <textarea
                 aria-label="发给 AI 助手"
-                placeholder="输入指令，@ 选择目标或拖入文件…"
+                placeholder={
+                  config.webEnabled
+                    ? '输入指令、粘贴图片或链接，@ 选择目标…'
+                    : '输入指令、粘贴图片或用 @ 选择目标…'
+                }
                 maxLength={100000}
                 value={draft}
                 ref={input}
                 rows={1}
                 readOnly={sending || !!run?.terminalInput}
+                onPaste={pasteImages}
                 onChange={(e) => {
                   if (!run && e.target.value === draft + '@' && (!draft || /\s$/.test(draft))) {
                     setChoosing(true)
@@ -1002,17 +1101,38 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
               />
               <div className="ai-controls">
                 <div className="ai-controls-left">
-                  <Tooltip title="添加本地文件">
+                  <Dropdown
+                    menu={attachmentMenu}
+                    trigger={['click']}
+                    placement="topLeft"
+                    overlayClassName="ai-composer-dropdown"
+                    autoFocus
+                    disabled={!!run || sending}
+                    onOpenChange={setAttachmentMenuOpen}
+                  >
                     <button
                       type="button"
-                      aria-label="添加本地文件"
+                      aria-label="添加附件"
+                      aria-haspopup="menu"
+                      aria-expanded={attachmentMenuOpen}
+                      title="上传文件或图片"
                       className="ai-attach-btn"
                       disabled={!!run || sending}
-                      onClick={() => void pickLocalFiles()}
                     >
                       <PlusOutlined />
                     </button>
-                  </Tooltip>
+                  </Dropdown>
+                  <input
+                    hidden
+                    type="file"
+                    ref={imagePicker}
+                    accept={AI_IMAGE_TYPES.join(',')}
+                    multiple
+                    onChange={(event) => {
+                      addImages(Array.from(event.currentTarget.files ?? []))
+                      event.currentTarget.value = ''
+                    }}
+                  />
                   <Dropdown
                     menu={reasoningMenu}
                     trigger={['click']}
@@ -1056,7 +1176,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                     type="button"
                     aria-label="发送"
                     className="ai-send"
-                    disabled={(!draft.trim() && attachments.length === 0) || sending || !!run}
+                    disabled={!canSend}
                     onClick={() => void send()}
                   >
                     <SendPlaneIcon />

@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { StringDecoder } from 'node:string_decoder'
 import { posix } from 'node:path'
+import { maskTerminalAnswers } from '../../shared/terminal-replies'
 
 export const MAX_SHARED_BYTES = 16 * 1024
 
@@ -59,14 +60,14 @@ export function redactSecrets(text: string): string {
       /\b(?:sk-[\w-]{12,}|gh[pousr]_[\w-]{12,}|github_pat_[\w-]{12,}|AKIA[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/g,
       '[已隐藏]'
     )
-    .replace(/(\w+:\/\/)[^/\s@]+:[^/\s@]+@/g, '$1[已隐藏]@')
+    .replace(/\b(\w+:\/\/)[^/\s@]+:[^/\s@]+@/g, '$1[已隐藏]@')
 }
 
 export function shareText(
   text: string,
   limit = MAX_SHARED_BYTES
 ): { text: string; truncated: boolean } {
-  const value = redactSecrets(text)
+  const value = maskTerminalAnswers(redactSecrets(text))
   const bytes = Buffer.from(value)
   return bytes.length <= limit
     ? { text: value, truncated: false }

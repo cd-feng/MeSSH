@@ -3,6 +3,7 @@ import {
   AI_MODES,
   AI_REASONING,
   DEFAULT_AI_CONFIG,
+  MAX_AI_IMAGES,
   isStreamRetryCount,
   type AiAttachmentView,
   type AiAuditEntry,
@@ -81,12 +82,20 @@ function sanitizeConversationEntries(
         continue
       }
       const attachments = sanitizeAttachments(rec.attachments)
+      const count = rec.imageCount
+      const validImageCount =
+        rec.role === 'user' &&
+        typeof count === 'number' &&
+        Number.isInteger(count) &&
+        count > 0 &&
+        count <= MAX_AI_IMAGES
       result.push({
         kind: 'message',
         role: rec.role as AiMessage['role'],
         id: rec.id,
         text: rec.text,
         ...(attachments ? { attachments } : {}),
+        ...(validImageCount ? { imageCount: count } : {}),
         at: rec.at
       })
       continue
@@ -137,6 +146,10 @@ function normalizeStoredMode(value: unknown): AiConfig['mode'] {
   return 'readonly'
 }
 
+function isWebSearchEngine(value: unknown): value is AiConfig['webSearchEngine'] {
+  return value === 'bing' || value === 'duckduckgo'
+}
+
 function parseStoredConfirmCommands(value: unknown): string[] {
   if (typeof value !== 'string') return [...DEFAULT_AI_CONFIRM_COMMANDS]
   try {
@@ -179,6 +192,9 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
   const streamRetries =
     input.streamRetries === undefined ? saved.streamRetries : input.streamRetries
   if (!isStreamRetryCount(streamRetries)) throw new Error('自动重试次数无效')
+  const { webEnabled = saved.webEnabled, webSearchEngine = saved.webSearchEngine } = input
+  if (typeof webEnabled !== 'boolean' || !isWebSearchEngine(webSearchEngine))
+    throw new Error('联网设置无效')
   if (
     typeof enabled !== 'boolean' ||
     typeof allowInsecureHttp !== 'boolean' ||
@@ -237,6 +253,8 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
     confirmCommands,
     readOnlyCommands,
     streamRetries,
+    webEnabled,
+    webSearchEngine,
     auth,
     allowInsecureHttp
   }
@@ -259,8 +277,9 @@ export class AiStore {
       .prepare(
         `
       SELECT enabled, protocol, base_url, model, reasoning, mode, confirm_commands, read_only_commands,
-        stream_retries, auth, allow_insecure_http,
-        api_key IS NOT NULL AS has_key, revision FROM ai_config WHERE id=1
+        stream_retries, web_enabled, web_search_engine, auth, allow_insecure_http,
+        api_key IS NOT NULL AS has_key, revision
+      FROM ai_config LEFT JOIN ai_web_config USING (id) WHERE id=1
     `
       )
       .get()
@@ -271,6 +290,7 @@ export class AiStore {
         readOnlyCommands: [...DEFAULT_AI_READ_ONLY_COMMANDS]
       }
     if (!isAiProtocol(row.protocol)) throw new Error('不支持此 AI 接口协议')
+    const engine = isWebSearchEngine(row.web_search_engine) ? row.web_search_engine : undefined
     return {
       protocol: row.protocol,
       enabled: Boolean(row.enabled),
@@ -281,6 +301,8 @@ export class AiStore {
       confirmCommands: parseStoredConfirmCommands(row.confirm_commands),
       readOnlyCommands: storedReadOnlyCommands(row.read_only_commands),
       streamRetries: isStreamRetryCount(row.stream_retries) ? row.stream_retries : 0,
+      webEnabled: row.web_enabled === 1 && engine !== undefined,
+      webSearchEngine: engine ?? DEFAULT_AI_CONFIG.webSearchEngine,
       auth: row.auth as AiConfig['auth'],
       allowInsecureHttp: Boolean(row.allow_insecure_http),
       hasKey: Boolean(row.has_key),
@@ -364,6 +386,15 @@ export class AiStore {
           current.revision + 1,
           Number(input.apiKey === undefined)
         )
+      this.db
+        .prepare(
+          `
+          INSERT INTO ai_web_config (id, web_enabled, web_search_engine) VALUES (1, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            web_enabled=excluded.web_enabled, web_search_engine=excluded.web_search_engine
+        `
+        )
+        .run(Number(config.webEnabled), config.webSearchEngine)
     })
     return this.config()
   }

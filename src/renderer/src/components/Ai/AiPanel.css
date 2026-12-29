@@ -1197,6 +1197,51 @@
     0 0 0 3px color-mix(in srgb, var(--accent-color) 9%, transparent),
     0 4px 26px color-mix(in srgb, var(--accent-color) 10%, transparent);
 }
+.ai-draft-images {
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ai-image-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 6px 8px 0;
+}
+.ai-image-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  background: var(--ai-surface);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 1px var(--ai-edge);
+}
+.ai-image-tile .ant-image,
+.ai-image-tile img {
+  border-radius: inherit;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.ai-image-tile .ant-image:focus-visible {
+  outline: 2px solid var(--accent-color);
+}
+.ai-panel .ai-image-tile button {
+  position: absolute;
+  top: -7px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--content-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--ai-edge);
+  border-radius: 50%;
+  box-shadow: var(--shadow-sm);
+}
 .ai-panel .ai-compose textarea {
   display: block;
   width: 100%;
@@ -1291,7 +1336,7 @@
     background-color var(--motion-fast),
     color var(--motion-fast);
 }
-.ai-panel button.ai-attach-btn:not(:disabled):hover {
+.ai-panel button.ai-attach-btn:not(:disabled):is(:hover, [aria-expanded='true']) {
   background: var(--hover-bg);
   color: var(--accent-color);
 }

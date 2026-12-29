@@ -5,7 +5,7 @@ import type { AiSftpView } from '../../../shared/ai-sftp'
 import type { SSHService } from '../../services/ssh.service'
 import { canTransferAttachment } from '../../services/sftp-transfer'
 import { cleanText, isCredentialPath, redactSecrets } from '../privacy'
-import { listUiTabs } from './terminal'
+import { listUiTabs, lockWebTarget } from './terminal'
 import {
   fail,
   flag,
@@ -27,6 +27,7 @@ interface SftpToolAccess {
 
 async function resolveConnectedTab(
   ctx: ActionContext,
+  service: SftpToolAccess['service'],
   tabIdArg?: unknown
 ): Promise<{ tab: AiTab } | { error: ActionResult }> {
   const tabs = await listUiTabs(ctx)
@@ -45,6 +46,8 @@ async function resolveConnectedTab(
   if (tab.status !== 'connected') {
     return { error: fail(`终端「${cleanText(tab.title)}」尚未连接。`, 'TERMINAL_NOT_READY') }
   }
+  const blocked = lockWebTarget(ctx, tab, service)
+  if (blocked) return { error: blocked }
   return { tab }
 }
 
@@ -74,7 +77,7 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
           limit: integer(1, 200)
         },
         run: async (ctx, args) => {
-          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          const resolved = await resolveConnectedTab(ctx, service, args.tabId)
           if ('error' in resolved) return resolved.error
           const { tab } = resolved
           const home = await service.sftpHome(tab.sessionId)
@@ -109,7 +112,7 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
         },
         required: ['path'],
         run: async (ctx, args) => {
-          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          const resolved = await resolveConnectedTab(ctx, service, args.tabId)
           if ('error' in resolved) return resolved.error
           const { tab } = resolved
           const home = await service.sftpHome(tab.sessionId)
@@ -127,6 +130,7 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
               { forceConfirm: true }
             )
           }
+          await ctx.checkpoint()
           const res = await service.sftpMkdir(tab.sessionId, remotePath)
           if (!res.success) return fail(res.error ?? '创建目录失败。', 'SFTP_ERROR')
           return ok(`已创建远端目录 ${remotePath}`, { tabId: tab.id, path: remotePath })
@@ -143,7 +147,7 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
         },
         required: ['path'],
         run: async (ctx, args) => {
-          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          const resolved = await resolveConnectedTab(ctx, service, args.tabId)
           if ('error' in resolved) return resolved.error
           const { tab } = resolved
           const home = await service.sftpHome(tab.sessionId)
@@ -161,6 +165,7 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
             },
             { forceConfirm: true }
           )
+          await ctx.checkpoint()
           const res = await service.sftpDelete(tab.sessionId, remotePath, isDir)
           if (!res.success) return fail(res.error ?? '删除失败。', 'SFTP_ERROR')
           return ok(`已删除 ${remotePath}`, { tabId: tab.id, path: remotePath })
@@ -184,7 +189,7 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
               'ATTACHMENT_NOT_FOUND'
             )
           }
-          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          const resolved = await resolveConnectedTab(ctx, service, args.tabId)
           if ('error' in resolved) return resolved.error
           const { tab } = resolved
           const home = await service.sftpHome(tab.sessionId)
@@ -250,7 +255,7 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
         },
         required: ['path'],
         run: async (ctx, args) => {
-          const resolved = await resolveConnectedTab(ctx, args.tabId)
+          const resolved = await resolveConnectedTab(ctx, service, args.tabId)
           if ('error' in resolved) return resolved.error
           const { tab } = resolved
           const home = await service.sftpHome(tab.sessionId)

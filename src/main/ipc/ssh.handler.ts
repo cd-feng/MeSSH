@@ -49,16 +49,18 @@ export function registerSSHHandlers(
   // 发送数据到 Shell
   ipcMain.on(
     'ssh:sendData',
-    (event, sessionId: string, data: string, source?: 'input' | 'reply') => {
+    (event, sessionId: string, data: string, source?: 'input' | 'reply', inputId?: string) => {
       if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return
       if (typeof sessionId !== 'string' || typeof data !== 'string' || !data) return
+      if (inputId !== undefined && (typeof inputId !== 'string' || !inputId || inputId.length > 64))
+        return
       // 单向 IPC 没有接收异常的调用方。窗口已经关闭或不属于 SSH 服务时丢弃迟到输入。
       try {
         if (serviceFor(event.sender) !== sshService) return
       } catch {
         return
       }
-      sshService.sendData(sessionId, data, source === 'reply' ? 'reply' : 'input')
+      sshService.sendData(sessionId, data, source === 'reply' ? 'reply' : 'input', inputId)
     }
   )
 

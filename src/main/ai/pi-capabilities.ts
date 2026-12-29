@@ -5,11 +5,10 @@ import { GOOGLE_MODELS } from '@earendil-works/pi-ai/providers/google.models'
 import { GOOGLE_VERTEX_MODELS } from '@earendil-works/pi-ai/providers/google-vertex.models'
 import { MISTRAL_MODELS } from '@earendil-works/pi-ai/providers/mistral.models'
 import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models'
-import { AI_REASONING, type AiReasoning } from '../../shared/ai'
+import { AI_REASONING, type AiModelCapabilities } from '../../shared/ai'
 import type { AiProtocol } from '../../shared/ai-protocol'
 
-interface PiModelCapabilities {
-  levels: AiReasoning[]
+interface PiModelCapabilities extends AiModelCapabilities {
   thinkingLevelMap?: Model<AiProtocol>['thinkingLevelMap']
   compat?: Model<AiProtocol>['compat']
 }
@@ -41,7 +40,7 @@ export function getModelLimits(protocol: AiProtocol, id: string): PiModelLimits 
   return { contextWindow: model.contextWindow, maxTokens: model.maxTokens }
 }
 
-/** 只复制推理相关选项。地址、身份、工具协议等仍由用户的网关配置决定。 */
+/** 只复制输入和推理相关选项。地址、身份、工具协议等仍由用户的网关配置决定。 */
 export function getModelCapabilities(
   protocol: AiProtocol,
   id: string
@@ -53,7 +52,8 @@ export function getModelCapabilities(
   if (!Object.hasOwn(catalog, key)) return
   const model = catalog[key]
   if (model.api !== protocol) return
-  if (!model.reasoning) return { levels: ['default'] }
+  const supportsImages = model.input.includes('image')
+  if (!model.reasoning) return { levels: ['default'], supportsImages }
 
   const map = model.thinkingLevelMap
   const compat = model.compat
@@ -71,7 +71,7 @@ export function getModelCapabilities(
     if (level === 'xhigh' || level === 'max') return typeof value === 'string'
     return value !== null
   })
-  const result: PiModelCapabilities = { levels }
+  const result: PiModelCapabilities = { levels, supportsImages }
   if (map) result.thinkingLevelMap = { ...map }
   if (adaptive) result.compat = { forceAdaptiveThinking: true }
   if (thinkingConfig) result.compat = { thinkingConfig }

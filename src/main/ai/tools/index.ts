@@ -13,6 +13,7 @@ import { ToolRegistry } from './registry'
 import { sessionsTool } from './sessions'
 import { sftpTool } from './sftp'
 import { terminalTool } from './terminal'
+import { webTool } from './web'
 
 export interface AiDesktop {
   notify: (change: StoreChange) => void
@@ -20,7 +21,7 @@ export interface AiDesktop {
   openFiles: () => void
 }
 
-/** 将精简后的 4 组工具（terminal / sessions / sftp / app）注册到统一 ToolRegistry。 */
+/** 工具定义共用注册表，联网权限和页面数据仅在单次任务内有效。 */
 export function desktopTools(
   store: StoreService,
   owner: () => BrowserWindow | null,
@@ -58,6 +59,7 @@ export function desktopTools(
   }
 
   return new ToolRegistry({
+    web: webTool(),
     terminal: terminalTool({
       service: sshService,
       getConnection: (id) => store.getConnectionSummary(id),

@@ -49,13 +49,14 @@ const ai: AiApi = {
   getFilePath: (file) => webUtils.getPathForFile(file),
   selectFiles: () => ipcRenderer.invoke('ai:selectFiles'),
   listModels: (input) => ipcRenderer.invoke('ai:listModels', input),
-  reasoningLevels: (protocol, model) => ipcRenderer.invoke('ai:reasoningLevels', protocol, model),
+  modelCapabilities: (protocol, model) =>
+    ipcRenderer.invoke('ai:modelCapabilities', protocol, model),
   testConfig: (input) => ipcRenderer.invoke('ai:testConfig', input),
   cancelTest: () => ipcRenderer.invoke('ai:cancelTest'),
   onConfigChanged: (cb) => subscribe('ai:configChanged', cb),
   getState: () => ipcRenderer.invoke('ai:getState'),
   start: (input) => ipcRenderer.invoke('ai:start', input),
-  control: (id, command) => ipcRenderer.invoke('ai:control', id, command),
+  control: (id, command, target) => ipcRenderer.invoke('ai:control', id, command, target),
   decide: (input) => ipcRenderer.invoke('ai:decide', input),
   forget: (id) => ipcRenderer.invoke('ai:forget', id),
   forgetAll: () => ipcRenderer.invoke('ai:forgetAll'),
@@ -142,8 +143,12 @@ const api = {
     ): Promise<{ success: boolean; error?: string }> =>
       ipcRenderer.invoke('ssh:openShell', sessionId, cols, rows),
 
-    sendData: (sessionId: string, data: string, source?: 'input' | 'reply'): void =>
-      ipcRenderer.send('ssh:sendData', sessionId, data, source),
+    sendData: (
+      sessionId: string,
+      data: string,
+      source?: 'input' | 'reply',
+      inputId?: string
+    ): void => ipcRenderer.send('ssh:sendData', sessionId, data, source, inputId),
 
     resize: (sessionId: string, cols: number, rows: number): void =>
       ipcRenderer.send('ssh:resize', sessionId, cols, rows),

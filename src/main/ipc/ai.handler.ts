@@ -13,7 +13,8 @@ import type {
   AiDecision,
   AiPrompt,
   AiQuickPatch,
-  AiSelectedFile
+  AiSelectedFile,
+  AiTerminalControl
 } from '../../shared/ai'
 import { isAiProtocol } from '../../shared/ai-protocol'
 import type { StoreService } from '../services/store.service'
@@ -54,7 +55,7 @@ export function registerAiHandlers(
   const registry = desktopTools(store, owner, desktop)
   let prompted: string | undefined
   const runs = new AiRunService({
-    releaseTerminal: (id) => sshService.takeOverTerminal(id),
+    terminals: sshService,
     config: () => store.resolveAiConfig(),
     tools: registry,
     publish: (state) => {
@@ -75,8 +76,6 @@ export function registerAiHandlers(
     deleteConversation: (id) => store.deleteAiConversation(id),
     clearConversations: () => store.clearAiConversations()
   })
-  sshService.onTaskTakeOver((sessionId) => runs.takeOverTerminal(sessionId))
-
   function handle<T extends unknown[]>(channel: string, execute: (...args: T) => unknown): void {
     ipcMain.handle('ai:' + channel, (event, ...args: T) => {
       if (!owns(event, owner)) throw new Error('仅主窗口可以使用助手')
@@ -104,11 +103,12 @@ export function registerAiHandlers(
   }
 
   handle('getConfig', () => store.getAiConfig())
-  handle('reasoningLevels', async (protocol: unknown, model: unknown) => {
+  handle('modelCapabilities', async (protocol: unknown, model: unknown) => {
     if (!isAiProtocol(protocol) || typeof model !== 'string' || !model.trim() || model.length > 256)
       return undefined
     const { getModelCapabilities } = await import('../ai/pi-capabilities')
-    return getModelCapabilities(protocol, model)?.levels
+    const caps = getModelCapabilities(protocol, model)
+    return caps && { levels: caps.levels, supportsImages: caps.supportsImages }
   })
   handle('saveConfig', (input: AiConfigChange) => {
     const before = store.getAiConfig()
@@ -167,7 +167,9 @@ export function registerAiHandlers(
   handle('cancelTest', () => test?.abort())
   handle('getState', () => runs.state())
   handle('start', (input: AiPrompt) => runs.start(input))
-  handle('control', (id: string, command: AiControl) => runs.control(id, command))
+  handle('control', (id: string, command: AiControl, target?: AiTerminalControl) =>
+    runs.control(id, command, target)
+  )
   handle('decide', (input: AiDecision) => runs.decide(input))
   handle('forget', (id: string) => runs.forget(id))
   handle('forgetAll', () => runs.forgetAll())

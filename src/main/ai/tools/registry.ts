@@ -1,6 +1,7 @@
 import { compile } from '@earendil-works/pi-schema'
-import type { AiApproval, AiMode, AiOutcome, AiUiCommand } from '../../../shared/ai'
+import type { AiApproval, AiMode, AiOutcome, AiTab, AiUiCommand } from '../../../shared/ai'
 import type { PiTool } from '../pi-adapter'
+import type { WebSession } from '../web/session'
 import type { TerminalInputStage } from '../../../shared/terminal'
 import { DEFAULT_AI_READ_ONLY_COMMANDS, type ReadOnlyCommand } from '../../../shared/ai-commands'
 
@@ -24,6 +25,10 @@ export interface AiAttachmentRecord {
 
 export interface ActionContext {
   mode: AiMode
+  web?: WebSession
+  /** 使用过不可信网页资料的对话，不能仅凭模型输出批准写操作。 */
+  webContext?: boolean
+  bindWebTarget?: (tab: Pick<AiTab, 'id' | 'sessionId'>) => void
   confirmCommands: readonly string[]
   readOnlyCommands: readonly ReadOnlyCommand[]
   signal: AbortSignal
@@ -40,7 +45,9 @@ export interface ActionContext {
   ) => Promise<string[]>
   progress: (summary: string, target?: string) => void
   trackTerminal: (sessionId?: string, tabId?: string, label?: string) => void
-  setInterrupt: (action?: () => boolean) => void
+  controlsTerminal: (tab: AiTab) => boolean
+  /** 必须同步完成首次写入或挂接人工提示，失败时回滚本次新取得的控制权。 */
+  useTerminal: <T>(tab: AiTab, label: string, send: () => T, waiting?: boolean) => T | undefined
   setTerminalInput: (stage?: TerminalInputStage) => void
   resolveAttachment?: (id: string) => AiAttachmentRecord | undefined
   ui: (command: AiUiCommand, timeoutMs?: number) => Promise<unknown>

@@ -43,6 +43,8 @@ export interface AiConfig {
   confirmCommands: string[]
   readOnlyCommands: ReadOnlyCommand[]
   streamRetries: number
+  webEnabled: boolean
+  webSearchEngine: 'bing' | 'duckduckgo'
   auth: 'none' | 'key'
   allowInsecureHttp: boolean
 }
@@ -69,6 +71,8 @@ export const DEFAULT_AI_CONFIG: AiConfigView = {
   confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS],
   readOnlyCommands: [...DEFAULT_AI_READ_ONLY_COMMANDS],
   streamRetries: DEFAULT_STREAM_RETRIES,
+  webEnabled: false,
+  webSearchEngine: 'bing',
   allowInsecureHttp: false,
   hasKey: false,
   revision: 0
@@ -101,10 +105,18 @@ export interface AiQuickPatch {
   mode?: AiMode
 }
 
+export interface AiModelCapabilities {
+  levels: AiReasoning[]
+  supportsImages: boolean
+}
+
 interface AiSettingsAPI {
   getConfig: () => Promise<AiConfigView>
   saveConfig: (input: AiConfigChange) => Promise<AiConfigView>
-  reasoningLevels: (protocol: AiProtocol, model: string) => Promise<AiReasoning[] | undefined>
+  modelCapabilities: (
+    protocol: AiProtocol,
+    model: string
+  ) => Promise<AiModelCapabilities | undefined>
   listModels: (input?: AiConfigChange) => Promise<string[]>
   testConfig: (input: AiConfigChange) => Promise<AiTestResult>
   cancelTest: () => Promise<void>
@@ -136,12 +148,24 @@ export interface AiAttachmentView {
   size: number
 }
 
+export const MAX_AI_IMAGES = 4
+export const MAX_AI_IMAGE_BYTES = 4 * 1024 * 1024
+export const AI_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
+
+/** 仅用于本次模型请求，不是供 SFTP 上传的本地文件。 */
+export interface AiImageInput {
+  mimeType: (typeof AI_IMAGE_TYPES)[number]
+  /** 不含 data URL 前缀的 Base64。 */
+  data: string
+}
+
 export interface AiMessage {
   kind: 'message'
   id: string
   role: 'user' | 'assistant' | 'notice' | 'thinking'
   text: string
   attachments?: AiAttachmentView[]
+  imageCount?: number
   at: number
 }
 
@@ -176,6 +200,14 @@ export interface AiApproval {
   expiresAt: number
 }
 
+/** 只在任务运行期间广播。重连保留标签 ID，但不能继承旧 SSH 会话的控制权。 */
+export interface AiTerminalControl {
+  tabId: string
+  sessionId: string
+  /** 仅在有明确的前台命令可以中断时存在。 */
+  commandRef?: string
+}
+
 export interface AiRun {
   id: string
   conversationId: string
@@ -184,12 +216,12 @@ export interface AiRun {
   /** 仅本次运行中正在输出的思考片段自动展开，历史记录不保存展开状态。 */
   thinkingId?: string
   retry?: { attempt: number; limit: number }
-  terminalInput?: { sessionId: string; stage: TerminalInputStage }
+  terminalControls?: AiTerminalControl[]
+  terminalInput?: { sessionId: string; stage: TerminalInputStage; inputId?: string }
   target?: string
   approval?: AiApproval
   activity?: string
   tabId?: string
-  canInterrupt?: boolean
 }
 
 export interface AiState {
@@ -206,6 +238,7 @@ export interface AiPrompt {
   tabSessionId?: string
   connectionId?: string
   attachments?: AiAttachmentInput[]
+  images?: AiImageInput[]
 }
 
 export interface AiDecision {
@@ -215,7 +248,13 @@ export interface AiDecision {
   selected?: string[]
 }
 
-export type AiControl = 'pause' | 'resume' | 'cancel' | 'takeOver' | 'interrupt'
+export type AiControl =
+  | 'pause'
+  | 'resume'
+  | 'cancel'
+  | 'takeOver'
+  | 'interrupt'
+  | 'interruptAndTakeOver'
 export interface AiTab {
   id: string
   connectionId: string
@@ -267,7 +306,7 @@ export interface AiApi extends AiSettingsAPI {
   selectFiles: () => Promise<AiSelectedFile[]>
   getState: () => Promise<AiState>
   start: (input: AiPrompt) => Promise<string>
-  control: (runId: string, command: AiControl) => Promise<void>
+  control: (runId: string, command: AiControl, target?: AiTerminalControl) => Promise<void>
   decide: (input: AiDecision) => Promise<void>
   forget: (id: string) => Promise<void>
   forgetAll: () => Promise<void>

@@ -13,9 +13,12 @@ import {
 import { useTerminalStore, type TabStatus } from '../../stores/terminalStore'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useNetworkStore, formatSpeed } from '../../stores/networkStore'
+import { useAiStore } from '../../stores/aiStore'
+import { Sparkle } from '../Ai/AiButton'
 import { TerminalView } from '../Terminal/TerminalView'
 import { TerminalErrorBoundary } from '../Terminal/TerminalErrorBoundary'
 import { GpuStatusIndicator } from '../Terminal/GpuStatus'
+import { getTerminalControl } from '../Terminal/terminal-ownership'
 import { getTerminalShortcutAction } from '../Terminal/terminal-shortcuts'
 import { closeTerminalTab } from '../Terminal/terminal-tab-actions'
 import './MainContent.css'
@@ -24,6 +27,23 @@ interface MainContentProps {
   onNewConnection: () => void
   onConnect: (id: string) => void
   onOpenManager: () => void
+}
+
+function TabIcon({
+  tab
+}: {
+  tab: { id: string; sessionId: string; status: TabStatus }
+}): JSX.Element {
+  const controlled = useAiStore(
+    ({ state }) =>
+      tab.status === 'connected' && !!getTerminalControl(state.run, tab.id, tab.sessionId)
+  )
+  if (!controlled) return <CodeOutlined className="tab-icon" />
+  return (
+    <span className="tab-icon tab-ai-sparkle" role="img" aria-label="AI 控制中" title="AI 控制中">
+      <Sparkle size={14} />
+    </span>
+  )
 }
 
 // 网速更新不应让所有终端和文件面板每秒重新渲染。
@@ -246,7 +266,7 @@ export function MainContent({
               onDrop={(event) => handleTabDrop(event, tab.id)}
               onDragEnd={handleTabDragEnd}
             >
-              <CodeOutlined className="tab-icon" />
+              <TabIcon tab={tab} />
               <span className="tab-title">{tab.title}</span>
               <button
                 className="tab-close"

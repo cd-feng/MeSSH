@@ -77,12 +77,12 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
     let current = true
     const timer = setTimeout(() => {
       void window.api.ai
-        .reasoningLevels(selected, model)
-        .then((levels) => {
-          if (current && levels)
+        .modelCapabilities(selected, model)
+        .then((caps) => {
+          if (current && caps)
             onChange((latest) =>
               latest?.value.protocol === selected && latest.value.model === model
-                ? { ...latest, levels }
+                ? { ...latest, levels: caps.levels }
                 : latest
             )
         })
@@ -149,6 +149,8 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
       !(
         'enabled' in patch ||
         'mode' in patch ||
+        'webEnabled' in patch ||
+        'webSearchEngine' in patch ||
         'confirmCommands' in patch ||
         'readOnlyCommands' in patch ||
         'streamRetries' in patch
@@ -410,6 +412,33 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
           />
           <span>次。断流时自动重试，可设为 0–{MAX_STREAM_RETRIES} 次，0 表示关闭。</span>
         </div>
+        <div className="ai-settings-line">
+          <label htmlFor="settings-ai-web">允许联网</label>
+          <Switch
+            id="settings-ai-web"
+            aria-label="允许联网"
+            aria-describedby="settings-ai-web-hint"
+            checked={value.webEnabled}
+            disabled={!!pending}
+            onChange={(webEnabled) => update({ webEnabled })}
+          />
+          <label htmlFor="settings-ai-search-engine">搜索网站</label>
+          <Select<AiConfigChange['webSearchEngine']>
+            id="settings-ai-search-engine"
+            aria-label="搜索网站"
+            virtual={false}
+            value={value.webSearchEngine}
+            disabled={!value.webEnabled || !!pending}
+            options={[
+              { value: 'bing', label: 'Bing' },
+              { value: 'duckduckgo', label: 'DuckDuckGo' }
+            ]}
+            onChange={(webSearchEngine) => update({ webSearchEngine })}
+          />
+        </div>
+        <p className="ai-settings-hint" id="settings-ai-web-hint">
+          开启后，助手按系统代理设置自动搜索、访问网页，不再逐次确认。搜索词发给所选搜索网站，结果和正文发给当前模型。
+        </p>
         <div className="ai-settings-line ai-settings-commands">
           <label htmlFor="settings-ai-read-only">只读命令</label>
           <Select<ReadOnlyCommand[], (typeof queryOptions)[number]>

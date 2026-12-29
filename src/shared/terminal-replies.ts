@@ -21,13 +21,29 @@ export function isTerminalReply(data: string): boolean {
   )
 }
 
+// 检测等待状态时必须命中行尾；后续读屏时，提示后可能已附上远端回显的人工应答。
+const credential =
+  /(?:\b(?:password|passphrase|passcode|pin|otp|verification code|authentication code|security code|one[- ]time (?:code|password)|access token|api key|secret key|mot de passe|passwort|contraseña|senha)\b|密码|密碼|口令|动态码|验证码|驗證碼|密码短语|密钥短语|パスワード|パスフレーズ|비밀번호|пароль)[^\n:：]{0,256}[:：?？]/iu
+const confirmation = /(?:\[(?:y\/n|yes\/no|是\/否)\]|\((?:y\/n|yes\/no|是\/否)\))[ \t]*[:：?？]?/iu
+const enter = /(?:press\s+(?:the\s+)?(?:enter|return)\b|按(?:下)?回车|按(?:下)?回車)[^\n]{0,48}/iu
+const question = /(?:请输入|請輸入|please enter\b|^enter\b)[^\n:：]{0,96}[:：]/iu
+const inputPrompt = [credential, confirmation, enter, question]
+  .map((pattern) => pattern.source)
+  .join('|')
+const sensitiveEnd = new RegExp(`${credential.source}$`, 'iu')
+const promptEnd = new RegExp(`(?:${inputPrompt})$`, 'iu')
+const echoedAnswer = new RegExp(`(?:${inputPrompt})[^\\n]*`, 'gimu')
+
+/** 只过滤工具分享的副本，不改变本地终端画面，也不记录用户实际输入。 */
+export function maskTerminalAnswers(text: string): string {
+  return text.replace(echoedAnswer, '[已隐藏终端应答]')
+}
+
 /** 仅检查光标所在逻辑行的末尾。命中时应停止自动输入和内容分享，不能据此判定其它输出安全。 */
 export function isSensitivePrompt(text: string): boolean {
   const tail = text.slice(-512).trimEnd()
   const line = tail.slice(tail.lastIndexOf('\n') + 1)
-  return /(?:\b(?:password|passphrase|passcode|pin|otp|verification code|authentication code|security code|one[- ]time (?:code|password)|access token|api key|secret key|mot de passe|passwort|contraseña|senha)\b|密码|密碼|口令|动态码|验证码|驗證碼|密码短语|密钥短语|パスワード|パスフレーズ|비밀번호|пароль)[^\n:：]{0,256}[:：?？]$/iu.test(
-    line
-  )
+  return sensitiveEnd.test(line)
 }
 
 /** 只匹配明确要求用户作答的行尾，避免把普通日志中的问号或冒号当成输入。 */
@@ -36,12 +52,5 @@ export function isTerminalInputPrompt(text: string): boolean {
     .slice(text.lastIndexOf('\n') + 1)
     .slice(-512)
     .trimEnd()
-  return (
-    isSensitivePrompt(line) ||
-    /(?:\[(?:y\/n|yes\/no|是\/否)\]|\((?:y\/n|yes\/no|是\/否)\))\s*[:：?？]?$/i.test(line) ||
-    /(?:press\s+(?:the\s+)?(?:enter|return)\b|按(?:下)?回车|按(?:下)?回車)[^\n]{0,48}$/iu.test(
-      line
-    ) ||
-    /(?:请输入|請輸入|please enter\b|^enter\b)[^\n:：]{0,96}[:：]$/iu.test(line)
-  )
+  return promptEnd.test(line)
 }

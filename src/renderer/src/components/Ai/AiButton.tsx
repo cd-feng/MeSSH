@@ -72,7 +72,9 @@ export function TerminalAiButton({
 export function AiButton(): JSX.Element {
   const open = useAiStore((s) => s.open)
   const phase = useAiStore((s) => s.state.run?.phase)
-  const waiting = useAiStore((s) => s.state.run?.terminalInput?.stage === 'waiting')
+  const waiting = useAiStore(
+    (s) => s.state.run?.phase === 'working' && s.state.run.terminalInput?.stage === 'waiting'
+  )
   const show = useAiStore((s) => s.show)
   const status = waiting
     ? '等待终端输入'

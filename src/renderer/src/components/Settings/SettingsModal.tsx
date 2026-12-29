@@ -56,7 +56,7 @@ const SECTIONS: SectionMeta[] = [
     description: '超时与保活',
     icon: <SafetyCertificateOutlined />
   },
-  { id: 'ai', label: 'AI 助手', description: '模型、重试与命令权限', icon: <ApiOutlined /> },
+  { id: 'ai', label: 'AI 助手', description: '模型、联网与命令权限', icon: <ApiOutlined /> },
   { id: 'about', label: '关于', description: '版本与生效说明', icon: <InfoCircleOutlined /> }
 ]
 

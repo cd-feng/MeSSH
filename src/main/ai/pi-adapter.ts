@@ -7,7 +7,7 @@ import type {
   Message,
   Model
 } from '@earendil-works/pi-ai'
-import { DEFAULT_STREAM_RETRIES, isStreamRetryCount } from '../../shared/ai'
+import { DEFAULT_STREAM_RETRIES, isStreamRetryCount, type AiImageInput } from '../../shared/ai'
 import { aiEndpoint, DEFAULT_PROTOCOL, type AiProtocol } from '../../shared/ai-protocol'
 import {
   authHeaders,
@@ -46,6 +46,7 @@ interface PiRunOptions {
   config: PiConfig
   systemPrompt: string
   prompt: string
+  images?: AiImageInput[]
   history?: PiHistoryEntry[]
   tools?: PiTool[]
   onText?: (delta: string) => void
@@ -81,6 +82,8 @@ const messages = {
   AUTH: 'AI 认证失败，请检查 API Key 和模型权限',
   RATE_LIMIT: '模型服务限流，请稍后再试',
   REASONING: '模型不支持所选推理等级，请改用跟随模型',
+  VISION: '当前模型不支持图片，请切换到支持图片输入的模型',
+  IMAGE_REQUEST: '模型服务拒绝了含图片的请求，请检查模型是否支持图片，或减少图片数量和大小',
   TOOLS: '工具调用无效或不受支持，已停止执行',
   LIMIT: '本次任务达到调用上限，已停止执行',
   RESPONSE: '模型未返回完整的流式响应，请检查接口协议',
@@ -141,12 +144,24 @@ function redact(text: string, secret?: string): string {
 }
 
 /** Pi 与各 SDK 的消息、工具层级不同。保留平台对象（含 AbortSignal）和 schema 不变。 */
-function preparePayload(payload: unknown, secret?: string): unknown {
+function preparePayload(payload: unknown, secret?: string, images?: AiImageInput[]): unknown {
+  if (!secret) return payload
   const visit = (value: unknown, field: string, content: boolean): unknown => {
-    if (typeof value === 'string')
-      return content && !['role', 'type', 'name', 'id', 'toolCallId', 'call_id'].includes(field)
-        ? redact(value, secret)
-        : value
+    if (typeof value === 'string') {
+      if (!content || ['role', 'type', 'name', 'id', 'toolCallId', 'call_id'].includes(field))
+        return value
+      // 兼容网关可能使用很短的密钥。只跳过与本次图片完全匹配的二进制字段，避免破坏 Base64。
+      if (
+        images &&
+        ['data', 'url', 'image_url', 'imageUrl', 'mimeType', 'media_type'].includes(field) &&
+        images.some(
+          ({ data, mimeType }) =>
+            value === data || value === mimeType || value === `data:${mimeType};base64,${data}`
+        )
+      )
+        return value
+      return redact(value, secret)
+    }
     if (!value || typeof value !== 'object') return value
     if (Array.isArray(value)) {
       return value.map((item) => visit(item, '', content))
@@ -200,7 +215,7 @@ function textStream(
 
 const providerId = 'messh-gateway'
 
-async function makeModel(config: PiConfig): Promise<Model<AiProtocol>> {
+async function makeModel(config: PiConfig, withImages: boolean): Promise<Model<AiProtocol>> {
   if (!config.model.trim()) throw new PiError('CONFIG')
   const level = config.reasoning ?? 'default'
   const api = config.protocol ?? DEFAULT_PROTOCOL
@@ -211,6 +226,7 @@ async function makeModel(config: PiConfig): Promise<Model<AiProtocol>> {
   const { getModelCapabilities, getModelLimits } = await import('./pi-capabilities')
   const known = getModelCapabilities(api, id)
   const limits = getModelLimits(api, id)
+  if (withImages && known?.supportsImages === false) throw new PiError('VISION')
   if (known && !known.levels.includes(level)) throw new PiError('REASONING')
   return {
     id,
@@ -218,7 +234,8 @@ async function makeModel(config: PiConfig): Promise<Model<AiProtocol>> {
     api,
     provider: providerId,
     baseUrl,
-    input: ['text'],
+    // 未登记的兼容模型按本次输入声明能力，否则 Pi 会把图片替换为占位文字。
+    input: withImages ? ['text', 'image'] : ['text'],
     contextWindow: limits?.contextWindow ?? 1_000_000,
     maxTokens: limits?.maxTokens ?? 32_768,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -353,7 +370,16 @@ async function readAttempt(
       if (signal.aborted) throw new PiError('ABORTED')
       if (idle.signal.aborted) throw new PiError('TIMEOUT')
       timer?.refresh()
-      if (part.type === 'error') throw streamFailure(status, part.error.errorMessage)
+      if (part.type === 'error') {
+        const issue = streamFailure(status, part.error.errorMessage)
+        if (
+          options.images?.length &&
+          issue.code === 'REQUEST' &&
+          [400, 413, 415, 422].includes(status ?? 0)
+        )
+          throw new PiError('IMAGE_REQUEST')
+        throw issue
+      }
       if (part.type === 'done') {
         if (part.reason === 'length') throw new PiError('RESPONSE')
         write('', true)
@@ -395,7 +421,7 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   const { tools = [], maxTurns = 100, maxToolCalls = 200 } = options
   const limit = config.streamRetries ?? DEFAULT_STREAM_RETRIES
   if (!isStreamRetryCount(limit)) throw new PiError('CONFIG')
-  const model = await makeModel(config)
+  const model = await makeModel(config, !!options.images?.length)
   const [{ Agent }, { createModels, createProvider }, { createAssistantMessageEventStream }, api] =
     await Promise.all([
       import('@earendil-works/pi-agent-core'),
@@ -463,7 +489,7 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
           cacheRetention: 'none',
           // 旧版 Claude 默认的 medium 与 high 都可能被 8192 上限截为 7168。
           thinkingBudgets: model.api === 'anthropic-messages' ? { medium: 4096 } : undefined,
-          onPayload: (payload) => preparePayload(payload, config.apiKey),
+          onPayload: (payload) => preparePayload(payload, config.apiKey, options.images),
           fetch: send
         })
       // 只重试当前模型轮次，保留前面已经执行的工具结果。界面实时接收增量，
@@ -528,8 +554,15 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   })
   options.signal?.addEventListener('abort', abort, { once: true })
   try {
-    // 显式传字符串 content，兼容仅支持纯文本消息的 Chat Completions 网关。
-    await agent.prompt({ role: 'user', content: options.prompt, timestamp: Date.now() })
+    if (options.images?.length) {
+      await agent.prompt(
+        options.prompt,
+        options.images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data }))
+      )
+    } else {
+      // 显式传字符串 content，兼容仅支持纯文本消息的 Chat Completions 网关。
+      await agent.prompt({ role: 'user', content: options.prompt, timestamp: Date.now() })
+    }
     if (options.signal?.aborted) throw new PiError('ABORTED')
     if (failure) throw failure
     const last = agent.state.messages.at(-1)

@@ -36,6 +36,8 @@ import { registerSftpDock } from '../Sftp/ai-sftp'
 import { useAiStore } from '../../stores/aiStore'
 import { TerminalAiButton } from '../Ai/AiButton'
 import { SFTP_PANEL_DEFAULT_WIDTH, clampSftpPanelWidth } from '../Sftp/sftp-panel-geometry'
+import { AiTerminalControlOverlay } from './AiTerminalControl'
+import { isTerminalAnswerText, TerminalOwnership } from './terminal-ownership'
 import { getTerminalShortcutAction } from './terminal-shortcuts'
 import { pasteTerminalText } from './terminal-paste'
 import { createTerminalOptions } from './terminal-options'
@@ -43,7 +45,6 @@ import { applyTerminalTypography } from './terminal-typography'
 import { createTerminalWriteQueue, type TerminalWriteQueue } from './terminal-write-queue'
 import { useTerminalGpu } from './use-terminal-gpu'
 import { registerTerminalUi } from './terminal-observer'
-import { isTerminalReply } from '../../../../shared/terminal-replies'
 import '@xterm/xterm/css/xterm.css'
 import './TerminalView.css'
 
@@ -100,6 +101,9 @@ export function TerminalView({
   const currentSessionIdRef = useRef(sessionId)
   const pasteGenerationRef = useRef(0)
   const pastingRef = useRef(false)
+  const ownershipRef = useRef(new TerminalOwnership())
+  const lastBlockedRef = useRef(-Infinity)
+  const [blockedPulse, setBlockedPulse] = useState(0)
   const initializedRef = useRef(false)
   const hasBoundSessionRef = useRef(false)
   const isReconnectingRef = useRef(false)
@@ -125,6 +129,30 @@ export function TerminalView({
   const isSftpResizingRef = useRef(false)
   const sftpStartXRef = useRef(0)
   const sftpStartWidthRef = useRef(0)
+
+  const notifyBlocked = useCallback((): void => {
+    const now = performance.now()
+    if (now - lastBlockedRef.current < 600) return
+    lastBlockedRef.current = now
+    setBlockedPulse((pulse) => pulse + 1)
+  }, [])
+
+  const syncOwnership = useCallback((): TerminalOwnership => {
+    const ownership = ownershipRef.current
+    const changed = ownership.update(
+      useAiStore.getState().state.run,
+      tabId,
+      currentSessionIdRef.current
+    )
+    if (changed) pasteGenerationRef.current++
+    // disableStdin 会连查询应答一起关闭。只禁用 DOM 编辑，并丢弃上个输入阶段残留的 IME 文本。
+    const textarea = xtermRef.current?.textarea
+    if (textarea && (changed || textarea.readOnly !== ownership.blocked)) {
+      textarea.readOnly = ownership.blocked
+      textarea.value = ''
+    }
+    return ownership
+  }, [tabId])
 
   const writeTerminalData = useCallback((data: string): void => {
     terminalWriteQueueRef.current?.write(data)
@@ -253,38 +281,53 @@ export function TerminalView({
   }, [])
 
   const pasteFromClipboard = useCallback(
-    async (nativeText?: string): Promise<void> => {
+    async (clipboardData?: DataTransfer | null): Promise<void> => {
       const terminal = xtermRef.current
       if (!terminal) return
+      const { blocked, controlled } = syncOwnership()
+      if (blocked) return notifyBlocked()
       const originalId = currentSessionIdRef.current
       const generation = ++pasteGenerationRef.current
       try {
         const result = await pasteTerminalText({
-          read: async () => nativeText ?? (window.api?.clipboard ?? navigator.clipboard).readText(),
+          read: async () =>
+            clipboardData?.getData('text/plain') ??
+            (window.api?.clipboard ?? navigator.clipboard).readText(),
           isCurrent: () => {
             const state = useTerminalStore.getState()
             const tab = state.tabs.find((item) => item.id === tabId)
-            return (
-              generation === pasteGenerationRef.current &&
-              terminal === xtermRef.current &&
-              state.activeTabId === tabId &&
-              tab?.sessionId === originalId &&
-              tab.status === 'connected' &&
-              document.hasFocus()
+            if (
+              terminal !== xtermRef.current ||
+              state.activeTabId !== tabId ||
+              tab?.sessionId !== originalId ||
+              tab.status !== 'connected' ||
+              !document.hasFocus()
             )
+              return false
+            if (syncOwnership().blocked) {
+              notifyBlocked()
+              return false
+            }
+            return generation === pasteGenerationRef.current
           },
-          confirm: confirmMultiLinePaste,
-          paste: (text) => pasteIntoTerminal(terminal, text)
+          confirm: controlled ? async () => false : confirmMultiLinePaste,
+          paste: (text) => {
+            if (controlled && !isTerminalAnswerText(text)) return notifyBlocked()
+            pasteIntoTerminal(terminal, text)
+          }
         })
         if (result === 'too-large') message.warning('单次粘贴限制为 1 MiB，请分段粘贴')
         if (result === 'empty') message.info('剪贴板为空')
-        if (result === 'cancelled') message.info('已取消粘贴')
+        if (result === 'cancelled') {
+          if (controlled) notifyBlocked()
+          else message.info('已取消粘贴')
+        }
       } catch (error) {
         console.error('粘贴失败:', error)
         message.error('粘贴失败，请检查剪贴板权限')
       }
     },
-    [confirmMultiLinePaste, message, pasteIntoTerminal, tabId]
+    [confirmMultiLinePaste, message, notifyBlocked, pasteIntoTerminal, syncOwnership, tabId]
   )
 
   const selectAll = useCallback((): void => {
@@ -420,7 +463,8 @@ export function TerminalView({
 
   useEffect(() => {
     currentSessionIdRef.current = sessionId
-  }, [sessionId])
+    syncOwnership()
+  }, [sessionId, syncOwnership])
 
   useEffect(() => {
     if (!terminalRef.current || initializedRef.current) return
@@ -453,25 +497,50 @@ export function TerminalView({
     const onPaste = (event: ClipboardEvent): void => {
       event.preventDefault()
       event.stopPropagation()
-      void pasteFromClipboard(event.clipboardData?.getData('text/plain'))
+      void pasteFromClipboard(event.clipboardData)
+    }
+    const onTextInput = (event: Event): void => {
+      const ownership = syncOwnership()
+      if (!ownership.controlled) return
+      const data =
+        event instanceof InputEvent || event instanceof CompositionEvent ? event.data : null
+      if (!ownership.blocked && (!data || isTerminalAnswerText(data))) return
+      if (terminal.textarea) terminal.textarea.value = ''
+      // xterm 会延迟读取组合文本；仍让它收到结束事件，以便退出切换权限前的组合状态。
+      if (event.type !== 'compositionend') {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+      notifyBlocked()
     }
     container.addEventListener('paste', onPaste, true)
+    container.addEventListener('beforeinput', onTextInput, true)
+    container.addEventListener('input', onTextInput, true)
+    container.addEventListener('compositionend', onTextInput, true)
     terminalWriteQueueRef.current = createTerminalWriteQueue(
       (data, done) => terminal.write(data, done),
       (owner, generation, seq) => window.api?.ssh.ackOutput(owner, generation, seq)
     )
 
-    // xterm 的查询应答也走 onData。用户按键或粘贴即使碰巧符合应答格式仍优先接管。
+    // 键盘和粘贴有明确来源；IME、SGR 鼠标报告和协议应答也会经过 onData。
     let keyboardInput: string | undefined
     const keySubscription = terminal.onKey(({ key }) => {
       keyboardInput = key
     })
     terminal.onData((data) => {
-      useNetworkStore.getState().addTx(utf8ByteLength(data))
-      const reply = !pastingRef.current && keyboardInput !== data && isTerminalReply(data)
-      if (!reply) pasteGenerationRef.current++
+      const ownership = syncOwnership()
+      const write = ownership.accept(data, pastingRef.current || keyboardInput === data)
       keyboardInput = undefined
-      window.api?.ssh.sendData(currentSessionIdRef.current, data, reply ? 'reply' : 'input')
+      if (write?.source !== 'reply') pasteGenerationRef.current++
+      if (!write) return notifyBlocked()
+      if (write.inputId && ownership.blocked) syncOwnership()
+      useNetworkStore.getState().addTx(utf8ByteLength(data))
+      const session = currentSessionIdRef.current
+      if (write.inputId) window.api?.ssh.sendData(session, data, 'input', write.inputId)
+      else window.api?.ssh.sendData(session, data, write.source)
+    })
+    terminal.onBinary(() => {
+      if (syncOwnership().controlled) notifyBlocked()
     })
 
     terminal.onResize(({ cols, rows }) => {
@@ -550,14 +619,11 @@ export function TerminalView({
           void pasteFromClipboard()
           return false
         }
-        // Ctrl+C：如果有选中则复制，否则发送 SIGINT
-        if (event.ctrlKey && key === 'c' && !shiftPressed) {
-          if (terminal.hasSelection()) {
-            event.preventDefault()
-            void copySelection()
-            return false
-          }
-          return true // 放行给 xterm，发送 SIGINT
+        // 没有选区时 Ctrl+C 仍需经过和普通按键相同的占用检查。
+        if (event.ctrlKey && key === 'c' && !shiftPressed && terminal.hasSelection()) {
+          event.preventDefault()
+          void copySelection()
+          return false
         }
         // Windows 的 Ctrl+V：默认在很多现代终端中也是粘贴，为了兼容性我们可以在没有 shift 时也作为粘贴
         // 但为了保留终端原生的 Ctrl+V (如 vim 的 visual block)，我们只在没选中时且没有开启特定设置时处理
@@ -568,6 +634,16 @@ export function TerminalView({
           return false
         }
         // Ctrl+A 默认放行给 xterm，作为跳到行首
+      }
+
+      // 在 xterm 清除选区或滚回底部之前拦截，保留本地翻页和系统快捷键。
+      if (syncOwnership().blocked) {
+        if (shiftPressed && (key === 'pageup' || key === 'pagedown')) return true
+        if (['shift', 'control', 'alt', 'meta', 'capslock', 'altgraph'].includes(key)) return true
+        if (event.ctrlKey && key === 'tab') return false
+        event.preventDefault()
+        notifyBlocked()
+        return false
       }
 
       // 防止浏览器默认的快捷键刷新页面 (例如生产环境中可能会漏掉)
@@ -585,6 +661,11 @@ export function TerminalView({
     })
 
     xtermRef.current = terminal
+    syncOwnership()
+    // 同步观察每一次占用变化；即使读剪贴板期间完成了加锁和解锁，旧粘贴也必须作废。
+    const unsubscribeOwnership = useAiStore.subscribe((state, previous) => {
+      if (state.state.run !== previous.state.run) syncOwnership()
+    })
     fitAddonRef.current = fitAddon
     searchAddonRef.current = searchAddon
     initializedRef.current = true
@@ -593,7 +674,11 @@ export function TerminalView({
     applyFit()
 
     return () => {
+      unsubscribeOwnership()
       container.removeEventListener('paste', onPaste, true)
+      container.removeEventListener('beforeinput', onTextInput, true)
+      container.removeEventListener('input', onTextInput, true)
+      container.removeEventListener('compositionend', onTextInput, true)
       cancelScheduledFit()
       releaseGpuRenderer()
       terminalWriteQueueRef.current?.dispose()
@@ -610,6 +695,7 @@ export function TerminalView({
     }
   }, [
     copySelection,
+    notifyBlocked,
     onRequestClose,
     onRequestNewTab,
     openSearch,
@@ -619,6 +705,7 @@ export function TerminalView({
     applyFit,
     selectAll,
     syncGpuRenderer,
+    syncOwnership,
     tabId
   ])
 
@@ -962,6 +1049,14 @@ export function TerminalView({
         menu={{ items: contextMenuItems, onClick: handleContextMenuClick }}
       >
         <div className="terminal-container-wrapper">
+          {active && status === 'connected' && (
+            <AiTerminalControlOverlay
+              tabId={tabId}
+              sessionId={sessionId}
+              searchOpen={searchOpen}
+              blockedPulse={blockedPulse}
+            />
+          )}
           {active && !searchOpen && (
             <div className="terminal-toolbar">
               <Tooltip title="搜索终端内容" placement="left">

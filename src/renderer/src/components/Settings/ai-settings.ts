@@ -33,6 +33,8 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
     confirmCommands,
     readOnlyCommands,
     streamRetries,
+    webEnabled,
+    webSearchEngine,
     allowInsecureHttp,
     revision
   } = saved
@@ -49,6 +51,8 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
       confirmCommands: [...confirmCommands],
       readOnlyCommands: [...readOnlyCommands],
       streamRetries,
+      webEnabled,
+      webSearchEngine,
       allowInsecureHttp,
       revision
     }
@@ -99,6 +103,8 @@ export function aiChanged({ saved, value }: AiDraft): boolean {
     'reasoning',
     'mode',
     'streamRetries',
+    'webEnabled',
+    'webSearchEngine',
     'auth',
     'allowInsecureHttp'
   ]

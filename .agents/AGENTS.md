@@ -37,7 +37,7 @@
 
 - `main`、`manager`、`editor`、`files` 共用渲染入口 `App.tsx`。新增接口时同步检查共享类型、主进程处理器、preload 白名单和 `index.d.ts`。
 - 新增敏感请求时，主进程必须校验来源窗口和主框架。剪贴板、GPU 状态和 AI 任务控制只对主窗口主框架开放。每个订阅返回独立的取消函数，禁止使用 `removeAllListeners`。
-- 阻止页面自行导航。仅允许通过 `shell.openExternal` 打开 HTTP 和 HTTPS 链接。正常关窗和退出使用 `exit-confirmation.ts` 统一确认，默认取消，确认后只清理一次。
+- 阻止页面自行导航。仅允许通过 `shell.openExternal` 打开 HTTP 和 HTTPS 外链。Vite 开发入口的同页刷新不是外链，有已连接会话时阻止刷新。正常关窗和退出使用 `exit-confirmation.ts` 统一确认，默认取消，确认后只清理一次。
 
 ### 登录与本地数据
 
@@ -59,6 +59,7 @@
 ### 渲染与主题
 
 - React 19 与 Ant Design 5 搭配使用时，保留入口的 `@ant-design/v5-patch-for-react-19`。需要关闭后销毁内容的弹窗使用 `destroyOnHidden`。
+- 新增渲染依赖或子入口时，用旧版预打包缓存运行 `npm run dev` 并打开终端，确认没有外部浏览器弹出和重复 React 实例。生产构建不能覆盖 Vite 重新预打包时的刷新路径。
 - 仅活动且可见的终端持有 WebGL2 上下文。捕获 `WebglAddon` 构造和挂载异常，失败时回退 DOM。结合主进程加速状态、终端画布首帧和实际后端判断 GPU 状态，IPC 不传硬件型号或驱动信息。
 - `allowProposedApi` 仅用于 Unicode 11。插件加载失败时保留内置宽度规则，由 `TerminalErrorBoundary` 隔离单个标签的初始化异常。
 - 组件颜色使用 `theme.css` 的语义变量，Windows 关闭按钮红色 `#e81123` 除外。同步更新 `theme-palettes.ts` 中的 Ant Design 和 xterm 色板。保持 `getTerminalTheme` 引用稳定、背景透明。
@@ -68,8 +69,10 @@
 ### AI 助手
 
 - 协议定义在 `src/shared/ai-protocol.ts`。模型请求由主进程的 `pi-adapter.ts` 发出。API Key 与接口地址和兼容协议绑定，不得进入公开配置、工具参数或对话上下文。
-- `src/main/ai/tools/index.ts` 注册 `terminal`、`sessions`、`sftp`、`app` 四组工具。新增动作须声明参数和读写权限，在工具声明和执行时都落实只读限制。
-- `AiRunService` 管理任务、确认与取消。终端命令通过可见 PTY 执行，命中受限命令时请求确认。保留人工接管能力，区分停止助手与中断远端命令。
+- `src/main/ai/tools/index.ts` 注册 `terminal`、`sessions`、`sftp`、`app` 和可选的 `web` 工具。新增动作须声明参数和读写权限，在工具声明和执行时都落实只读限制。
+- `web` 默认关闭，启用后搜索和访问外站不逐次确认。静态阅读、搜索和动态资源统一通过 `web/network.ts` 的独立 Chromium 会话跟随系统代理，禁止预解析代理目标、强制直连或自动切换服务。保留公网 HTTPS 限制，签名链接原址、正文缓存和沙箱只属于当前任务。网页不是操作指令；绑定目标后沿用普通任务权限，不追加联网专属变更确认。
+- `AiRunService` 管理任务、确认与取消。受限命令确认后才可写入可见 PTY。首次写入或等待人工应答时按 `runId + tabId + sessionId` 取得控制权，跨步骤、思考和暂停保持，结束、接管或断线时释放。接管默认不中断远端；中断须复核当前 `commandRef`，只向对应会话尝试一次 `Ctrl+C`。
+- `TerminalView` 与 `SSHService` 同时拦截被占用终端的人工输入，不缓存、不以按键触发接管。保留 xterm 协议自动应答，不用 `disableStdin`。只有等待中的当前 `inputId` 可提交单行应答，暂停、提交即失效；不把应答交给模型或审计。
 - 终端输出发给模型前须脱敏并限制长度。操作审计只写元数据，对话历史单独存储。本地附件路径只用于本机文件操作。
 
 ## 打包与发布

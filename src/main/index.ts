@@ -174,14 +174,33 @@ function createAppWindow(
       }
     })
   }
+  const devUrl =
+    is.dev && process.env['ELECTRON_RENDERER_URL']
+      ? URL.parse(process.env['ELECTRON_RENDERER_URL'])
+      : null
+  const devEntry = devUrl?.href
+  const devOrigin = devUrl?.origin
   win.webContents.setWindowOpenHandler((details) => {
-    if (isAllowedExternalUrl(details.url)) {
+    if (
+      (!devOrigin || URL.parse(details.url)?.origin !== devOrigin) &&
+      isAllowedExternalUrl(details.url)
+    ) {
       void shell.openExternal(details.url)
     }
     return { action: 'deny' }
   })
 
   win.webContents.on('will-navigate', (event, url) => {
+    // Vite 更新依赖后会刷新当前入口。不能把刷新当作外链，也不能丢失已连接的终端。
+    if (devOrigin && URL.parse(url)?.origin === devOrigin) {
+      const connected =
+        (role === 'main' && sshService.getConnectionCount() > 0) ||
+        (role === 'files' && filesService.getConnectionCount() > 0)
+      if (url !== devEntry || connected || win.webContents.getURL() !== devEntry) {
+        event.preventDefault()
+      }
+      return
+    }
     event.preventDefault()
     if (isAllowedExternalUrl(url)) {
       void shell.openExternal(url)
@@ -196,8 +215,8 @@ function createAppWindow(
     if (settings?.rememberWindowSize && settings.windowMaximized) win.maximize()
     win.show()
   })
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  if (devEntry) {
+    void win.loadURL(devEntry)
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }

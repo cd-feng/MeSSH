@@ -218,6 +218,14 @@ export function openStoreDatabase(userData: string): DatabaseSync {
     } else {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')
     }
+    // 独立保存联网偏好，不改动已有 v3 库中含密钥的 ai_config 表。
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_web_config (
+        id INTEGER PRIMARY KEY REFERENCES ai_config(id) ON DELETE CASCADE CHECK (id = 1),
+        web_enabled INTEGER NOT NULL CHECK (web_enabled IN (0, 1)),
+        web_search_engine TEXT NOT NULL CHECK (web_search_engine IN ('bing', 'duckduckgo'))
+      ) STRICT;
+    `)
     // 窗口尺寸和通用设置会整行替换。单独保存会话管理偏好，避免被其它窗口的写入覆盖。
     db.exec(`
       CREATE TABLE IF NOT EXISTS session_manager_view (

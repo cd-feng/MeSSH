@@ -104,6 +104,17 @@
   color: var(--accent-color);
 }
 
+.tab-ai-sparkle {
+  display: inline-flex;
+  justify-content: center;
+  width: 12px;
+  color: var(--accent-color);
+}
+
+.tab-ai-sparkle svg {
+  flex: none;
+}
+
 .tab-title {
   max-width: 128px;
   overflow: hidden;

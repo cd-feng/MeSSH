@@ -96,6 +96,14 @@ function looksLikeShellPrompt(line: string): boolean {
   return /[$#%>\u276f\u279c\u03bb\u00bb]$/.test(trimmedEnd)
 }
 
+/** 工具超时或进入全屏后仍可能有前台程序；一旦返回提示符或退出全屏，旧中断按钮即失效。 */
+export function returnedToShell(data: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  if (/\x1b(?:\[\?(?:\d+;)*(?:1049|1047|47)(?:;\d+)*l|\](?:133|633);A)/.test(data)) return true
+  const tail = data.slice(-2048)
+  return looksLikeShellPrompt(stripTerminalEscapes(tail.slice(tail.lastIndexOf('\n') + 1)))
+}
+
 /** 清理命令原始输出：去 ANSI、去首行命令回显与末行提示符。 */
 function cleanCommandOutput(raw: string, command: string): string {
   if (!raw) return ''
@@ -232,7 +240,7 @@ export class VisibleTerminalRunner {
       this.finish('failed', 'rejected', 'INVALID_ARGUMENT')
       return
     }
-    this.onAbort = () => this.finish('cancelled', 'closed', 'CANCELLED')
+    this.onAbort = () => this.cancel()
     signal?.addEventListener('abort', this.onAbort, { once: true })
     // 已有提示时只观察当前终端，不能把下一条命令当作用户的回答发送。
     if (command === null) {
@@ -282,9 +290,9 @@ export class VisibleTerminalRunner {
 
   interrupt(): boolean {
     if (this.phase !== 'running' || this.interrupted) return false
-    this.interrupted = true
     try {
       const sent = this.send('\x03')
+      this.interrupted = sent
       if (sent && this.inputStage) this.finish('ok', 'interrupted')
       return sent
     } catch {
@@ -361,6 +369,10 @@ export class VisibleTerminalRunner {
 
   takeOver(): void {
     this.finish('ok', 'taken_over')
+  }
+
+  cancel(): void {
+    this.finish('cancelled', 'closed', 'CANCELLED')
   }
 
   inputFailed(): void {

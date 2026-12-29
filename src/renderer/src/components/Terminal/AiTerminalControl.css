@@ -1,0 +1,210 @@
+@property --ai-terminal-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* 不参与 xterm 的尺寸计算；只有接管按钮接收鼠标事件。 */
+.ai-terminal-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  container: ai-terminal / inline-size;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ai-terminal-aura {
+  /* 保持蓝、紫、青三种色相，根据各主题的文字亮度调整流光明度。 */
+  --ai-flow: oklch(from var(--text-primary) clamp(0.56, l, 0.74) 0.17 256);
+  --ai-trail: oklch(from var(--text-primary) clamp(0.57, l, 0.76) 0.18 298);
+  --ai-glint: oklch(from var(--text-primary) clamp(0.63, l, 0.83) 0.14 200);
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  opacity: 0;
+  border: 2px solid transparent;
+  border-image: conic-gradient(
+      from var(--ai-terminal-angle),
+      var(--ai-glint),
+      var(--ai-flow) 12%,
+      color-mix(in srgb, var(--ai-trail) 52%, transparent) 34%,
+      color-mix(in srgb, var(--ai-flow) 36%, transparent) 56%,
+      var(--ai-trail) 78%,
+      var(--ai-flow) 92%,
+      var(--ai-glint)
+    )
+    1;
+  box-shadow: inset 0 0 6px color-mix(in srgb, var(--ai-flow) 16%, transparent);
+  transition:
+    visibility var(--motion-base),
+    opacity var(--motion-base);
+}
+
+.ai-terminal-control .ai-terminal-aura {
+  visibility: visible;
+  opacity: 0.86;
+}
+
+.ai-terminal-control[data-state='waiting'] .ai-terminal-aura {
+  --ai-flow: oklch(from var(--warning-color) clamp(0.65, l, 0.84) 0.16 74);
+  --ai-trail: oklch(from var(--warning-color) clamp(0.62, l, 0.78) 0.15 54);
+  --ai-glint: oklch(from var(--warning-color) clamp(0.75, l, 0.9) 0.16 94);
+}
+
+.ai-terminal-control[data-state='analyzing'] .ai-terminal-aura {
+  opacity: 0.64;
+  animation-duration: 7s;
+}
+
+.ai-terminal-control[data-state='paused'] .ai-terminal-aura {
+  opacity: 0.52;
+}
+
+@keyframes ai-terminal-orbit {
+  to {
+    --ai-terminal-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ai-terminal-aura {
+    animation: ai-terminal-orbit 4s linear infinite paused;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping']) .ai-terminal-aura {
+    animation-play-state: running;
+  }
+}
+
+.ai-terminal-capsule {
+  --ai-indicator: var(--accent-color);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 3px 4px 3px 11px;
+  min-height: 34px;
+  max-width: min(280px, 100% - 16px);
+  border: 1px solid color-mix(in srgb, var(--ai-indicator) 24%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheen) var(--glass-popup);
+  backdrop-filter: var(--glass-frost);
+  box-shadow: var(--glass-polish), var(--shadow-md);
+  color: var(--text-primary);
+  font: 500 12px/18px var(--font-sans);
+  white-space: nowrap;
+  transition:
+    box-shadow var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+.ai-terminal-capsule > svg {
+  flex: none;
+  color: var(--ai-indicator);
+}
+
+.ai-terminal-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-right: 4px;
+}
+
+.ai-terminal-control[data-state='paused'] .ai-terminal-capsule {
+  --ai-indicator: var(--text-secondary);
+  color: var(--ai-indicator);
+}
+
+.ai-terminal-control:is([data-state='waiting'], [data-state='confirming']) .ai-terminal-capsule {
+  --ai-indicator: var(--warning-color);
+  color: var(--ai-indicator);
+  background: var(--glass-sheen) color-mix(in srgb, var(--ai-indicator) 9%, var(--glass-popup));
+}
+
+.ai-terminal-control[data-blocked] .ai-terminal-capsule {
+  border-color: var(--accent-color);
+  box-shadow:
+    var(--glass-polish),
+    var(--shadow-md),
+    0 0 0 4px color-mix(in srgb, var(--accent-color) 20%, transparent);
+}
+
+.ai-terminal-actions {
+  display: flex;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--brand-gradient);
+  color: var(--text-on-accent);
+  pointer-events: auto;
+}
+
+.ai-terminal-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 11px;
+  cursor: pointer;
+  border: none;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  transition: background-color var(--motion-fast);
+}
+
+.ai-terminal-takeover:not(:last-child) {
+  border-radius: var(--radius-pill) 0 0 var(--radius-pill);
+  padding-right: 8px;
+}
+
+.ai-terminal-actions .ai-terminal-more {
+  width: 26px;
+  padding: 0 2px 0 0;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  box-shadow: inset 1px 0 color-mix(in srgb, currentColor 28%, transparent);
+  font-size: 10px;
+}
+
+.ai-terminal-actions button:enabled:is(:hover, [aria-expanded='true']) {
+  background: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+.ai-terminal-actions button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
+.ai-terminal-actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+/* 右侧工具栏占 92px，搜索栏最多占 360px；空间不足时另起一行。 */
+@container ai-terminal (width < 1040px) {
+  .ai-terminal-control[data-search-open] .ai-terminal-capsule {
+    margin-top: 48px;
+  }
+}
+
+@container ai-terminal (width < 504px) {
+  .ai-terminal-capsule {
+    margin-top: 44px;
+  }
+}
+
+@container ai-terminal (width < 280px) {
+  .ai-terminal-capsule {
+    gap: 4px;
+    padding-left: 7px;
+  }
+
+  .ai-terminal-actions .ai-terminal-takeover {
+    padding-inline: 7px;
+  }
+}
