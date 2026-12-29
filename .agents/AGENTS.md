@@ -62,7 +62,7 @@
 - 仅活动且可见的终端持有 WebGL2 上下文。捕获 `WebglAddon` 构造和挂载异常，失败时回退 DOM。结合主进程加速状态、终端画布首帧和实际后端判断 GPU 状态，IPC 不传硬件型号或驱动信息。
 - `allowProposedApi` 仅用于 Unicode 11。插件加载失败时保留内置宽度规则，由 `TerminalErrorBoundary` 隔离单个标签的初始化异常。
 - 组件颜色使用 `theme.css` 的语义变量，Windows 关闭按钮红色 `#e81123` 除外。同步更新 `theme-palettes.ts` 中的 Ant Design 和 xterm 色板。保持 `getTerminalTheme` 引用稳定、背景透明。
-- 深色主题的背景亮度从应用、标签栏、内容区、侧栏到输入框依次递增。`--text-tertiary` 仅用于装饰。主按钮文字颜色只设 `components.Button.primaryColor`，禁止覆盖全局 `colorTextLightSolid`。
+- 深色主题的背景亮度从应用、标签栏、内容区、侧栏到输入框依次递增。主按钮文字颜色只设 `components.Button.primaryColor`，禁止覆盖全局 `colorTextLightSolid`。
 - 终端内边距 `6px 8px 2px` 设在 `.terminal-container .xterm` 上，避免底行裁切。状态栏统一使用 `--statusbar-height`（26 px）。macOS 使用应用内玻璃效果，原生 vibrancy 保持关闭以避免重绘残影。
 
 ### AI 助手

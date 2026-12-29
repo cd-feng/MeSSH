@@ -41,9 +41,8 @@ import { pasteTerminalText } from './terminal-paste'
 import { createTerminalOptions } from './terminal-options'
 import { applyTerminalTypography } from './terminal-typography'
 import { createTerminalWriteQueue, type TerminalWriteQueue } from './terminal-write-queue'
-import { useGpuIndicator, useTerminalGpu } from './use-terminal-gpu'
+import { useTerminalGpu } from './use-terminal-gpu'
 import { registerTerminalUi } from './terminal-observer'
-import type { ClipboardPreview } from './terminal-local'
 import { isTerminalReply } from '../../../../shared/terminal-replies'
 import '@xterm/xterm/css/xterm.css'
 import './TerminalView.css'
@@ -242,53 +241,6 @@ export function TerminalView({
       message.error('复制失败，请重试')
     }
   }, [message])
-
-  const confirmClipboard = useCallback(
-    (preview: ClipboardPreview, signal: AbortSignal): Promise<boolean> =>
-      new Promise((resolve) => {
-        const { mode, text, label, lines } = preview
-        const paste = mode === 'paste'
-        const finish = (accepted: boolean): void => {
-          signal.removeEventListener('abort', cancel)
-          resolve(accepted)
-        }
-        const cancel = (): void => {
-          dialog.destroy()
-          finish(false)
-        }
-        const dialog = modal.confirm({
-          modalRender: MovableModal,
-          className: 'terminal-local-confirm',
-          centered: true,
-          width: 520,
-          title: paste ? '核对粘贴到终端的内容' : '复制终端选区到本机',
-          content: (
-            <>
-              <p className="terminal-local-target">{label}</p>
-              <pre className="terminal-local-text">{text}</pre>
-              <p className="terminal-local-description">
-                {lines} 行，原文仅在本机核对。
-                {paste &&
-                  (lines > 1
-                    ? '换行可能立即执行命令，请逐行检查。'
-                    : '确认后填入终端，不追加回车。')}
-              </p>
-            </>
-          ),
-          okText: paste ? (lines >= 3 ? '继续粘贴' : '确认粘贴') : '确认复制',
-          cancelText: '取消',
-          okButtonProps: { danger: paste && lines > 1 },
-          autoFocusButton: 'cancel',
-          maskClosable: false,
-          onOk: () => finish(true),
-          onCancel: () => finish(false),
-          afterClose: () => finish(false)
-        })
-        signal.addEventListener('abort', cancel, { once: true })
-        if (signal.aborted) cancel()
-      }),
-    [modal]
-  )
 
   const pasteIntoTerminal = useCallback((terminal: Terminal, text: string): void => {
     terminal.focus()
@@ -690,14 +642,6 @@ export function TerminalView({
 
     const unregisterDock = registerSftpDock(sessionId, {
       open: () => setSftpOpen(true),
-      hide: () => setSftpOpen(false),
-      resize: (width) => {
-        const containerWidth = terminalViewRef.current?.clientWidth
-        if (!containerWidth || !Number.isFinite(width)) return 0
-        const next = clampSftpPanelWidth(width, containerWidth)
-        setSftpWidth(next)
-        return next
-      },
       current: () => {
         const tab = useTerminalStore.getState().tabs.find((item) => item.id === tabId)
         return (
@@ -717,26 +661,6 @@ export function TerminalView({
       sessionId,
       terminal,
       reconnect: isReconnectSession,
-      clipboard: {
-        read: () => window.api.clipboard.readText(),
-        write: (text) => window.api.clipboard.writeText(text),
-        confirm: confirmClipboard,
-        paste: (text) => pasteIntoTerminal(terminal, text),
-        focused: () => !document.hidden && document.hasFocus(),
-        generation: () => pasteGenerationRef.current
-      },
-      retryGpu: () => {
-        const { state, retry } = useGpuIndicator.getState()
-        if (
-          !activeRef.current ||
-          document.hidden ||
-          !retry ||
-          !['unknown', 'compatibility'].includes(state)
-        )
-          return false
-        retry()
-        return true
-      },
       current: () => {
         const state = useTerminalStore.getState()
         const tab = state.tabs.find((item) => item.id === currentTabId)
@@ -751,32 +675,7 @@ export function TerminalView({
           window.api?.window.role !== 'main'
         )
           return
-        const active = state.activeTabId === currentTabId
-        const { rxSpeed, txSpeed } = useNetworkStore.getState()
-        return {
-          active,
-          gpu: active ? useGpuIndicator.getState().state : 'inactive',
-          network: { scope: 'application', rxSpeed, txSpeed }
-        }
-      },
-      reveal: (query, direction, match, index, count, useAddon) => {
-        setSearchQuery(query)
-        setSearchOpen(direction !== 'close')
-        if (direction === 'close' || !match) {
-          searchAddonRef.current?.clearDecorations()
-        } else {
-          // 重连后 SearchAddon 会包含旧连接的滚屏。此时只定位已批准范围内的匹配。
-          if (useAddon) {
-            if (direction === 'first') terminal.clearSelection()
-            searchTerminal(query, direction === 'previous' ? 'previous' : 'next')
-          } else searchAddonRef.current?.clearDecorations()
-          const selected = terminal.getSelectionPosition()?.start
-          if (selected?.x !== match.column || selected.y !== match.line) {
-            terminal.scrollToLine(Math.max(0, match.line - Math.floor(terminal.rows / 2)))
-            terminal.select(match.column, match.line, match.length)
-          }
-        }
-        setSearchResult({ resultIndex: index, resultCount: count })
+        return { active: state.activeTabId === currentTabId }
       }
     })
 
@@ -858,17 +757,7 @@ export function TerminalView({
       disposeClosed()
       disposeError()
     }
-  }, [
-    message,
-    confirmClipboard,
-    pasteIntoTerminal,
-    scheduleFit,
-    searchTerminal,
-    sessionId,
-    tabId,
-    writeTerminalData,
-    writeTerminalNotice
-  ])
+  }, [message, scheduleFit, sessionId, tabId, writeTerminalData, writeTerminalNotice])
 
   useEffect(() => {
     const terminal = xtermRef.current

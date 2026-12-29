@@ -6,7 +6,7 @@ import type { StoreService } from '../../services/store.service'
 import { cleanText } from '../privacy'
 import { choice, fail, integer, ok, str, type Args, type ToolGroup } from './registry'
 
-export interface SessionsToolAccess {
+interface SessionsToolAccess {
   store: Pick<
     StoreService,
     | 'getConnections'

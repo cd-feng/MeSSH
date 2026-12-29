@@ -1,8 +1,7 @@
 /**
  * 独立的新建和编辑会话窗口
  */
-import { useRef, useState, useEffect, type JSX } from 'react'
-import { registerCatalogView } from '../Ai/catalog-view'
+import { useState, useEffect, type JSX } from 'react'
 import { Form, Input, InputNumber, Select, Button, Space, ColorPicker, App as AntApp } from 'antd'
 import type { StoredConnection } from '../../../../shared/store'
 import { useConnectionStore } from '../../stores/connectionStore'
@@ -24,7 +23,6 @@ export function ConnectionForm({
   onConnect
 }: ConnectionFormProps): JSX.Element {
   const [form] = Form.useForm()
-  const pending = useRef<((saved: boolean) => void) | null>(null)
   const authType =
     (Form.useWatch('authType', form) as 'auto' | 'password' | 'key' | undefined) ?? 'auto'
   const [loading, setLoading] = useState(false)
@@ -36,41 +34,6 @@ export function ConnectionForm({
   useEffect(() => {
     if (editing) void loadKeys()
   }, [editing, loadKeys])
-
-  useEffect(() => {
-    if (!editing) return
-    const unregister = registerCatalogView((command, signal) => {
-      if (
-        command.action !== 'login_form' ||
-        command.sessionId !== editing.id ||
-        form.isFieldsTouched() ||
-        pending.current ||
-        signal.aborted
-      )
-        return false
-      form.setFieldsValue({
-        username: command.username ?? editing.username,
-        authType: command.mode === 'key' ? 'key' : 'password',
-        keyId: command.keyId,
-        password: undefined,
-        passphrase: undefined
-      })
-      return new Promise<boolean>((resolve) => {
-        const stop = (): void => finish(false)
-        const finish = (saved: boolean): void => {
-          signal.removeEventListener('abort', stop)
-          pending.current = null
-          resolve(saved)
-        }
-        pending.current = finish
-        signal.addEventListener('abort', stop, { once: true })
-      })
-    })
-    return () => {
-      unregister()
-      pending.current?.(false)
-    }
-  }, [editing, form])
 
   const handleSave = async (connect: boolean): Promise<void> => {
     const values = await form.validateFields().catch(() => null)
@@ -112,11 +75,6 @@ export function ConnectionForm({
         createdAt: editing?.createdAt ?? Date.now()
       }
       await window.api.store.saveConnection(connConfig)
-      if (pending.current) {
-        pending.current(true)
-        // 先让主进程收到本机保存结果，再销毁当前窗口。
-        await new Promise((resolve) => setTimeout(resolve, 0))
-      }
       if (connect) onConnect(connConfig.id)
       onClose()
     } catch (error) {

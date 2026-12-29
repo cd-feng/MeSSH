@@ -14,7 +14,7 @@ import {
   type Transfer
 } from '../services/sftp-transfer'
 
-export async function selectSftpSources(owner: BrowserWindow): Promise<string[]> {
+async function selectSftpSources(owner: BrowserWindow): Promise<string[]> {
   const result = await dialog.showOpenDialog(owner, {
     title: '选择要上传的文件',
     properties: ['openFile', 'multiSelections']
@@ -22,7 +22,7 @@ export async function selectSftpSources(owner: BrowserWindow): Promise<string[]>
   return result.canceled ? [] : result.filePaths
 }
 
-export async function selectSftpDestination(
+async function selectSftpDestination(
   owner: BrowserWindow,
   fileName: string
 ): Promise<string | undefined> {

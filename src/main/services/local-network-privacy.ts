@@ -117,7 +117,7 @@ const LOCAL_NETWORK_PERMISSION_CODES = new Set([
  * `EHOSTUNREACH` 有两类成因，不能只归咎于权限：
  * ① 目标主机或链路本身就不可达（例如主机没开机、换了网段、USB 网卡异常）；
  * ② macOS 15 起的「本地网络」属于 TCC 权限，被拒时同样表现为 `EHOSTUNREACH`，
- *    而应用无法自行重置或重新申请（见 `.agent/AGENTS.md` 历史经验 #12）。
+ *    且应用无法自行重置或重新申请。
  * 因此提示里给出区分方法，而不是断言某一种原因。
  */
 export function describeLocalNetworkFailure(error: unknown): string | null {

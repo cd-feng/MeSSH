@@ -1,7 +1,6 @@
 import { MovableModal } from './movable-modal'
 import { useCallback, useEffect, useRef, useState, type DragEvent, type JSX } from 'react'
 import type { SessionManagerView } from '../../../../shared/store'
-import { registerCatalogView } from '../Ai/catalog-view'
 import { Button, Empty, Tooltip, Dropdown, Modal, Input, App as AntApp } from 'antd'
 import type { MenuProps } from 'antd'
 import {
@@ -105,39 +104,6 @@ export function SessionManager({
     null
   )
   const [search, setSearch] = useState('')
-  useEffect(
-    () =>
-      registerCatalogView(async (command, signal) => {
-        if (command.action !== 'select' && command.action !== 'expand') return false
-        await refreshConnections()
-        const latest = useConnectionStore.getState()
-        if (signal.aborted || latest.loadState !== 'ready') return false
-        if (command.action === 'expand') {
-          if (command.groupIds.some((id) => !latest.groups.some((g) => g.id === id))) return false
-          setSearch('')
-          setCollapsed((old) =>
-            command.expanded
-              ? old.filter((id) => !command.groupIds.includes(id))
-              : [...new Set([...old, ...command.groupIds])]
-          )
-        } else {
-          const row = latest.connections.find((c) => c.id === command.sessionId)
-          if (command.sessionId && !row) return false
-          setSearch(row ? '' : (command.query ?? ''))
-          setSelectedId(row?.id ?? null)
-          if (row) {
-            setCollapsed((old) => old.filter((id) => id !== (row.groupId ?? 'default')))
-            requestAnimationFrame(() =>
-              document
-                .querySelector('.session-table [aria-selected=true]')
-                ?.scrollIntoView({ block: 'nearest' })
-            )
-          }
-        }
-        return true
-      }),
-    [setCollapsed]
-  )
   const query = search.trim().toLowerCase()
   const expandedKeys = groups
     .filter((group) => query || !collapsed.includes(group.id))

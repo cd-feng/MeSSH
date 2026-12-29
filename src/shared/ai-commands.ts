@@ -100,29 +100,6 @@ export function normalizeConfirmCommands(input: unknown): string[] | undefined {
   return result
 }
 
-/** 从用户输入的自由文本（逗号/空格/换行分隔）拆分命令名。 */
-export function parseConfirmCommandsInput(text: string): {
-  commands: string[]
-  invalid: string[]
-} {
-  const seen = new Set<string>()
-  const commands: string[] = []
-  const invalid: string[] = []
-  for (const raw of text.split(/[\s,，;；]+/)) {
-    const token = raw.trim().toLowerCase()
-    if (!token) continue
-    if (!COMMAND_NAME.test(token)) {
-      invalid.push(raw.trim())
-      continue
-    }
-    if (!seen.has(token)) {
-      seen.add(token)
-      commands.push(token)
-    }
-  }
-  return { commands, invalid }
-}
-
 interface ParsedSegments {
   segments: string[][]
   nested: string[]
@@ -445,7 +422,7 @@ function collectSegmentCommands(words: string[], out: string[], nestedScripts: s
   }
 }
 
-export interface CommandReview {
+interface CommandReview {
   matched: string[]
   decision: 'allow' | 'confirm' | 'separate'
 }
@@ -560,9 +537,4 @@ export function reviewTerminalCommand(
   if (opaque || queue.length || (matched.length && (compound || !direct)))
     return { matched, decision: 'separate' }
   return { matched, decision: matched.length ? 'confirm' : 'allow' }
-}
-
-/** 按出现顺序返回命中的命令名。执行前还须检查是否允许作为单条命令确认。 */
-export function matchRestrictedCommands(command: string, restricted: readonly string[]): string[] {
-  return reviewTerminalCommand(command, restricted).matched
 }

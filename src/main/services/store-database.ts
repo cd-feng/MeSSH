@@ -8,7 +8,7 @@ import {
 } from '../../shared/ai-commands'
 import { DEFAULT_STREAM_RETRIES, MAX_STREAM_RETRIES } from '../../shared/ai'
 
-export const DATABASE_FILENAME = 'messh.sqlite3'
+const DATABASE_FILENAME = 'messh.sqlite3'
 const DEFAULT_CONFIRM_COMMANDS_SQL = JSON.stringify(DEFAULT_AI_CONFIRM_COMMANDS)
 const readOnlyColumn = `read_only_commands TEXT NOT NULL DEFAULT '${JSON.stringify(DEFAULT_AI_READ_ONLY_COMMANDS)}'`
 const retriesColumn = `stream_retries INTEGER NOT NULL DEFAULT ${DEFAULT_STREAM_RETRIES}

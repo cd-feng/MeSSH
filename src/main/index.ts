@@ -364,31 +364,9 @@ if (!gotTheLock) {
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
     resetAssistant = registerAiHandlers(storeService, () => mainWindow, {
-      filesService,
-      window: (role) => {
-        if (role === 'main') return mainWindow
-        if (role === 'manager') return managerWindow
-        if (role === 'files') return filesWindow
-        return editors.size === 1 ? (editors.keys().next().value ?? null) : null
-      },
       notify: notifyChange,
       openManager: openSessionManager,
-      openFiles: openFilesWindow,
-      editSession: (target) => {
-        if (
-          !mainWindow ||
-          (target.editingId && !storeService.getConnectionSummary(target.editingId)) ||
-          (target.groupId && !storeService.getGroups().some((g) => g.id === target.groupId))
-        )
-          return false
-        openSessionEditor(mainWindow, target)
-        return true
-      },
-      openExternal: async (url) => {
-        if (!isAllowedExternalUrl(url)) throw new Error('仅支持 HTTP 或 HTTPS 链接')
-        await shell.openExternal(url)
-      },
-      quit: () => app.quit()
+      openFiles: openFilesWindow
     })
 
     registerWindowHandlers({
@@ -404,11 +382,6 @@ if (!gotTheLock) {
     // IPC: 主题相关
     ipcMain.handle('theme:getSystem', () => {
       return nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
-    })
-
-    // IPC: 平台信息
-    ipcMain.handle('app:getPlatform', () => {
-      return process.platform
     })
 
     // IPC: 版本号

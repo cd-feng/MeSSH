@@ -1,10 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserWindow, IpcMainEvent } from 'electron'
-import type { WindowRole } from '../../shared/store'
 import type { AiUiRequest, AiUiCommand } from '../../shared/ai'
 
-export type WindowLookup = (role: WindowRole) => BrowserWindow | null | undefined
-export const windowRoles: WindowRole[] = ['main', 'manager', 'files', 'editor']
+type MainWindowLookup = () => BrowserWindow | null | undefined
 
 interface Pending {
   window: BrowserWindow
@@ -16,19 +14,16 @@ function live(win: BrowserWindow | null | undefined): win is BrowserWindow {
   return !!win && !win.isDestroyed() && !win.webContents.isDestroyed()
 }
 
-/** 处理窗口初始化与第一次渲染的时间差。不依赖定时等待，不接受子框架或旧窗口的回执。 */
+/** 处理主窗口初始化与第一次渲染的时间差。不依赖定时等待，不接受子框架或旧窗口的回执。 */
 export class AiViewRouter {
   private readonly ready = new WeakSet<BrowserWindow>()
   private readonly pending = new Map<string, Pending>()
-  constructor(private readonly lookup: WindowLookup) {}
+  constructor(private readonly owner: MainWindowLookup) {}
 
   private fromSender(event: IpcMainEvent): BrowserWindow | undefined {
     if (!event.senderFrame || event.sender.mainFrame !== event.senderFrame) return
-    return (
-      windowRoles
-        .map((role) => this.lookup(role))
-        .find((win) => live(win) && win.webContents === event.sender) ?? undefined
-    )
+    const win = this.owner()
+    return live(win) && win.webContents === event.sender ? win : undefined
   }
 
   mounted(event: IpcMainEvent): void {
@@ -48,41 +43,21 @@ export class AiViewRouter {
     const waiting = this.pending.get(id)
     if (waiting && this.fromSender(event) === waiting.window) waiting.finish(value)
   }
+
   clear(): void {
     for (const request of this.pending.values()) request.finish()
   }
 
-  request(
-    command: AiUiCommand,
-    signal: AbortSignal,
-    role: WindowRole = 'main',
-    timeoutMs?: number
-  ): Promise<unknown> {
+  request(command: AiUiCommand, signal: AbortSignal, timeoutMs = 15_000): Promise<unknown> {
     signal.throwIfAborted()
-    const win = this.lookup(role)
-    // 规则与各页面实际支持的动作对齐，禁止向辅助窗口转发终端指令。
-    if (
-      !live(win) ||
-      (role !== 'main' &&
-        !(
-          command.type === 'application' ||
-          (command.type === 'sftp' && role === 'files') ||
-          (command.type === 'catalog' &&
-            (command.action === 'login_form'
-              ? role === 'editor'
-              : role === 'manager' || role === 'files'))
-        ))
-    )
-      return Promise.reject(new Error('找不到目标窗口或不允许该操作'))
-    const ms =
-      timeoutMs ??
-      (command.type === 'terminal' && command.action === 'wait' ? command.timeoutMs + 3000 : 15_000)
+    const win = this.owner()
+    if (!live(win)) return Promise.reject(new Error('找不到目标窗口或不允许该操作'))
     const contents = win.webContents
     const id = randomUUID()
     return new Promise((resolve, reject) => {
       let sent = false
       const cancel = (): void => finish()
-      const timer = setTimeout(cancel, Math.min(ms, 600_000))
+      const timer = setTimeout(cancel, Math.min(timeoutMs, 600_000))
       const finish = (response?: unknown): void => {
         if (!this.pending.delete(id)) return
         clearTimeout(timer)
@@ -96,7 +71,7 @@ export class AiViewRouter {
       }
       const send = (): void => {
         if (sent) return
-        if (!live(win) || signal.aborted || win !== this.lookup(role)) return cancel()
+        if (!live(win) || signal.aborted || win !== this.owner()) return cancel()
         sent = true
         win.webContents.send('ai:ui', { id, command } satisfies AiUiRequest)
       }

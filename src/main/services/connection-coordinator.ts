@@ -17,7 +17,7 @@ export type LoginStore = Pick<
   | 'saveLogin'
 >
 
-export interface StoredLoginRequest {
+interface StoredLoginRequest {
   service: Pick<SSHService, 'connect' | 'disconnect'>
   store: LoginStore
   sender: WebContents

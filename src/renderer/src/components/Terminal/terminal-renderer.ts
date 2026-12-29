@@ -2,22 +2,22 @@ import type { Terminal } from '@xterm/xterm'
 import type { GpuStatus } from '../../../../shared/gpu'
 
 /** 与 `@xterm/addon-webgl` 的 `WebglAddon` 对齐的最小结构 */
-export interface GpuRendererAddon {
+interface GpuRendererAddon {
   dispose(): void
   onContextLoss(listener: () => void): { dispose(): void }
 }
 
 /** 与 xterm `Terminal.loadAddon` 对齐的最小结构 */
-export interface GpuRendererHost {
+interface GpuRendererHost {
   loadAddon(addon: unknown): void
 }
 
-export interface GpuRendererHandle {
+interface GpuRendererHandle {
   dispose(): void
 }
 
 /** `load-failed`：当前环境无法创建或挂载 GPU 渲染器；`context-lost`：挂载后上下文丢失。 */
-export type GpuRendererFallbackReason = 'load-failed' | 'context-lost'
+type GpuRendererFallbackReason = 'load-failed' | 'context-lost'
 
 function safeDispose(target: { dispose(): void } | undefined | null): void {
   try {
@@ -34,7 +34,7 @@ function safeDispose(target: { dispose(): void } | undefined | null): void {
  * - 返回 `null` 表示已回退到内置 DOM 渲染器，原因通过 `onFallback` 给出。
  * - 任何一步失败都不会向上抛出，终端始终可用。
  */
-export function attachGpuRenderer(
+function attachGpuRenderer(
   terminal: GpuRendererHost,
   createAddon: () => GpuRendererAddon,
   onFallback: (reason: GpuRendererFallbackReason) => void

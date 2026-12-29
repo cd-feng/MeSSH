@@ -144,11 +144,9 @@
   --tab-bar-bg: #ededed;
   --statusbar-bg: #f8f8f8;
   --input-bg: #ffffff;
-  --kbd-bg: #f0f0f0;
 
   --text-primary: #181818;
   --text-secondary: #414141;
-  --text-tertiary: #888888;
   --accent-color: #004a39;
   --accent-color-strong: #00362b;
   --accent-color-2: #154f43;
@@ -198,11 +196,9 @@
   --tab-bar-bg: #14151a;
   --statusbar-bg: #1b1c22;
   --input-bg: #2a2c35;
-  --kbd-bg: #252731;
 
   --text-primary: #f5f6fa;
   --text-secondary: #c6cad4;
-  --text-tertiary: #9298a8;
   --accent-color: #91baff;
   --accent-color-strong: #b3d1ff;
   --accent-color-2: #60a5fa;
@@ -237,12 +233,10 @@
   --tab-bar-bg: #09051a;
   --statusbar-bg: #201237;
   --input-bg: #2a1d48;
-  --kbd-bg: rgba(124, 58, 237, 0.16);
 
   /* 文字：带紫调的浅色 */
   --text-primary: #f5f2ff;
   --text-secondary: #e0d5ff;
-  --text-tertiary: #6f6890;
   /* 展示型文字：等宽 + 加宽字距（霓虹的“科技感”来源；CJK 回落到 UI 中文字体保持可读） */
   --font-display:
     'SF Mono', 'JetBrains Mono', 'Fira Code', Menlo, Monaco, 'PingFang SC', 'Hiragino Sans GB',
@@ -297,11 +291,9 @@
   --tab-bar-bg: #fbe4ee;
   --statusbar-bg: #feeaf2;
   --input-bg: #ffffff;
-  --kbd-bg: #f5deea;
 
   --text-primary: #271622;
   --text-secondary: #58394a;
-  --text-tertiary: #90667d;
   --accent-color: #a01355;
   --accent-color-strong: #7e0b41;
   --accent-color-2: #b01e5a;

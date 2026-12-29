@@ -29,7 +29,6 @@ export function attachSession(input: Omit<Attach, 'type'>): boolean {
       sessionId: input.sessionId,
       connectionId: input.connectionId,
       title: input.title,
-      type: 'terminal',
       status: 'connecting'
     })
     if (old && !input.focus) store.setActiveTab(old)
@@ -54,11 +53,6 @@ export function tabAction(cmd: AiTabCommand): AiTab[] | boolean {
     case 'activate':
       if (!state.tabs.some((t) => t.id === cmd.tabId)) return false
       state.setActiveTab(cmd.tabId)
-      return true
-    case 'move':
-      if (![cmd.tabId, cmd.anchorId].every((id) => state.tabs.some((t) => t.id === id)))
-        return false
-      state.moveTab(cmd.tabId, cmd.anchorId, cmd.position)
       return true
     case 'close': {
       // 批量先整体核对，确认之后发生重连的标签不得被误关。

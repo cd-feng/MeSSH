@@ -41,9 +41,9 @@ export const TERMINAL_KEY_SEQUENCES = {
   q: 'q'
 } as const
 
-export type TerminalKeyName = keyof typeof TERMINAL_KEY_SEQUENCES
+type TerminalKeyName = keyof typeof TERMINAL_KEY_SEQUENCES
 
-export type TerminalRunState =
+type TerminalRunState =
   | 'completed'
   | 'interactive'
   | 'running'
@@ -89,7 +89,7 @@ export function resolveTerminalKey(key: string, repeat = 1): string | undefined 
 }
 
 /** 判断最后一行未换行内容是否像交互式 Shell/REPL 提示符。 */
-export function looksLikeShellPrompt(line: string): boolean {
+function looksLikeShellPrompt(line: string): boolean {
   const trimmedEnd = line.replace(/[ \t]+$/, '')
   if (!trimmedEnd || trimmedEnd.length > 200) return false
   // 常见 bash/zsh/sh/fish/root/PowerShell/MySQL/Python/网络设备提示符结尾
@@ -97,7 +97,7 @@ export function looksLikeShellPrompt(line: string): boolean {
 }
 
 /** 清理命令原始输出：去 ANSI、去首行命令回显与末行提示符。 */
-export function cleanCommandOutput(raw: string, command: string): string {
+function cleanCommandOutput(raw: string, command: string): string {
   if (!raw) return ''
   const stripped = stripTerminalEscapes(raw).replace(/\r\n/g, '\n')
   const lines = stripped.split('\n').map((line) => {

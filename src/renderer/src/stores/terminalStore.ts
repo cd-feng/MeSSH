@@ -2,12 +2,11 @@ import { create } from 'zustand'
 
 export type TabStatus = 'connecting' | 'connected' | 'disconnected' | 'reconnecting'
 
-export interface TabInfo {
+interface TabInfo {
   id: string
   sessionId: string
   title: string
   connectionId: string
-  type: 'terminal' | 'sftp'
   status: TabStatus
 }
 

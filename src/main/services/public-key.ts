@@ -2,7 +2,7 @@ import { utils } from 'ssh2'
 import type { KeyInfo } from '../../shared/store'
 
 /** 保存或导出前用实际登录库回读，保证新密钥可以使用且公私钥匹配。 */
-export function generateVerifiedPair(type: KeyInfo['type']): { public: string; private: string } {
+function generateVerifiedPair(type: KeyInfo['type']): { public: string; private: string } {
   for (let attempt = 0; attempt < 3; attempt++) {
     const pair =
       type === 'RSA'

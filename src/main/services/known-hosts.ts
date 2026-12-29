@@ -14,7 +14,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /** 主机密钥与已记录条目的关系 */
-export type HostKeyStatus =
+type HostKeyStatus =
   /** 已记录且一致，可直接放行 */
   | 'match'
   /** 同一算法已有记录但密钥不同 —— 必须警告用户 */
@@ -24,7 +24,7 @@ export type HostKeyStatus =
   /** 命中 `@revoked`，任何情况下都不放行 */
   | 'revoked'
 
-export interface KnownHostsEntry {
+interface KnownHostsEntry {
   /** 原始行（不含换行），写回时用于定位 */
   raw: string
   /** `@cert-authority` / `@revoked` 标记；普通条目为 undefined */
@@ -94,7 +94,7 @@ export function fingerprintSha256(keyBase64: string): string {
  * known_hosts 第一字段里的主机写法：非 22 端口写成 `[host]:port`。
  * 主机名大小写不敏感，统一小写。
  */
-export function formatKnownHostsHost(host: string, port: number): string {
+function formatKnownHostsHost(host: string, port: number): string {
   const normalized = host.trim().toLowerCase()
   return port === 22 ? normalized : `[${normalized}]:${port}`
 }
@@ -132,7 +132,7 @@ function hashedPatternMatches(pattern: string, hostToken: string): boolean {
 }
 
 /** 单个模式是否命中；自动区分明文模式与 hashed 模式 */
-export function hostPatternMatches(pattern: string, hostToken: string): boolean {
+function hostPatternMatches(pattern: string, hostToken: string): boolean {
   if (pattern.startsWith('|')) return hashedPatternMatches(pattern, hostToken)
   return patternToRegExp(pattern.toLowerCase()).test(hostToken.toLowerCase())
 }
@@ -143,7 +143,7 @@ export function hostPatternMatches(pattern: string, hostToken: string): boolean 
  * 遵循 OpenSSH 语义：任一 `!` 取反模式命中则该条目整体不适用；
  * 否则任一普通模式命中即算命中。
  */
-export function entryMatchesHost(entry: KnownHostsEntry, hostToken: string): boolean {
+function entryMatchesHost(entry: KnownHostsEntry, hostToken: string): boolean {
   let matched = false
 
   for (const pattern of entry.hostPatterns) {
@@ -262,7 +262,7 @@ function stripHostFromLine(entry: KnownHostsEntry, hostToken: string): string | 
  * - 密钥变更（同算法）→ 覆盖旧记录，避免留下互相冲突的两行让系统 `ssh` 报错；
  * - 服务器新增算法 → 追加，保留其它算法的既有信任。
  */
-export function upsertKnownHostsEntry(
+function upsertKnownHostsEntry(
   content: string,
   host: string,
   port: number,
@@ -313,7 +313,7 @@ export async function readKnownHosts(filePath: string): Promise<string> {
  * 否则系统 `ssh` 可能因为一行损坏而拒绝整个文件。
  * 已存在的文件保留原有权限，不会因为重写而放宽。
  */
-export async function writeKnownHosts(filePath: string, content: string): Promise<void> {
+async function writeKnownHosts(filePath: string, content: string): Promise<void> {
   const directory = dirname(filePath)
   await fs.mkdir(directory, { recursive: true, mode: DIR_MODE })
 

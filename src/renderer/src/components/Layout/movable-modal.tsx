@@ -31,18 +31,9 @@ function MovableSurface({ children }: { children: ReactNode }): JSX.Element {
     }
     const observer = new ResizeObserver(fit)
     observer.observe(el)
-    const relocate = (event: Event): void => {
-      const { x, y } = (event as CustomEvent).detail ?? {}
-      if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || pointer.current) return
-      const rect = el.getBoundingClientRect()
-      move(offset.current.x + x - rect.left, offset.current.y + y - rect.top)
-      event.preventDefault()
-    }
-    el.addEventListener('messh-move-settings', relocate)
     window.addEventListener('resize', fit)
     return () => {
       observer.disconnect()
-      el.removeEventListener('messh-move-settings', relocate)
       window.removeEventListener('resize', fit)
     }
   }, [])

@@ -45,7 +45,6 @@ const role: WindowRole = process.argv.includes('--messh-window=files')
 const ai: AiApi = {
   getConfig: () => ipcRenderer.invoke('ai:getConfig'),
   saveConfig: (input) => ipcRenderer.invoke('ai:saveConfig', input),
-  setMode: (mode) => ipcRenderer.invoke('ai:setMode', mode),
   updateQuick: (patch) => ipcRenderer.invoke('ai:updateQuick', patch),
   getFilePath: (file) => webUtils.getPathForFile(file),
   selectFiles: () => ipcRenderer.invoke('ai:selectFiles'),
@@ -60,7 +59,6 @@ const ai: AiApi = {
   decide: (input) => ipcRenderer.invoke('ai:decide', input),
   forget: (id) => ipcRenderer.invoke('ai:forget', id),
   forgetAll: () => ipcRenderer.invoke('ai:forgetAll'),
-  operations: () => ipcRenderer.invoke('ai:operations'),
   onState: (cb) => subscribe('ai:state', cb)
 }
 const aiView: AiViewApi = {
@@ -115,9 +113,8 @@ const api = {
     }
   },
 
-  // 平台信息
+  // 应用信息
   app: {
-    getPlatform: (): Promise<string> => ipcRenderer.invoke('app:getPlatform'),
     getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion')
   },
 
@@ -156,9 +153,6 @@ const api = {
     // 确认一批终端输出已被解析，驱动主进程的输出流控
     ackOutput: (sessionId: string, generation: number, seq: number): void =>
       ipcRenderer.send('ssh:ackOutput', sessionId, generation, seq),
-
-    isConnected: (sessionId: string): Promise<boolean> =>
-      ipcRenderer.invoke('ssh:isConnected', sessionId),
 
     // 监听 SSH 数据
     onData: (sessionId: string, callback: (frame: TerminalOutputFrame) => void): (() => void) => {
@@ -287,11 +281,14 @@ const api = {
   }
 }
 
-// 管理窗口只读写已保存的会话，不接收终端、剪贴板或私钥文件接口。
+// 辅助窗口不接收 AI 助手、终端、剪贴板或私钥文件接口。
+const { aiView: _omitAiView, ...auxWindowApi } = api.window
+void _omitAiView
+
 const exposed =
   role === 'files'
     ? {
-        window: api.window,
+        window: auxWindowApi,
         app: api.app,
         theme: api.theme,
         store: {
@@ -304,7 +301,6 @@ const exposed =
         ssh: {
           connect: api.ssh.connect,
           disconnect: api.ssh.disconnect,
-          isConnected: api.ssh.isConnected,
           onError: api.ssh.onError,
           onClosed: api.ssh.onClosed,
           onHostKeyPrompt: api.ssh.onHostKeyPrompt,
@@ -318,7 +314,7 @@ const exposed =
       }
     : role === 'manager' || role === 'editor'
       ? {
-          window: api.window,
+          window: auxWindowApi,
           app: api.app,
           theme: api.theme,
           store: {

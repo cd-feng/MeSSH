@@ -207,11 +207,9 @@ export function SftpPanel({ sessionId, hostLabel, width, onClose }: SftpPanelPro
             ? { viewId, sessionId, path, busy, revision: loadRequestIdRef.current }
             : undefined
         },
-        navigate: loadDirectory,
-        close: handleManualClose,
-        settled: () => setTransferProgress(null)
+        navigate: loadDirectory
       }),
-    [sessionId, viewId, loadDirectory, handleManualClose]
+    [sessionId, viewId, loadDirectory]
   )
 
   // Esc 关闭：仅当焦点在面板内、或焦点不在任何输入目标上时才消费，

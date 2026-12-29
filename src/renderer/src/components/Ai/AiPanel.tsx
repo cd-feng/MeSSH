@@ -159,7 +159,7 @@ function moveSpotlight(event: React.PointerEvent<HTMLButtonElement>): void {
   card.style.setProperty('--spot-y', `${event.clientY - bounds.top}px`)
 }
 
-export function AiIconButton({
+function AiIconButton({
   label,
   icon,
   click,

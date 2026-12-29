@@ -17,7 +17,7 @@ export async function canTransferAttachment(path: string, size: number): Promise
   }
 }
 
-export type TransferOutcome = 'ok' | 'failed' | 'partial' | 'cancelled' | 'unknown'
+type TransferOutcome = 'ok' | 'failed' | 'partial' | 'cancelled' | 'unknown'
 export interface Transfer {
   id: string
   direction: 'upload' | 'download'
@@ -33,7 +33,7 @@ export interface Transfer {
 /** 手动和助手传输共用互斥状态，记录不含文件名、本机路径或文件内容。 */
 const transfers = new WeakMap<object, Map<string, Transfer>>()
 
-export function latestTransfer(owner: object, id: string): Transfer | undefined {
+function latestTransfer(owner: object, id: string): Transfer | undefined {
   return transfers.get(owner)?.get(id)
 }
 

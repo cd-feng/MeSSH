@@ -11,7 +11,6 @@ import type {
   AiConfigChange,
   AiControl,
   AiDecision,
-  AiMode,
   AiPrompt,
   AiQuickPatch,
   AiSelectedFile
@@ -45,14 +44,14 @@ export function registerAiHandlers(
   desktop: AiDesktop
 ): () => void {
   let test: AbortController | undefined
-  const router = new AiViewRouter(desktop.window)
+  const router = new AiViewRouter(owner)
   const send = (channel: string, data: unknown): boolean => {
     const win = owner()
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return false
     win.webContents.send(channel, data)
     return true
   }
-  const registry = desktopTools(store, desktop)
+  const registry = desktopTools(store, owner, desktop)
   let prompted: string | undefined
   const runs = new AiRunService({
     releaseTerminal: (id) => sshService.takeOverTerminal(id),
@@ -129,11 +128,6 @@ export function registerAiHandlers(
     send('ai:configChanged', saved)
     return saved
   })
-  handle('setMode', (mode: AiMode) => {
-    const saved = store.saveAiMode(mode)
-    send('ai:configChanged', saved)
-    return saved
-  })
   handle('updateQuick', async (patch: AiQuickPatch) => {
     const nextPatch: AiQuickPatch = { ...patch }
     if (nextPatch.model !== undefined && nextPatch.reasoning === undefined) {
@@ -177,7 +171,6 @@ export function registerAiHandlers(
   handle('decide', (input: AiDecision) => runs.decide(input))
   handle('forget', (id: string) => runs.forget(id))
   handle('forgetAll', () => runs.forgetAll())
-  handle('operations', () => store.listAiOperations(80))
   ipcMain.on('ai:reply', (event, id: string, value: unknown) => router.reply(event, id, value))
   ipcMain.on('ai:uiReady', (event) => router.mounted(event))
   return reset

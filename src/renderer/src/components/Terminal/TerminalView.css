@@ -371,36 +371,3 @@
 .terminal-container .xterm-viewport::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
 }
-
-.terminal-local-confirm .ant-modal-confirm-content {
-  min-width: 0;
-}
-.terminal-local-target {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.terminal-local-text {
-  padding: 12px;
-  max-height: min(38vh, 320px);
-  overflow: auto;
-  margin: 12px 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-  border-radius: var(--radius-md);
-  background: var(--glass-control);
-  box-shadow: var(--glass-polish);
-  font: 12px/1.65 var(--font-mono);
-}
-.terminal-local-description {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.terminal-local-confirm .ant-modal-confirm-btns .ant-btn-primary.ant-btn-dangerous {
-  color: var(--text-on-accent);
-  background: var(--danger-color);
-  border-color: transparent;
-}
-.terminal-local-confirm .ant-modal-confirm-btns .ant-btn-primary.ant-btn-dangerous:hover {
-  background: color-mix(in srgb, var(--danger-color) 86%, var(--text-primary));
-}

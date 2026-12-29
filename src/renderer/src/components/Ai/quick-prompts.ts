@@ -4,7 +4,7 @@ export interface QuickPrompt {
 }
 
 /** 涵盖系统巡检、容器服务、网络日志与 MeSSH 本机管理的常用运维快捷提示词池。 */
-export const QUICK_PROMPTS: readonly QuickPrompt[] = [
+const QUICK_PROMPTS: readonly QuickPrompt[] = [
   { tag: '巡检', text: '查看服务器基本信息、CPU、内存和磁盘' },
   { tag: '进程', text: '查看 CPU 和内存占用最高的前 10 个进程' },
   { tag: '磁盘', text: '检查磁盘使用率与占用最大的目录' },
@@ -36,7 +36,7 @@ export const QUICK_PROMPTS: readonly QuickPrompt[] = [
  * 牌堆式不重复抽样：每次新开会话抽取 count 条，尽量不与上几次会话重复，
  * 待整池 25 条用尽后再洗牌进入下一轮，且避免新轮首批与上一批重叠。
  */
-export class QuickPromptDeck {
+class QuickPromptDeck {
   private queue: QuickPrompt[] = []
   private lastBatch = new Set<string>()
 

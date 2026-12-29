@@ -28,7 +28,7 @@ import {
 import type { HostKeyDecision, HostKeyPromptInfo } from '../../shared/host-key'
 export type { HostKeyDecision, HostKeyPromptInfo } from '../../shared/host-key'
 
-export interface VerifyHostKeyInput {
+interface VerifyHostKeyInput {
   /** 允许注入，便于测试使用临时文件 */
   knownHostsPath: string
   host: string

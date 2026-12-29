@@ -75,7 +75,7 @@ export function modelIds(protocol: AiProtocol, body: unknown): string[] | undefi
     .slice(0, 2000)
 }
 
-export function protocolUrl(protocol: AiProtocol, base: string, model: string): string {
+function protocolUrl(protocol: AiProtocol, base: string, model: string): string {
   const url = new URL(
     base + AI_PROTOCOLS[protocol].route.replace('{model}', encodeURIComponent(model))
   )

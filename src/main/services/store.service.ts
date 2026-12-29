@@ -21,7 +21,7 @@ import {
 } from '../../shared/store'
 import { openStoreDatabase, transaction } from './store-database'
 
-export interface KeyEntity extends KeyInfo {
+interface KeyEntity extends KeyInfo {
   privateKeyRaw: string
 }
 
@@ -34,10 +34,7 @@ type Row = Record<string, SQLOutputValue>
 const CONNECTION_COLUMNS = `id, name, host, port, username, auth_type, key_id, group_id, color,
   last_connected_at, created_at`
 
-export type ConnectionMetadata = Pick<
-  StoredConnection,
-  'name' | 'host' | 'port' | 'groupId' | 'color'
->
+type ConnectionMetadata = Pick<StoredConnection, 'name' | 'host' | 'port' | 'groupId' | 'color'>
 
 export function toKeyInfo(key: KeyEntity): KeyInfo {
   const { id, name, type, publicKey, remark, createdAt } = key
@@ -59,7 +56,6 @@ export class StoreService {
   private readonly db: DatabaseSync
   private readonly ai: AiStore
   private closed = false
-  private catalogVersion = 0
 
   constructor(
     userData: string,
@@ -117,20 +113,12 @@ export class StoreService {
     return this.ai.save(input)
   }
 
-  saveAiMode(mode: AiConfig['mode']): AiConfigView {
-    return this.ai.saveMode(mode)
-  }
-
   saveAiQuick(patch: AiQuickPatch): AiConfigView {
     return this.ai.saveQuick(patch)
   }
 
   saveAiOperation(entry: AiAuditEntry): void {
     this.ai.saveOperation(entry)
-  }
-
-  listAiOperations(limit?: number): AiAuditEntry[] {
-    return this.ai.operations(limit)
   }
 
   listAiConversations(limit?: number): AiConversation[] {
@@ -181,25 +169,7 @@ export class StoreService {
     return row && this.readConnection(row)
   }
 
-  /** 用户确认期间不持有数据库锁。应用内修改看目录版本，外部连接修改看 SQLite 的版本。 */
-  catalogRevision(): string {
-    return (
-      this.catalogVersion + ':' + String(this.db.prepare('PRAGMA data_version').get()?.data_version)
-    )
-  }
-
-  /** 在同一写事务内复核预览版本，并把本批修改一起提交或回滚。 */
-  applyCatalogChange(revision: string, change: () => void): boolean {
-    let applied = false
-    transaction(this.db, () => {
-      if (this.catalogRevision() !== revision) return
-      change()
-      applied = true
-    })
-    return applied
-  }
-
-  /** 普通编辑不读写密文。只有预览中明确改了服务器或端口时才清除身份与凭据。 */
+  /** 普通编辑不读写密文。只有明确改了服务器或端口时才清除身份与凭据。 */
   updateConnectionMetadata(id: string, fields: ConnectionMetadata): void {
     const current = this.getConnectionSummary(id)
     if (!current) throw new Error('会话不存在')
@@ -218,24 +188,11 @@ export class StoreService {
         fields.color ?? null,
         id
       )
-    this.catalogVersion++
   }
 
   getConnection(id: string): StoredConnection | undefined {
     const row = this.db.prepare('SELECT * FROM connections WHERE id = ?').get(id)
     return row && this.readConnection(row)
-  }
-
-  /** 仅在用户明确选择“连接时询问”后调用。不需要先解密旧凭据。 */
-  forgetLogin(id: string, username: string): void {
-    const update = this.db
-      .prepare(
-        `UPDATE connections SET username=?, auth_type='password',
-      password=NULL, key_id=NULL, passphrase=NULL WHERE id=?`
-      )
-      .run(username, id)
-    if (!update.changes) throw new Error('会话已经删除')
-    this.catalogVersion++
   }
 
   saveConnection(conn: StoredConnection): void {
@@ -273,12 +230,10 @@ export class StoreService {
         conn.lastConnectedAt ?? null,
         conn.createdAt
       )
-    this.catalogVersion++
   }
 
   deleteConnection(id: string): void {
     this.db.prepare('DELETE FROM connections WHERE id = ?').run(id)
-    this.catalogVersion++
   }
 
   // 登录期间另一窗口可以改名、移动或删除会话；避免旧请求覆盖新配置。
@@ -303,14 +258,10 @@ export class StoreService {
 
   updateLastConnected(id: string): void {
     this.db.prepare('UPDATE connections SET last_connected_at = ? WHERE id = ?').run(Date.now(), id)
-    this.catalogVersion++
   }
 
   private reorder(write: () => void): void {
-    // AI 的变更已由 applyCatalogChange 开事务，手动拖动仍单独提交。
-    if (this.db.isTransaction) write()
-    else transaction(this.db, write)
-    this.catalogVersion++
+    transaction(this.db, write)
   }
 
   // 拖拽只更新位置和分组，不接收或重写任何凭据。旧快照、重复 ID 均回滚。
@@ -388,7 +339,6 @@ export class StoreService {
     `
       )
       .run(group.id, group.name, group.id === 'default' ? 0 : group.order)
-    this.catalogVersion++
   }
 
   saveGroupOrder(ids: string[]): void {
@@ -407,7 +357,6 @@ export class StoreService {
   deleteGroup(id: string): void {
     // 外键的 ON DELETE SET DEFAULT 在同一条语句中完成连接归组。
     if (id !== 'default') this.db.prepare('DELETE FROM connection_groups WHERE id = ?').run(id)
-    this.catalogVersion++
   }
 
   getSettings(): AppSettings | null {

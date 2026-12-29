@@ -7,7 +7,6 @@ import {
   type ReadOnlyCommand
 } from './ai-commands'
 import type { AiSftpUiCommand } from './ai-sftp'
-import type { AiApplicationUiCommand } from './ai-application'
 
 /** 公开配置和密钥写入是两个单向契约。普通设置和窗口广播均不能包含密钥。 */
 export const AI_REASONING = [
@@ -102,7 +101,7 @@ export interface AiQuickPatch {
   mode?: AiMode
 }
 
-export interface AiSettingsAPI {
+interface AiSettingsAPI {
   getConfig: () => Promise<AiConfigView>
   saveConfig: (input: AiConfigChange) => Promise<AiConfigView>
   reasoningLevels: (protocol: AiProtocol, model: string) => Promise<AiReasoning[] | undefined>
@@ -237,29 +236,12 @@ export type AiTabCommand =
       focus: boolean
     }
   | { type: 'activate'; tabId: string }
-  | { type: 'move'; tabId: string; anchorId: string; position: 'before' | 'after' }
   | { type: 'close'; targets: Array<{ tabId: string; sessionId: string; status: AiTab['status'] }> }
 export type AiUiCommand =
-  | { type: 'state' }
   | { type: 'open'; page: AiPage; section?: AiSection }
   | AiTabCommand
   | AiTerminalUiCommand
   | AiSftpUiCommand
-  | AiApplicationUiCommand
-  | AiCatalogUiCommand
-
-export type AiCatalogUiCommand =
-  | { type: 'catalog'; action: 'select'; sessionId?: string; query?: string }
-  | { type: 'catalog'; action: 'expand'; groupIds: string[]; expanded: boolean }
-  | { type: 'catalog'; action: 'refresh' }
-  | {
-      type: 'catalog'
-      action: 'login_form'
-      sessionId: string
-      username?: string
-      mode: 'password_form' | 'key'
-      keyId?: string
-    }
 
 export interface AiUiRequest {
   id: string
@@ -280,7 +262,6 @@ export interface AiSelectedFile {
 }
 
 export interface AiApi extends AiSettingsAPI {
-  setMode: (mode: AiMode) => Promise<AiConfigView>
   updateQuick: (patch: AiQuickPatch) => Promise<AiConfigView>
   getFilePath: (file: File) => string
   selectFiles: () => Promise<AiSelectedFile[]>
@@ -290,6 +271,5 @@ export interface AiApi extends AiSettingsAPI {
   decide: (input: AiDecision) => Promise<void>
   forget: (id: string) => Promise<void>
   forgetAll: () => Promise<void>
-  operations: () => Promise<AiAuditEntry[]>
   onState: (callback: (state: AiState) => void) => () => void
 }

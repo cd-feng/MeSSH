@@ -20,7 +20,8 @@ import type {
 } from '../shared/store'
 
 interface WindowAPI {
-  aiView: AiViewApi
+  /** 只向主窗口提供，辅助窗口的 preload 白名单不包含此属性。 */
+  aiView?: AiViewApi
   role: WindowRole
   openEditor: (target: SessionEditorTarget) => void
   editorTarget: () => Promise<SessionEditorTarget>
@@ -45,7 +46,6 @@ interface ThemeAPI {
 }
 
 interface AppAPI {
-  getPlatform: () => Promise<string>
   getVersion: () => Promise<string>
 }
 
@@ -67,7 +67,6 @@ interface SSHAPI {
   sendData: (sessionId: string, data: string, source?: 'input' | 'reply') => void
   resize: (sessionId: string, cols: number, rows: number) => void
   disconnect: (sessionId: string) => void
-  isConnected: (sessionId: string) => Promise<boolean>
   ackOutput: (sessionId: string, generation: number, seq: number) => void
   onData: (sessionId: string, callback: (frame: TerminalOutputFrame) => void) => () => void
   onInputError: (sessionId: string, callback: (error: string) => void) => () => void

@@ -91,9 +91,4 @@ export function registerSSHHandlers(
   ipcMain.on('ssh:hostKeyDecision', (_event, requestId: string, decision: 'accept' | 'reject') => {
     serviceFor(_event.sender).respondHostKey(requestId, decision)
   })
-
-  // 检查连接状态
-  ipcMain.handle('ssh:isConnected', (_event, sessionId: string): boolean => {
-    return serviceFor(_event.sender).isConnected(sessionId)
-  })
 }

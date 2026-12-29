@@ -14,13 +14,13 @@
  * 依据：三列固定宽度（大小 72 + 时间 96 + 操作 62 = 230）加上左右内边距 28，
  * 再给"名称"列留出至少 140px，否则文件名会全被省略号吃掉。
  */
-export const SFTP_PANEL_MIN_WIDTH = 400
+const SFTP_PANEL_MIN_WIDTH = 400
 /** 默认宽度：名称列能舒服显示常见文件名，同时终端仍保有充足宽度 */
 export const SFTP_PANEL_DEFAULT_WIDTH = 520
 /** 面板最多占容器宽度的比例（停靠分栏比浮层保守，终端是主工作区） */
-export const SFTP_PANEL_MAX_RATIO = 0.6
+const SFTP_PANEL_MAX_RATIO = 0.6
 /** 面板之外至少要留给终端的宽度 */
-export const SFTP_PANEL_MIN_TERMINAL_WIDTH = 280
+const SFTP_PANEL_MIN_TERMINAL_WIDTH = 280
 
 /**
  * 把期望宽度收敛到合法区间。

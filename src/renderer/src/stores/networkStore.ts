@@ -1,8 +1,6 @@
 import { create } from 'zustand'
 
 interface NetworkState {
-  rxBytes: number
-  txBytes: number
   rxSpeed: number // bytes per second
   txSpeed: number // bytes per second
   addRx: (bytes: number) => void
@@ -18,8 +16,6 @@ let lastRx = 0
 let lastTx = 0
 
 export const useNetworkStore = create<NetworkState>((set) => ({
-  rxBytes: 0,
-  txBytes: 0,
   rxSpeed: 0,
   txSpeed: 0,
 
@@ -37,7 +33,7 @@ export const useNetworkStore = create<NetworkState>((set) => ({
     const txSpeed = totalTx - lastTx
     lastRx = totalRx
     lastTx = totalTx
-    set({ rxBytes: totalRx, txBytes: totalTx, rxSpeed, txSpeed })
+    set({ rxSpeed, txSpeed })
   }
 }))
 

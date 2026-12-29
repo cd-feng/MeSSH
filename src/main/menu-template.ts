@@ -16,7 +16,7 @@
  */
 import type { MenuItemConstructorOptions } from 'electron'
 
-export interface MacAppMenuOptions {
+interface MacAppMenuOptions {
   appName: string
   /** 开发环境额外提供开发者工具入口；生产环境不显示 */
   isDev: boolean

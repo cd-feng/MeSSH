@@ -44,14 +44,14 @@ interface SessionTarget {
   username: string
 }
 
-export interface SessionDescription extends SessionTarget {
+interface SessionDescription extends SessionTarget {
   connected: boolean
   shellReady: boolean
   inputRevision: number
   pendingInput: boolean
 }
 
-export interface SSHSessionInfo {
+interface SSHSessionInfo {
   id: string
   client: Client
   shell: ClientChannel | null
@@ -95,13 +95,13 @@ export type { HostKeyDecision, HostKeyPromptPayload } from '../../shared/host-ke
  * 注意 ssh2 的 `readyTimeout` 覆盖整个握手，因此连接时会把它加上这个时长，
  * 否则默认 20 秒会在用户读完指纹之前就把连接掐断。
  */
-export const HOST_KEY_PROMPT_TIMEOUT_MS = 90_000
+const HOST_KEY_PROMPT_TIMEOUT_MS = 90_000
 
 const TCP_TRANSIENT_RETRY_DELAYS_MS = [250, 750]
 const MACOS_LOCAL_NETWORK_RETRY_DELAYS_MS = [250, 750, 1500, 2500, 4000]
 const TCP_TRANSIENT_ERROR_CODES = new Set(['EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'])
 
-export interface SSHConnectParams extends SessionTarget {
+interface SSHConnectParams extends SessionTarget {
   sessionId: string
   /** 由主进程指定，仅可撤销该次登录拥有的资源。 */
   owner?: symbol
@@ -992,14 +992,6 @@ export class SSHService {
     }
   }
 
-  /**
-   * 检查会话是否连接
-   */
-  isConnected(sessionId: string): boolean {
-    const session = this.sessions.get(sessionId)
-    return session?.connected ?? false
-  }
-
   // ===== SFTP 功能 =====
 
   /**
@@ -1091,18 +1083,6 @@ export class SSHService {
   sftpToken(sessionId: string): symbol | undefined {
     const session = this.sessions.get(sessionId) as SSHSessionInfoExt | undefined
     return session?.connected && session.sftp ? session.sftpToken : undefined
-  }
-
-  /** AI 路径校验必须拿到远端解析结果。无法确认时不能使用主目录的兜底行为。 */
-  async sftpRealpath(sessionId: string, path: string): Promise<string | undefined> {
-    const token = this.sftpToken(sessionId)
-    if (!token) return
-    const sftp = await this.getSftp(sessionId)
-    return new Promise((resolve) => {
-      sftp.realpath(path, (error, actual) => {
-        resolve(!error && this.sftpToken(sessionId) === token ? actual : undefined)
-      })
-    })
   }
 
   /**

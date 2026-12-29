@@ -1,4 +1,4 @@
-export type MdBlock =
+type MdBlock =
   | { type: 'heading'; level: 1 | 2 | 3 | 4; text: string }
   | { type: 'code'; lang: string; content: string }
   | { type: 'table'; headers: string[]; rows: string[][] }

@@ -8,13 +8,13 @@ import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models'
 import { AI_REASONING, type AiReasoning } from '../../shared/ai'
 import type { AiProtocol } from '../../shared/ai-protocol'
 
-export interface PiModelCapabilities {
+interface PiModelCapabilities {
   levels: AiReasoning[]
   thinkingLevelMap?: Model<AiProtocol>['thinkingLevelMap']
   compat?: Model<AiProtocol>['compat']
 }
 
-export interface PiModelLimits {
+interface PiModelLimits {
   contextWindow: number
   maxTokens: number
 }

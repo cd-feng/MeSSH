@@ -368,11 +368,6 @@ export class AiStore {
     return this.config()
   }
 
-  /** 仅切换执行模式，保留已有配置与加密密钥。 */
-  saveMode(mode: AiConfig['mode']): AiConfigView {
-    return this.saveQuick({ mode })
-  }
-
   /** 轻量切换模型、推理等级或执行模式，不重置地址与密钥。 */
   saveQuick(patch: AiQuickPatch): AiConfigView {
     if (!patch || typeof patch !== 'object') throw new Error('参数无效')
@@ -483,29 +478,6 @@ export class AiStore {
         )
       this.prune()
     })
-  }
-
-  operations(limit = 100): AiAuditEntry[] {
-    if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('记录条数无效')
-    this.prune()
-    return this.db
-      .prepare(
-        `
-      SELECT operation_id,run_id,tool,action,target_ref,status,at,exit_code FROM ai_operations
-      ORDER BY at DESC,rowid DESC LIMIT ?
-    `
-      )
-      .all(Math.min(limit, MAX_OPERATIONS))
-      .map((row) => ({
-        operationId: row.operation_id as string,
-        runId: row.run_id as string,
-        tool: row.tool as string,
-        action: row.action as string,
-        status: row.status as AiAuditEntry['status'],
-        at: row.at as number,
-        ...(row.target_ref !== null ? { targetRef: row.target_ref as string } : {}),
-        ...(row.exit_code !== null ? { exitCode: row.exit_code as number } : {})
-      }))
   }
 
   listConversations(limit = MAX_CONVERSATIONS): AiConversation[] {

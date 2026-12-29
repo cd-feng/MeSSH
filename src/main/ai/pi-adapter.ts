@@ -4,10 +4,8 @@ import type { AgentTool, ThinkingLevel } from '@earendil-works/pi-agent-core'
 import type {
   AssistantMessageEvent,
   AssistantMessageEventStream,
-  Context,
   Message,
-  Model,
-  Tool
+  Model
 } from '@earendil-works/pi-ai'
 import { DEFAULT_STREAM_RETRIES, isStreamRetryCount } from '../../shared/ai'
 import { aiEndpoint, DEFAULT_PROTOCOL, type AiProtocol } from '../../shared/ai-protocol'
@@ -20,7 +18,7 @@ import {
 } from './pi-protocols'
 
 /** 仅在主进程使用。apiKey 不进入界面状态、工具参数和模型上下文。 */
-export interface PiConfig {
+interface PiConfig {
   baseUrl: string
   protocol?: AiProtocol
   model: string
@@ -34,24 +32,7 @@ export interface PiTool {
   name: string
   description: string
   parameters: Record<string, unknown>
-  present?: () => Pick<PiTool, 'parameters' | 'description'> | undefined
   execute: (args: Record<string, unknown>, signal: AbortSignal, callId: string) => Promise<string>
-}
-
-/** 只改变本轮模型看到的声明，执行器始终按完整动作表验证。保留 Pi 的原始对话和工具状态。 */
-function modelContext(context: Context, tools: PiTool[]): Context {
-  const views = new Map(tools.map((tool) => [tool.name, tool.present?.()]))
-  const present = (tool: Tool): Tool => {
-    const view = views.get(tool.name)
-    return view ? { ...tool, ...view } : tool
-  }
-  return {
-    ...context,
-    tools: context.tools?.map(present),
-    messages: context.messages.map((m) =>
-      m.role === 'system' && m.toolsAdded ? { ...m, toolsAdded: m.toolsAdded.map(present) } : m
-    )
-  }
 }
 
 export type PiHistoryEntry =
@@ -61,13 +42,12 @@ export type PiHistoryEntry =
 /** Pi 在结束事件中给出该块的最终文本，可能修订或补齐已流出的片段。 */
 type ThinkingUpdate = { index: number; delta: string } | { index: number; content: string }
 
-export interface PiRunOptions {
+interface PiRunOptions {
   config: PiConfig
   systemPrompt: string
   prompt: string
   history?: PiHistoryEntry[]
   tools?: PiTool[]
-  showTool?: (name: string) => boolean
   onText?: (delta: string) => void
   onThinking?: (update: ThinkingUpdate) => void
   onRetry?: (attempt: number, limit: number) => void
@@ -79,13 +59,13 @@ export interface PiRunOptions {
   timeoutMs?: number
 }
 
-export interface PiRunResult {
+interface PiRunResult {
   text: string
   turns: number
   toolCalls: number
 }
 
-export interface PiTestResult {
+interface PiTestResult {
   text: true
   tools: boolean
   reasoning: boolean | null
@@ -161,17 +141,7 @@ function redact(text: string, secret?: string): string {
 }
 
 /** Pi 与各 SDK 的消息、工具层级不同。保留平台对象（含 AbortSignal）和 schema 不变。 */
-function preparePayload(
-  payload: unknown,
-  secret?: string,
-  show?: PiRunOptions['showTool']
-): unknown {
-  const visible = (value: unknown): boolean => {
-    if (!show || !value || typeof value !== 'object') return true
-    const item = value as { name?: string; function?: { name?: string } }
-    const name = item.function?.name ?? item.name
-    return !name || show(name)
-  }
+function preparePayload(payload: unknown, secret?: string): unknown {
   const visit = (value: unknown, field: string, content: boolean): unknown => {
     if (typeof value === 'string')
       return content && !['role', 'type', 'name', 'id', 'toolCallId', 'call_id'].includes(field)
@@ -179,20 +149,6 @@ function preparePayload(
         : value
     if (!value || typeof value !== 'object') return value
     if (Array.isArray(value)) {
-      if (['tools', 'toolsAdded', 'functionDeclarations'].includes(field)) {
-        return value.filter(visible).map((item) =>
-          item && typeof item === 'object' && 'functionDeclarations' in item
-            ? {
-                ...item,
-                functionDeclarations: visit(
-                  item.functionDeclarations,
-                  'functionDeclarations',
-                  false
-                )
-              }
-            : item
-        )
-      }
       return value.map((item) => visit(item, '', content))
     }
     if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
@@ -494,9 +450,8 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     streamFn: async (current, context, opts) => {
       if (++turns > maxTurns) throw (failure = new PiError('LIMIT'))
       const signal = opts?.signal ?? new AbortController().signal
-      const snapshot = modelContext(context, tools)
       const start: StartStream = (requestSignal, send) =>
-        models.streamSimple(current, snapshot, {
+        models.streamSimple(current, context, {
           ...opts,
           signal: requestSignal,
           maxRetries: 0,
@@ -508,7 +463,7 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
           cacheRetention: 'none',
           // 旧版 Claude 默认的 medium 与 high 都可能被 8192 上限截为 7168。
           thinkingBudgets: model.api === 'anthropic-messages' ? { medium: 4096 } : undefined,
-          onPayload: (payload) => preparePayload(payload, config.apiKey, options.showTool),
+          onPayload: (payload) => preparePayload(payload, config.apiKey),
           fetch: send
         })
       // 只重试当前模型轮次，保留前面已经执行的工具结果。界面实时接收增量，

@@ -11,7 +11,7 @@ import { choice, flag, integer, ok, type Args, type ToolGroup } from './registry
 
 const THEMES: ThemeMode[] = ['light', 'dark', 'cyberpunk', 'sakura']
 
-export interface AppToolAccess {
+interface AppToolAccess {
   platform: NodeJS.Platform
   version: string
   config: () => AiConfig

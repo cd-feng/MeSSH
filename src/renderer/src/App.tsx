@@ -41,11 +41,10 @@ function AppContent(): JSX.Element {
   const openManager = useCallback(() => window.api?.window.openManager(), [])
   const openKeys = useCallback(() => setKeysOpen(true), [])
 
-  const viewReady = role !== 'editor' || !!editor
   useEffect(() => {
-    if (!viewReady || !window.api?.window.aiView) return
+    if (role !== 'main' || !window.api?.window.aiView) return
     return connectAssistantView({ openNew, openManager, openKeys, settings: setSettingsSection })
-  }, [viewReady, openKeys, openManager, openNew])
+  }, [role, openKeys, openManager, openNew])
 
   useEffect(() => {
     if (files) document.title = '文件管理 · MeSSH'

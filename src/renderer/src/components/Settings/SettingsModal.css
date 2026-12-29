@@ -9,27 +9,6 @@
   border-radius: var(--radius-xl);
 }
 
-.ai-preference-notice {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 5px 12px;
-  background: var(--glass-sheen) var(--glass-bed);
-  border-top: 1px solid var(--glass-seam);
-  color: var(--text-primary);
-  font-size: 12px;
-}
-.ai-preference-notice button {
-  background: var(--glass-control);
-  border: 1px solid var(--glass-seam);
-  border-radius: var(--radius-pill);
-  padding: 3px 12px;
-  color: var(--accent-color);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
 /* ===== 页眉 ===== */
 .settings-modal-title {
   display: flex;

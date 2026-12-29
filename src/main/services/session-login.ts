@@ -2,7 +2,7 @@ import type { AnyAuthMethod, AuthenticationType } from 'ssh2'
 import type { LoginAnswer, LoginMethod, LoginPrompt, StoredConnection } from '../../shared/store'
 import type { StoreService } from './store.service'
 
-export type AskLogin = (prompt: Omit<LoginPrompt, 'requestId'>) => Promise<LoginAnswer>
+type AskLogin = (prompt: Omit<LoginPrompt, 'requestId'>) => Promise<LoginAnswer>
 type LoginStore = Pick<StoreService, 'saveLogin' | 'getKeyWithPrivate'>
 export const CANCEL_LOGIN = '已取消登录'
 

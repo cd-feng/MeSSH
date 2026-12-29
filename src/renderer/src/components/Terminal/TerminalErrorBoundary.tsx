@@ -1,11 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from 'antd'
-import { registerRendererRetry } from './terminal-observer'
-import { useTerminalStore } from '../../stores/terminalStore'
 
 interface TerminalErrorBoundaryProps {
-  tabId: string
-  sessionId: string
   /** 是否为当前激活标签，用于复用终端容器的显隐规则 */
   active: boolean
   /** 标签标题，仅用于提示文案 */
@@ -34,7 +30,6 @@ export class TerminalErrorBoundary extends Component<
   TerminalErrorBoundaryState
 > {
   state: TerminalErrorBoundaryState = { error: null }
-  private unregister?: () => void
 
   static getDerivedStateFromError(error: Error): TerminalErrorBoundaryState {
     return { error }
@@ -42,30 +37,9 @@ export class TerminalErrorBoundary extends Component<
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('[MeSSH] 终端初始化失败:', error, info.componentStack)
-    const { tabId, sessionId } = this.props
-    this.unregister?.()
-    this.unregister = registerRendererRetry(tabId, sessionId, () => {
-      const state = useTerminalStore.getState()
-      const tab = state.tabs.find((t) => t.id === tabId)
-      if (
-        !this.state.error ||
-        !this.props.active ||
-        state.activeTabId !== tabId ||
-        tab?.sessionId !== sessionId ||
-        tab.status !== 'connected'
-      )
-        return false
-      this.handleRetry()
-      return true
-    })
-  }
-
-  componentWillUnmount(): void {
-    this.unregister?.()
   }
 
   private handleRetry = (): void => {
-    this.unregister?.()
     this.setState({ error: null })
   }
 

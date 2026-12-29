@@ -12,7 +12,7 @@ export const TERMINAL_OUTPUT_MAX_BATCH_BYTES = 128 * 1024
 export const TERMINAL_OUTPUT_HIGH_WATER_BYTES = 1024 * 1024
 
 /** 未确认字节降到该值以下才恢复 SSH stream。 */
-export const TERMINAL_OUTPUT_LOW_WATER_BYTES = 256 * 1024
+const TERMINAL_OUTPUT_LOW_WATER_BYTES = 256 * 1024
 
 /** 暂停后长时间收不到 ACK 的兜底恢复时间，避免渲染进程异常导致输出永久停滞。 */
 export const TERMINAL_OUTPUT_RESUME_SAFETY_MS = 5000
@@ -44,7 +44,7 @@ function measureCodePoint(text: string, index: number): CodePointMetrics {
  * 至少会取走一个码点（即使它本身超过预算），因此当 `tail` 非空时必然已经前进，
  * 调用方可以放心循环而不会死循环。
  */
-export function takeUtf8Prefix(text: string, maxBytes: number): { head: string; tail: string } {
+function takeUtf8Prefix(text: string, maxBytes: number): { head: string; tail: string } {
   let bytes = 0
   let index = 0
 

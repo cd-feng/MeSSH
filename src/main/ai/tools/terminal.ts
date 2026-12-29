@@ -77,7 +77,7 @@ function commandPreview(
   return { text, restricted, fromModel, purpose: fromModel ? explanation : fallback + '。' }
 }
 
-export interface TerminalToolAccess {
+interface TerminalToolAccess {
   service: Pick<
     SSHService,
     | 'describeSession'
@@ -98,9 +98,7 @@ export interface TerminalToolAccess {
   ) => Promise<ConnectResult>
 }
 
-export function formatDestination(
-  target: Pick<ConnectionSummary, 'host' | 'username' | 'port'>
-): string {
+function formatDestination(target: Pick<ConnectionSummary, 'host' | 'username' | 'port'>): string {
   const host = target.host.includes(':') ? `[${target.host}]` : target.host
   return `${target.username ? target.username + '@' : ''}${host}:${target.port}`
 }

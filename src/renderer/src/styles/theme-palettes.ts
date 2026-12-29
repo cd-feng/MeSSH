@@ -11,7 +11,7 @@ import type { ITheme } from '@xterm/xterm'
 import type { TerminalTypography } from '../components/Terminal/terminal-typography'
 import type { ThemeMode } from '../stores/themeStore'
 
-export interface ThemeAntdToken {
+interface ThemeAntdToken {
   /** AntD 算法：浅色主题用 default，深色主题用 dark */
   algorithm: 'default' | 'dark'
   colorPrimary: string
@@ -28,7 +28,7 @@ export interface ThemeAntdToken {
   colorTextSecondary: string
 }
 
-export interface ThemePalette {
+interface ThemePalette {
   label: string
   antd: ThemeAntdToken
   xterm: ITheme & { background: string }

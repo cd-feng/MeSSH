@@ -17,7 +17,7 @@ import {
   type ToolGroup
 } from './registry'
 
-export interface SftpToolAccess {
+interface SftpToolAccess {
   service: Pick<
     SSHService,
     'describeSession' | 'sftpHome' | 'sftpList' | 'sftpMkdir' | 'sftpDelete' | 'sftpUpload'

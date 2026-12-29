@@ -9,7 +9,6 @@
  * - 取消会清空 `edits`；保存后 store 即最新值，清空 `edits` 结果不变。
  */
 import { MovableModal } from '../Layout/movable-modal'
-import { dismissPreview, usePreferencePreview } from './application-preview'
 import { useEffect, useState, type JSX } from 'react'
 import { App as AntApp, Button, InputNumber, Modal, Switch } from 'antd'
 import {
@@ -107,10 +106,6 @@ export function SettingsModal({
   const [ai, setAi] = useState<AiDraft>()
   const [aiBusy, setAiBusy] = useState(false)
   const [saving, setSaving] = useState(false)
-  const preview = usePreferencePreview((state) => state.current)
-  useEffect(() => {
-    if (open) dismissPreview()
-  }, [open])
   const [edits, setEdits] = useState<Partial<AppSettings>>({})
   const [version, setVersion] = useState('')
   /** 首次预览主题时记录的基准主题；null 表示本次未改动主题 */
@@ -203,309 +198,290 @@ export function SettingsModal({
   }
 
   return (
-    <>
-      {!open && preview && (
-        <div className="ai-preference-notice" role="status">
-          <span>正在预览助手建议的设置，尚未保存。10 分钟后自动还原。</span>
-          <button type="button" onClick={() => dismissPreview(preview.id)}>
-            还原预览
-          </button>
+    <Modal
+      modalRender={MovableModal}
+      open={open}
+      onCancel={handleCancel}
+      centered
+      width="min(880px, calc(100vw - 48px))"
+      destroyOnHidden
+      closable={!saving}
+      maskClosable={false}
+      className="settings-modal"
+      title={
+        <div className="settings-modal-title">
+          <span className="settings-modal-title-main">设置</span>
+          <span className="settings-modal-title-sub">偏好保存在本机</span>
         </div>
-      )}
-      <Modal
-        modalRender={MovableModal}
-        open={open}
-        onCancel={handleCancel}
-        centered
-        width="min(880px, calc(100vw - 48px))"
-        destroyOnHidden
-        closable={!saving}
-        maskClosable={false}
-        className="settings-modal"
-        title={
-          <div
-            className="settings-modal-title"
-            data-assistant-settings={
-              activeSection === 'ai' || aiBusy || aiDirty || saving
-                ? 'protected'
-                : dirty
-                  ? 'dirty'
-                  : 'clean'
-            }
-          >
-            <span className="settings-modal-title-main">设置</span>
-            <span className="settings-modal-title-sub">偏好保存在本机</span>
-          </div>
+      }
+      styles={{
+        content: { padding: 0, overflow: 'hidden' },
+        header: {
+          marginBottom: 0,
+          padding: '16px 24px 14px',
+          borderBottom: '1px solid var(--glass-seam)'
+        },
+        body: { padding: 0 },
+        footer: {
+          marginTop: 0,
+          padding: '12px 24px',
+          borderTop: '1px solid var(--glass-seam)'
         }
-        styles={{
-          content: { padding: 0, overflow: 'hidden' },
-          header: {
-            marginBottom: 0,
-            padding: '16px 24px 14px',
-            borderBottom: '1px solid var(--glass-seam)'
-          },
-          body: { padding: 0 },
-          footer: {
-            marginTop: 0,
-            padding: '12px 24px',
-            borderTop: '1px solid var(--glass-seam)'
-          }
-        }}
-        footer={
-          <div className="settings-modal-footer">
-            <span className="settings-modal-footer-note">
-              {version ? `MeSSH v${version}` : 'MeSSH'}
-              {dirty && <em className="settings-modal-dirty">有未保存的修改</em>}
-            </span>
-            <div className="settings-modal-footer-actions">
-              <Button disabled={saving} onClick={handleCancel}>
-                取消
-              </Button>
-              <Button
-                type="primary"
-                icon={<SaveOutlined />}
-                loading={saving}
-                disabled={!dirty || aiBusy}
-                onClick={handleSave}
+      }}
+      footer={
+        <div className="settings-modal-footer">
+          <span className="settings-modal-footer-note">
+            {version ? `MeSSH v${version}` : 'MeSSH'}
+            {dirty && <em className="settings-modal-dirty">有未保存的修改</em>}
+          </span>
+          <div className="settings-modal-footer-actions">
+            <Button disabled={saving} onClick={handleCancel}>
+              取消
+            </Button>
+            <Button
+              type="primary"
+              icon={<SaveOutlined />}
+              loading={saving}
+              disabled={!dirty || aiBusy}
+              onClick={handleSave}
+            >
+              保存
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="settings-layout" inert={saving}>
+        <nav className="settings-nav" aria-label="设置分类">
+          {SECTIONS.map((section) => {
+            const isActive = activeSection === section.id
+            return (
+              <button
+                key={section.id}
+                type="button"
+                className={`settings-nav-item ${isActive ? 'settings-nav-item-active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => setSection(section.id)}
               >
-                保存
-              </Button>
-            </div>
-          </div>
-        }
-      >
-        <div className="settings-layout" inert={saving}>
-          <nav className="settings-nav" aria-label="设置分类">
-            {SECTIONS.map((section) => {
-              const isActive = activeSection === section.id
-              return (
-                <button
-                  key={section.id}
-                  type="button"
-                  className={`settings-nav-item ${isActive ? 'settings-nav-item-active' : ''}`}
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => setSection(section.id)}
-                >
-                  <span className="settings-nav-icon" aria-hidden="true">
-                    {section.icon}
-                  </span>
-                  <span className="settings-nav-text">
-                    <span className="settings-nav-label">{section.label}</span>
-                    <span className="settings-nav-desc">{section.description}</span>
-                  </span>
-                </button>
-              )
-            })}
-          </nav>
+                <span className="settings-nav-icon" aria-hidden="true">
+                  {section.icon}
+                </span>
+                <span className="settings-nav-text">
+                  <span className="settings-nav-label">{section.label}</span>
+                  <span className="settings-nav-desc">{section.description}</span>
+                </span>
+              </button>
+            )
+          })}
+        </nav>
 
-          <div className="settings-content" key={activeSection}>
-            {activeSection === 'appearance' && (
-              <section className="settings-section">
-                <header className="settings-section-head">
-                  <h3 className="settings-section-title">主题</h3>
-                  <p className="settings-section-desc">
-                    点击即时预览；按「取消」会还原为打开前的主题。
-                  </p>
-                </header>
+        <div className="settings-content" key={activeSection}>
+          {activeSection === 'appearance' && (
+            <section className="settings-section">
+              <header className="settings-section-head">
+                <h3 className="settings-section-title">主题</h3>
+                <p className="settings-section-desc">
+                  点击即时预览；按「取消」会还原为打开前的主题。
+                </p>
+              </header>
 
-                <div className="theme-grid">
-                  {THEME_CYCLE.map((item) => {
-                    const selected = mode === item
-                    return (
-                      <button
-                        key={item}
-                        type="button"
-                        className={`theme-card ${selected ? 'theme-card-selected' : ''}`}
-                        aria-pressed={selected}
-                        onClick={() => handleThemeSelect(item)}
-                      >
-                        <span className="theme-card-preview" data-theme={item} aria-hidden="true">
-                          <TerminalSample mode={item} size={12} />
+              <div className="theme-grid">
+                {THEME_CYCLE.map((item) => {
+                  const selected = mode === item
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      className={`theme-card ${selected ? 'theme-card-selected' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => handleThemeSelect(item)}
+                    >
+                      <span className="theme-card-preview" data-theme={item} aria-hidden="true">
+                        <TerminalSample mode={item} size={12} />
+                      </span>
+                      <span className="theme-card-meta">
+                        <span className="theme-card-icon" aria-hidden="true">
+                          {THEME_ICONS[item]}
                         </span>
-                        <span className="theme-card-meta">
-                          <span className="theme-card-icon" aria-hidden="true">
-                            {THEME_ICONS[item]}
-                          </span>
-                          <span className="theme-card-label">{THEME_LABELS[item]}</span>
-                          {selected && <CheckOutlined className="theme-card-check" />}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
+                        <span className="theme-card-label">{THEME_LABELS[item]}</span>
+                        {selected && <CheckOutlined className="theme-card-check" />}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
 
-                <div className="settings-group" style={{ marginTop: 20 }}>
-                  <div className="setting-row">
-                    <div className="setting-row-main">
-                      <label className="setting-row-label" htmlFor="settings-remember-window-size">
-                        记住窗口位置和大小
-                      </label>
-                      <p className="setting-row-desc">
-                        下次启动时恢复主窗口的位置、大小和最大化状态。
-                      </p>
-                    </div>
-                    <div className="setting-row-control">
-                      <Switch
-                        id="settings-remember-window-size"
-                        checked={effective.rememberWindowSize ?? true}
-                        onChange={(value) => handleFieldChange('rememberWindowSize', value)}
-                      />
-                    </div>
+              <div className="settings-group" style={{ marginTop: 20 }}>
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-remember-window-size">
+                      记住窗口位置和大小
+                    </label>
+                    <p className="setting-row-desc">
+                      下次启动时恢复主窗口的位置、大小和最大化状态。
+                    </p>
+                  </div>
+                  <div className="setting-row-control">
+                    <Switch
+                      id="settings-remember-window-size"
+                      checked={effective.rememberWindowSize ?? true}
+                      onChange={(value) => handleFieldChange('rememberWindowSize', value)}
+                    />
                   </div>
                 </div>
-              </section>
-            )}
+              </div>
+            </section>
+          )}
 
-            {activeSection === 'terminal' && (
-              <section className="settings-section">
-                <header className="settings-section-head">
-                  <h3 className="settings-section-title">终端</h3>
-                  <p className="settings-section-desc">
-                    字体样式随主题切换；字号、回滚和光标设置保存后应用于所有终端。
-                  </p>
-                </header>
+          {activeSection === 'terminal' && (
+            <section className="settings-section">
+              <header className="settings-section-head">
+                <h3 className="settings-section-title">终端</h3>
+                <p className="settings-section-desc">
+                  字体样式随主题切换；字号、回滚和光标设置保存后应用于所有终端。
+                </p>
+              </header>
 
-                <div className="terminal-preview" aria-hidden="true">
-                  <TerminalSample mode={mode} size={effective.fontSize} />
-                </div>
+              <div className="terminal-preview" aria-hidden="true">
+                <TerminalSample mode={mode} size={effective.fontSize} />
+              </div>
 
-                <div className="settings-group">
-                  <div className="setting-row">
-                    <div className="setting-row-main">
-                      <label className="setting-row-label" htmlFor="settings-font-size">
-                        字体大小
-                      </label>
-                      <p className="setting-row-desc">终端字符像素大小，范围 10–24。</p>
-                    </div>
-                    <div className="setting-row-control">
-                      <InputNumber
-                        id="settings-font-size"
-                        min={10}
-                        max={24}
-                        value={effective.fontSize}
-                        onChange={(value) => handleFieldChange('fontSize', value ?? 14)}
-                      />
-                    </div>
+              <div className="settings-group">
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-font-size">
+                      字体大小
+                    </label>
+                    <p className="setting-row-desc">终端字符像素大小，范围 10–24。</p>
                   </div>
-
-                  <div className="setting-row">
-                    <div className="setting-row-main">
-                      <label className="setting-row-label" htmlFor="settings-scrollback">
-                        滚动缓冲行数
-                      </label>
-                      <p className="setting-row-desc">保留的历史行数，越大越占内存。</p>
-                    </div>
-                    <div className="setting-row-control">
-                      <InputNumber
-                        id="settings-scrollback"
-                        min={1000}
-                        max={100000}
-                        step={1000}
-                        value={effective.scrollback}
-                        onChange={(value) => handleFieldChange('scrollback', value ?? 10000)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="setting-row">
-                    <div className="setting-row-main">
-                      <label className="setting-row-label" htmlFor="settings-cursor-blink">
-                        光标闪烁
-                      </label>
-                      <p className="setting-row-desc">关闭后光标保持常亮，适合录制演示。</p>
-                    </div>
-                    <div className="setting-row-control">
-                      <Switch
-                        id="settings-cursor-blink"
-                        checked={effective.cursorBlink}
-                        onChange={(value) => handleFieldChange('cursorBlink', value)}
-                      />
-                    </div>
+                  <div className="setting-row-control">
+                    <InputNumber
+                      id="settings-font-size"
+                      min={10}
+                      max={24}
+                      value={effective.fontSize}
+                      onChange={(value) => handleFieldChange('fontSize', value ?? 14)}
+                    />
                   </div>
                 </div>
-              </section>
-            )}
 
-            {activeSection === 'connection' && (
-              <section className="settings-section">
-                <header className="settings-section-head">
-                  <h3 className="settings-section-title">连接与认证</h3>
-                  <p className="settings-section-desc">以下设置在下一次建立连接时生效。</p>
-                </header>
-
-                <div className="settings-group">
-                  <div className="setting-row">
-                    <div className="setting-row-main">
-                      <label className="setting-row-label" htmlFor="settings-connect-timeout">
-                        连接超时
-                      </label>
-                      <p className="setting-row-desc">TCP 建连与握手的等待上限。</p>
-                    </div>
-                    <div className="setting-row-control">
-                      <InputNumber
-                        id="settings-connect-timeout"
-                        min={5}
-                        max={60}
-                        addonAfter="秒"
-                        value={effective.connectionTimeout}
-                        onChange={(value) => handleFieldChange('connectionTimeout', value ?? 20)}
-                      />
-                    </div>
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-scrollback">
+                      滚动缓冲行数
+                    </label>
+                    <p className="setting-row-desc">保留的历史行数，越大越占内存。</p>
                   </div>
-
-                  <div className="setting-row">
-                    <div className="setting-row-main">
-                      <label className="setting-row-label" htmlFor="settings-keepalive">
-                        心跳间隔
-                      </label>
-                      <p className="setting-row-desc">SSH 层保活探测间隔，避免空闲被回收。</p>
-                    </div>
-                    <div className="setting-row-control">
-                      <InputNumber
-                        id="settings-keepalive"
-                        min={10}
-                        max={120}
-                        addonAfter="秒"
-                        value={effective.keepaliveInterval}
-                        onChange={(value) => handleFieldChange('keepaliveInterval', value ?? 30)}
-                      />
-                    </div>
+                  <div className="setting-row-control">
+                    <InputNumber
+                      id="settings-scrollback"
+                      min={1000}
+                      max={100000}
+                      step={1000}
+                      value={effective.scrollback}
+                      onChange={(value) => handleFieldChange('scrollback', value ?? 10000)}
+                    />
                   </div>
                 </div>
-              </section>
-            )}
 
-            {open && activeSection === 'ai' && (
-              <AiSettingsSection draft={ai} onChange={setAi} onBusy={setAiBusy} />
-            )}
-
-            {activeSection === 'about' && (
-              <section className="settings-section">
-                <header className="settings-section-head">
-                  <h3 className="settings-section-title">关于</h3>
-                  <p className="settings-section-desc">版本信息与各项设置的生效时机。</p>
-                </header>
-
-                <div className="about-card">
-                  <div className="about-brand">
-                    <img src={logo} width="20" height="20" className="about-brand-icon" alt="" />
-                    <span className="about-brand-name">MeSSH</span>
-                    <span className="about-brand-version">{version ? `v${version}` : '—'}</span>
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-cursor-blink">
+                      光标闪烁
+                    </label>
+                    <p className="setting-row-desc">关闭后光标保持常亮，适合录制演示。</p>
                   </div>
-                  <p className="about-desc">跨平台 SSH 客户端 · Electron + React + xterm.js</p>
+                  <div className="setting-row-control">
+                    <Switch
+                      id="settings-cursor-blink"
+                      checked={effective.cursorBlink}
+                      onChange={(value) => handleFieldChange('cursorBlink', value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {activeSection === 'connection' && (
+            <section className="settings-section">
+              <header className="settings-section-head">
+                <h3 className="settings-section-title">连接与认证</h3>
+                <p className="settings-section-desc">以下设置在下一次建立连接时生效。</p>
+              </header>
+
+              <div className="settings-group">
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-connect-timeout">
+                      连接超时
+                    </label>
+                    <p className="setting-row-desc">TCP 建连与握手的等待上限。</p>
+                  </div>
+                  <div className="setting-row-control">
+                    <InputNumber
+                      id="settings-connect-timeout"
+                      min={5}
+                      max={60}
+                      addonAfter="秒"
+                      value={effective.connectionTimeout}
+                      onChange={(value) => handleFieldChange('connectionTimeout', value ?? 20)}
+                    />
+                  </div>
                 </div>
 
-                <ul className="about-list">
-                  <li>主题切换立即生效，并保存在本机。</li>
-                  <li>终端字体随主题即时切换；字号、回滚与光标设置保存后即时生效。</li>
-                  <li>连接与认证设置在下一次连接时生效。</li>
-                  <li>配置保存在本机 SQLite 数据库中。密码、私钥和私钥口令由系统加密。</li>
-                </ul>
-              </section>
-            )}
-          </div>
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-keepalive">
+                      心跳间隔
+                    </label>
+                    <p className="setting-row-desc">SSH 层保活探测间隔，避免空闲被回收。</p>
+                  </div>
+                  <div className="setting-row-control">
+                    <InputNumber
+                      id="settings-keepalive"
+                      min={10}
+                      max={120}
+                      addonAfter="秒"
+                      value={effective.keepaliveInterval}
+                      onChange={(value) => handleFieldChange('keepaliveInterval', value ?? 30)}
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {open && activeSection === 'ai' && (
+            <AiSettingsSection draft={ai} onChange={setAi} onBusy={setAiBusy} />
+          )}
+
+          {activeSection === 'about' && (
+            <section className="settings-section">
+              <header className="settings-section-head">
+                <h3 className="settings-section-title">关于</h3>
+                <p className="settings-section-desc">版本信息与各项设置的生效时机。</p>
+              </header>
+
+              <div className="about-card">
+                <div className="about-brand">
+                  <img src={logo} width="20" height="20" className="about-brand-icon" alt="" />
+                  <span className="about-brand-name">MeSSH</span>
+                  <span className="about-brand-version">{version ? `v${version}` : '—'}</span>
+                </div>
+                <p className="about-desc">跨平台 SSH 客户端 · Electron + React + xterm.js</p>
+              </div>
+
+              <ul className="about-list">
+                <li>主题切换立即生效，并保存在本机。</li>
+                <li>终端字体随主题即时切换；字号、回滚与光标设置保存后即时生效。</li>
+                <li>连接与认证设置在下一次连接时生效。</li>
+                <li>配置保存在本机 SQLite 数据库中。密码、私钥和私钥口令由系统加密。</li>
+              </ul>
+            </section>
+          )}
         </div>
-      </Modal>
-    </>
+      </div>
+    </Modal>
   )
 }

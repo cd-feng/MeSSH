@@ -1,12 +1,11 @@
 import { compile } from '@earendil-works/pi-schema'
 import type { AiApproval, AiMode, AiOutcome, AiUiCommand } from '../../../shared/ai'
 import type { PiTool } from '../pi-adapter'
-import type { WindowRole } from '../../../shared/store'
 import type { TerminalInputStage } from '../../../shared/terminal'
 import { DEFAULT_AI_READ_ONLY_COMMANDS, type ReadOnlyCommand } from '../../../shared/ai-commands'
 
 export type Args = Record<string, unknown>
-export type Access = 'read' | 'query' | 'write'
+type Access = 'read' | 'query' | 'write'
 
 export function allowsAction(
   mode: AiMode,
@@ -44,7 +43,7 @@ export interface ActionContext {
   setInterrupt: (action?: () => boolean) => void
   setTerminalInput: (stage?: TerminalInputStage) => void
   resolveAttachment?: (id: string) => AiAttachmentRecord | undefined
-  ui: (command: AiUiCommand, role?: WindowRole, timeoutMs?: number) => Promise<unknown>
+  ui: (command: AiUiCommand, timeoutMs?: number) => Promise<unknown>
 }
 
 export interface ActionResult {
@@ -69,7 +68,7 @@ export interface ToolGroup {
   actions: Record<string, Action>
 }
 
-export type ToolGroups = Record<string, ToolGroup>
+type ToolGroups = Record<string, ToolGroup>
 
 export const str = (maxLength = 256): Args => ({ type: 'string', minLength: 1, maxLength })
 export const choice = (...values: string[]): Args => ({ type: 'string', enum: values })

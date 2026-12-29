@@ -1,4 +1,4 @@
-export type TerminalShortcutAction = 'newTab' | 'closeTab' | 'search'
+type TerminalShortcutAction = 'newTab' | 'closeTab' | 'search'
 
 interface TerminalShortcutInput {
   key: string
