@@ -34,6 +34,7 @@ interface WindowAPI {
   onConnectSession: (callback: (id: string) => void) => () => void
   openKeys: () => void
   onOpenKeys: (callback: () => void) => () => void
+  setKeysOpen?: (open: boolean) => void
   minimize: () => void
   maximize: () => void
   close: () => void

@@ -24,12 +24,23 @@ export const AI_MODES = ['readonly', 'full'] as const
 export type AiMode = (typeof AI_MODES)[number]
 export const DEFAULT_STREAM_RETRIES = 5
 export const MAX_STREAM_RETRIES = 20
+export const DEFAULT_MAX_CONTEXT_TOKENS = 1_000_000
+export const MIN_MAX_CONTEXT_TOKENS = 8_192
+export const MAX_MAX_CONTEXT_TOKENS = 10_000_000
 export function isStreamRetryCount(value: unknown): value is number {
   return (
     typeof value === 'number' &&
     Number.isInteger(value) &&
     value >= 0 &&
     value <= MAX_STREAM_RETRIES
+  )
+}
+export function isMaxContextTokens(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_MAX_CONTEXT_TOKENS &&
+    value <= MAX_MAX_CONTEXT_TOKENS
   )
 }
 
@@ -43,6 +54,7 @@ export interface AiConfig {
   confirmCommands: string[]
   readOnlyCommands: ReadOnlyCommand[]
   streamRetries: number
+  maxContextTokens: number
   webEnabled: boolean
   webSearchEngine: 'bing' | 'duckduckgo'
   auth: 'none' | 'key'
@@ -71,6 +83,7 @@ export const DEFAULT_AI_CONFIG: AiConfigView = {
   confirmCommands: [...DEFAULT_AI_CONFIRM_COMMANDS],
   readOnlyCommands: [...DEFAULT_AI_READ_ONLY_COMMANDS],
   streamRetries: DEFAULT_STREAM_RETRIES,
+  maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
   webEnabled: false,
   webSearchEngine: 'bing',
   allowInsecureHttp: false,
@@ -174,6 +187,8 @@ export interface AiStep extends AiAuditEntry {
   title: string
   summary: string
   detail?: string
+  /** 脱敏后的工具执行输出源数据，供展开查看与持久化留存。 */
+  output?: string
 }
 
 export interface AiConversation {
@@ -230,6 +245,13 @@ export interface AiState {
   run?: AiRun
 }
 
+export interface AiPromptTabHint {
+  id: string
+  title: string
+  status: AiTab['status']
+  active: boolean
+}
+
 export interface AiPrompt {
   conversationId?: string
   text: string
@@ -237,6 +259,8 @@ export interface AiPrompt {
   tabId?: string
   tabSessionId?: string
   connectionId?: string
+  /** 当前已打开终端的轻量元数据，仅用于未 @ 指定目标时辅助 AI 自动识别或发起选择。 */
+  openTabs?: AiPromptTabHint[]
   attachments?: AiAttachmentInput[]
   images?: AiImageInput[]
 }

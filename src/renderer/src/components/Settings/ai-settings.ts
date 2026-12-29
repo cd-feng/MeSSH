@@ -6,7 +6,13 @@ import type {
   AiReasoning
 } from '../../../../shared/ai'
 import { aiEndpoint, sameApiKeyScope } from '../../../../shared/ai-protocol'
-import { isStreamRetryCount, MAX_STREAM_RETRIES } from '../../../../shared/ai'
+import {
+  isMaxContextTokens,
+  isStreamRetryCount,
+  MAX_MAX_CONTEXT_TOKENS,
+  MAX_STREAM_RETRIES,
+  MIN_MAX_CONTEXT_TOKENS
+} from '../../../../shared/ai'
 import {
   isValidConfirmCommand,
   MAX_CONFIRM_COMMANDS,
@@ -33,6 +39,7 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
     confirmCommands,
     readOnlyCommands,
     streamRetries,
+    maxContextTokens,
     webEnabled,
     webSearchEngine,
     allowInsecureHttp,
@@ -51,6 +58,7 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
       confirmCommands: [...confirmCommands],
       readOnlyCommands: [...readOnlyCommands],
       streamRetries,
+      maxContextTokens,
       webEnabled,
       webSearchEngine,
       allowInsecureHttp,
@@ -103,6 +111,7 @@ export function aiChanged({ saved, value }: AiDraft): boolean {
     'reasoning',
     'mode',
     'streamRetries',
+    'maxContextTokens',
     'webEnabled',
     'webSearchEngine',
     'auth',
@@ -171,6 +180,8 @@ export function aiIssue(draft: AiDraft, purpose: 'save' | 'test' | 'list'): stri
     return '所选模型不支持此推理等级，请改用「跟随模型」或选择可用等级'
   if (!isStreamRetryCount(change.streamRetries))
     return `自动重试次数应为 0 到 ${MAX_STREAM_RETRIES} 之间的整数`
+  if (!isMaxContextTokens(change.maxContextTokens))
+    return `最大上下文应为 ${MIN_MAX_CONTEXT_TOKENS.toLocaleString()} 到 ${MAX_MAX_CONTEXT_TOKENS.toLocaleString()} 之间的整数`
   if (!normalizeReadOnlyCommands(change.readOnlyCommands)) return '请选择支持的只读命令'
   if (
     draft.value.confirmCommands.length > MAX_CONFIRM_COMMANDS ||

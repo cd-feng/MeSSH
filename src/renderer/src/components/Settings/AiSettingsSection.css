@@ -77,6 +77,55 @@
 .ai-settings-commands .ant-btn-link {
   height: 28px;
 }
+.ai-settings-context {
+  flex-wrap: wrap;
+}
+.ai-settings-context .ant-input-number {
+  width: 128px;
+  flex-shrink: 0;
+}
+.ai-settings-unit {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.ai-context-presets {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ai-context-preset {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-seam);
+  background: transparent;
+  color: var(--text-secondary);
+  font:
+    11px/1 'MeSSH JetBrains Mono',
+    var(--font-mono);
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast),
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+.ai-context-preset:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--accent-color) 45%, var(--glass-seam));
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+.ai-context-preset[data-active='true'] {
+  border-color: color-mix(in srgb, var(--accent-color) 65%, var(--glass-seam));
+  background: var(--active-bg);
+  color: var(--accent-color);
+  font-weight: 600;
+}
+.ai-context-preset:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .ai-settings-retries .ant-input-number {
   width: 72px;
   flex-shrink: 0;

@@ -28,9 +28,11 @@ import { registerGpuStatus } from './gpu-status'
 
 let mainWindow: BrowserWindow | null = null
 const editors = new Map<BrowserWindow, SessionEditorTarget>()
+const editorParents = new Map<BrowserWindow, 'main' | 'manager'>()
 let filesWindow: BrowserWindow | null = null
 const filesService = new SSHService()
 let managerWindow: BrowserWindow | null = null
+let keysModalOpen = false
 let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
 let resetAssistant: () => void
@@ -144,8 +146,13 @@ function createAppWindow(
       )
   const minimum =
     role === 'editor' ? { width: 410, height: 306 } : owner ? managerMinimum : mainMinimum
+  const attachParent =
+    (role === 'manager' || role === 'editor') && !keysModalOpen && owner && !owner.isDestroyed()
+      ? owner
+      : undefined
   const win = new BrowserWindow({
     ...bounds,
+    ...(attachParent ? { parent: attachParent } : {}),
     minWidth: Math.min(minimum.width, bounds.width),
     minHeight: Math.min(minimum.height, bounds.height),
     show: false,
@@ -223,6 +230,35 @@ function createAppWindow(
   return win
 }
 
+function syncOwnedWindowParents(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const liveManager = managerWindow && !managerWindow.isDestroyed() ? managerWindow : null
+  if (keysModalOpen) {
+    // 主窗口打开密钥管理器时，临时解除子窗口附着，避免会话管理或编辑窗遮挡主窗口内的密钥管理器。
+    for (const editor of editors.keys()) {
+      if (!editor.isDestroyed()) editor.setParentWindow(null)
+    }
+    if (liveManager) liveManager.setParentWindow(null)
+    return
+  }
+  if (liveManager) liveManager.setParentWindow(mainWindow)
+  for (const editor of editors.keys()) {
+    if (editor.isDestroyed()) continue
+    const preferred =
+      editorParents.get(editor) === 'manager' && liveManager ? liveManager : mainWindow
+    editor.setParentWindow(preferred)
+  }
+}
+
+function setKeysModalActive(active: boolean): void {
+  if (keysModalOpen === active) return
+  keysModalOpen = active
+  syncOwnedWindowParents()
+  if (active && mainWindow && !mainWindow.isDestroyed()) {
+    focusWindow(mainWindow)
+  }
+}
+
 function openSessionManager(): void {
   if (!mainWindow) return
   if (managerWindow) {
@@ -234,8 +270,20 @@ function openSessionManager(): void {
     focusWindow(managerWindow)
     return
   }
-  // 独立非模态窗口，切回终端时不遮挡主窗口。
+  // 附着于主窗口的非模态子窗口，点击主窗口时保持置顶于主应用之上而不遮挡其他桌面软件。
   managerWindow = createAppWindow('manager', mainWindow)
+  managerWindow.on('close', () => {
+    // 关闭会话管理前，将归属其下的编辑窗改挂到主窗口，避免连带关闭未保存的会话表单。
+    for (const [editor, kind] of editorParents) {
+      if (kind !== 'manager' || editor.isDestroyed()) continue
+      editorParents.set(editor, 'main')
+      if (!keysModalOpen && mainWindow && !mainWindow.isDestroyed()) {
+        editor.setParentWindow(mainWindow)
+      } else {
+        editor.setParentWindow(null)
+      }
+    }
+  })
   managerWindow.once('closed', () => {
     managerWindow = null
   })
@@ -250,7 +298,11 @@ function openSessionEditor(owner: BrowserWindow, target: SessionEditorTarget): v
   }
   const editor = createAppWindow('editor', owner, !!target.editingId)
   editors.set(editor, target)
-  editor.once('closed', () => editors.delete(editor))
+  editorParents.set(editor, owner === managerWindow ? 'manager' : 'main')
+  editor.once('closed', () => {
+    editors.delete(editor)
+    editorParents.delete(editor)
+  })
 }
 
 function openFilesWindow(): void {
@@ -291,8 +343,10 @@ function createWindow(): void {
     if (windowBoundsTimer) clearTimeout(windowBoundsTimer)
     windowBoundsTimer = null
     mainWindow = null
+    keysModalOpen = false
     resetAssistant()
     for (const editor of editors.keys()) editor.destroy()
+    editorParents.clear()
     managerWindow?.destroy()
     filesWindow?.destroy()
   })
@@ -395,7 +449,8 @@ if (!gotTheLock) {
       editors,
       openEditor: openSessionEditor,
       openManager: openSessionManager,
-      openFiles: openFilesWindow
+      openFiles: openFilesWindow,
+      setKeysOpen: setKeysModalActive
     })
 
     // IPC: 主题相关

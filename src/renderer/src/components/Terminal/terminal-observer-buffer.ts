@@ -34,7 +34,10 @@ export function sensitiveLine(buffer: IBuffer, matches = isSensitivePrompt): boo
 export function atShellPrompt(buffer: IBuffer): boolean {
   if (buffer.type !== 'normal') return false
   const row = buffer.getLine(buffer.baseY + buffer.cursorY)
-  if (!row || row.translateToString(true, buffer.cursorX).trim()) return false
+  if (!row) return false
+  const afterCursor = row.translateToString(true, buffer.cursorX)
+  // 兼容 zsh / powerlevel10k 等右侧提示符（RPROMPT）：光标后以至少两个空格隔开的右对齐文本不是用户输入。
+  if (afterCursor.trim() && !/^[ \t]{2,}/.test(afterCursor)) return false
   return /[$#%❯➜λ»]$/u.test(row.translateToString(true, 0, buffer.cursorX).trimEnd())
 }
 

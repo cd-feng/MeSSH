@@ -6,13 +6,21 @@ import {
   DEFAULT_AI_CONFIRM_COMMANDS,
   DEFAULT_AI_READ_ONLY_COMMANDS
 } from '../../shared/ai-commands'
-import { DEFAULT_STREAM_RETRIES, MAX_STREAM_RETRIES } from '../../shared/ai'
+import {
+  DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_STREAM_RETRIES,
+  MAX_MAX_CONTEXT_TOKENS,
+  MAX_STREAM_RETRIES,
+  MIN_MAX_CONTEXT_TOKENS
+} from '../../shared/ai'
 
 const DATABASE_FILENAME = 'messh.sqlite3'
 const DEFAULT_CONFIRM_COMMANDS_SQL = JSON.stringify(DEFAULT_AI_CONFIRM_COMMANDS)
 const readOnlyColumn = `read_only_commands TEXT NOT NULL DEFAULT '${JSON.stringify(DEFAULT_AI_READ_ONLY_COMMANDS)}'`
 const retriesColumn = `stream_retries INTEGER NOT NULL DEFAULT ${DEFAULT_STREAM_RETRIES}
   CHECK (stream_retries BETWEEN 0 AND ${MAX_STREAM_RETRIES})`
+const maxContextColumn = `max_context_tokens INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_CONTEXT_TOKENS}
+  CHECK (max_context_tokens BETWEEN ${MIN_MAX_CONTEXT_TOKENS} AND ${MAX_MAX_CONTEXT_TOKENS})`
 
 // 只在空库中初始化，建表、默认分组和版本号一起提交。
 const schema = `
@@ -84,6 +92,7 @@ const aiConversationsSchema = `
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     entries TEXT NOT NULL,
+    context TEXT,
     updated_at INTEGER NOT NULL
   ) STRICT;
   CREATE INDEX IF NOT EXISTS ai_conversations_updated ON ai_conversations(updated_at DESC);
@@ -101,6 +110,7 @@ const aiSchema = `
     confirm_commands TEXT NOT NULL DEFAULT '${DEFAULT_CONFIRM_COMMANDS_SQL}',
     ${readOnlyColumn},
     ${retriesColumn},
+    ${maxContextColumn},
     auth TEXT NOT NULL CHECK (auth IN ('none', 'key')),
     allow_insecure_http INTEGER NOT NULL CHECK (allow_insecure_http IN (0, 1)),
     api_key BLOB,
@@ -185,12 +195,18 @@ export function openStoreDatabase(userData: string): DatabaseSync {
           .all()
           .map((row) => row.name)
       )
-      if (!columns.has('read_only_commands') || !columns.has('stream_retries')) {
+      if (
+        !columns.has('read_only_commands') ||
+        !columns.has('stream_retries') ||
+        !columns.has('max_context_tokens')
+      ) {
         transaction(db, () => {
           if (!columns.has('read_only_commands'))
             db.exec(`ALTER TABLE ai_config ADD COLUMN ${readOnlyColumn}`)
           if (!columns.has('stream_retries'))
             db.exec(`ALTER TABLE ai_config ADD COLUMN ${retriesColumn}`)
+          if (!columns.has('max_context_tokens'))
+            db.exec(`ALTER TABLE ai_config ADD COLUMN ${maxContextColumn}`)
         })
       }
       // 早期助手预览库仅有 Chat Completions。新增列有默认值，不修改密文或现有偏好。
@@ -214,6 +230,16 @@ export function openStoreDatabase(userData: string): DatabaseSync {
           .get()
       ) {
         transaction(db, () => db.exec(aiConversationsSchema))
+      } else {
+        const convColumns = new Set(
+          db
+            .prepare("PRAGMA table_info('ai_conversations')")
+            .all()
+            .map((row) => row.name)
+        )
+        if (!convColumns.has('context')) {
+          transaction(db, () => db.exec('ALTER TABLE ai_conversations ADD COLUMN context TEXT'))
+        }
       }
     } else {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')

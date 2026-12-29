@@ -38,7 +38,8 @@ export function appTool(access: AppToolAccess): ToolGroup {
             aiMode: cfg.mode,
             confirmCommands: cfg.confirmCommands,
             readOnlyCommands: cfg.readOnlyCommands,
-            streamRetries: cfg.streamRetries
+            streamRetries: cfg.streamRetries,
+            maxContextTokens: cfg.maxContextTokens
           })
         }
       },

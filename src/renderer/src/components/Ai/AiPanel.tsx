@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type JSX,
@@ -11,15 +12,12 @@ import { App as AntApp, Dropdown, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowUpOutlined,
   CheckOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
   CodeOutlined,
   CloseOutlined,
-  CloseCircleOutlined,
   DeleteOutlined,
+  DesktopOutlined,
   FileOutlined,
   HistoryOutlined,
-  LoadingOutlined,
   MessageOutlined,
   PauseOutlined,
   PictureOutlined,
@@ -37,26 +35,29 @@ import {
   MAX_AI_IMAGES,
   type AiApproval,
   type AiControl,
-  type AiMessage,
   type AiMode,
   type AiModelCapabilities,
   type AiQuickPatch,
   type AiReasoning,
-  type AiRun,
-  type AiStep
+  type AiRun
 } from '../../../../shared/ai'
 import { aiError, useAiStore } from '../../stores/aiStore'
+import { useConnectionStore } from '../../stores/connectionStore'
 import { useTerminalStore } from '../../stores/terminalStore'
+import { sessionAddress } from '../Layout/recent-sessions'
 import { AiTerminalActions } from '../Terminal/AiTerminalControl'
 import { focusTerminalInput } from '../Terminal/terminal-observer'
 import { Sparkle } from './AiButton'
 import { AiMarkdown } from './AiMarkdown'
+import { AiMentionMenu } from './AiMentionMenu'
+import { findMentionTrigger, type MentionOption, type MentionTrigger } from './mention'
+import { AiProcessGroup } from './AiProcessGroup'
 import { AiThoughtLine } from './AiThoughtLine'
-import { AiTarget } from './AiTarget'
 import { AiDraftImages } from './AiDraftImages'
 import { addDraftImages } from './draft-images'
+import { groupFeedEntries } from './feed-groups'
 import { defaultQuickPromptDeck, type QuickPrompt } from './quick-prompts'
-import { promptTarget } from './target'
+import { identity, promptTarget } from './target'
 import './AiPanel.css'
 
 const MODES: Record<AiMode, string> = { readonly: '只读', full: '完全控制' }
@@ -141,15 +142,6 @@ function SendPlaneIcon(): JSX.Element {
     </svg>
   )
 }
-const statuses: Record<AiStep['status'], string> = {
-  running: '进行中',
-  ok: '完成',
-  failed: '失败',
-  denied: '未批准',
-  partial: '部分完成',
-  unknown: '结果未知',
-  cancelled: '已取消'
-}
 const phases: Record<AiRun['phase'], string> = {
   thinking: '正在回复',
   working: '正在执行',
@@ -192,123 +184,6 @@ function AiIconButton({
   )
 }
 
-function stepIcon(status: AiStep['status']): JSX.Element {
-  return status === 'running' ? (
-    <LoadingOutlined />
-  ) : status === 'ok' ? (
-    <CheckCircleOutlined />
-  ) : status === 'failed' ? (
-    <CloseCircleOutlined />
-  ) : status === 'cancelled' ? (
-    <StopOutlined />
-  ) : (
-    <WarningOutlined />
-  )
-}
-
-function stepDetail({ tool, action, detail }: AiStep): ReactNode {
-  if (!detail || tool !== 'web' || (action !== 'read' && action !== 'browse')) return detail
-  const source = /^来源：(https:\/\/[^\s\\]+)(?=\n|$)/.exec(detail)
-  if (!source) return detail
-  const url = URL.parse(source[1])
-  if (!url || url.protocol !== 'https:' || url.username || url.password) return detail
-  return (
-    <>
-      来源：
-      <a href={url.href} target="_blank" rel="noreferrer" className="ai-md-link">
-        {url.href}
-      </a>
-      {detail.slice(source[0].length)}
-    </>
-  )
-}
-
-function StepGroup({ steps, run }: { steps: AiStep[]; run?: AiRun }): JSX.Element {
-  const running = [...steps].reverse().find((s) => s.status === 'running')
-  const waiting =
-    running &&
-    run?.phase === 'working' &&
-    running.runId === run.id &&
-    run.terminalInput?.stage === 'waiting'
-  const failed = steps.filter((s) => s.status === 'failed').length
-  const warned = steps.filter((s) => ['denied', 'partial', 'unknown'].includes(s.status)).length
-  // 主动接管会取消命令等待，不代表远端执行失败。
-  const cancelled = steps.filter((s) => s.status === 'cancelled').length
-  const overall: AiStep['status'] = running
-    ? 'running'
-    : failed
-      ? 'failed'
-      : warned
-        ? 'unknown'
-        : cancelled
-          ? 'cancelled'
-          : 'ok'
-  const label = running
-    ? `${running.title}${steps.length > 1 ? `（共 ${steps.length} 步）` : ''}`
-    : steps.length === 1
-      ? steps[0].title
-      : `已调用 ${steps.length} 个工具`
-  const badge = waiting
-    ? '等待输入'
-    : running
-      ? '进行中'
-      : failed + warned > 0
-        ? `${failed + warned} 项异常`
-        : cancelled && steps.length > 1
-          ? `${cancelled} 项取消`
-          : statuses[overall]
-  return (
-    <details className="ai-step-group" data-status={overall}>
-      <summary>
-        <span className="ai-step-icon">
-          {waiting ? <ClockCircleOutlined /> : stepIcon(overall)}
-        </span>
-        <span className="ai-step-title">{label}</span>
-        <small>{badge}</small>
-        <RightOutlined className="ai-step-chevron" />
-      </summary>
-      <div className="ai-step-list">
-        {steps.map((entry) => (
-          <div className="ai-step" data-status={entry.status} key={entry.operationId}>
-            <div className="ai-step-head">
-              <span className="ai-step-icon">{stepIcon(entry.status)}</span>
-              <span>{entry.title}</span>
-              <code>
-                {entry.tool}.{entry.action}
-              </code>
-              <small>{statuses[entry.status]}</small>
-            </div>
-            <div className="ai-step-body">
-              <div>{entry.summary}</div>
-              {entry.detail && <pre>{stepDetail(entry)}</pre>}
-              {entry.exitCode !== undefined && <small>退出码 {entry.exitCode}</small>}
-            </div>
-          </div>
-        ))}
-      </div>
-    </details>
-  )
-}
-
-type FeedBlock =
-  | { kind: 'message'; entry: AiMessage }
-  | { kind: 'thinking'; entry: AiMessage }
-  | { kind: 'steps'; key: string; steps: AiStep[] }
-
-function groupEntries(entries: Array<AiMessage | AiStep>): FeedBlock[] {
-  const blocks: FeedBlock[] = []
-  for (const entry of entries) {
-    if (entry.kind === 'message') {
-      blocks.push({ kind: entry.role === 'thinking' ? 'thinking' : 'message', entry })
-      continue
-    }
-    const last = blocks.at(-1)
-    if (last?.kind === 'steps') last.steps.push(entry)
-    else blocks.push({ kind: 'steps', key: entry.operationId, steps: [entry] })
-  }
-  return blocks
-}
-
 function CommandPreview({ command }: { command: NonNullable<AiApproval['command']> }): JSX.Element {
   const [expanded, setExpanded] = useState(false)
   return (
@@ -341,9 +216,15 @@ function CommandPreview({ command }: { command: NonNullable<AiApproval['command'
 
 function Approval({ approval, runId }: { approval: AiApproval; runId: string }): JSX.Element {
   const { message } = AntApp.useApp()
-  const [selected, setSelected] = useState(() =>
-    approval.kind === 'batch' ? (approval.items?.map((i) => i.id) ?? []) : []
-  )
+  const [selected, setSelected] = useState<string[]>(() => {
+    if (approval.kind === 'batch') return approval.items?.map((i) => i.id) ?? []
+    if (approval.kind === 'select' && approval.items?.length) {
+      const preferred =
+        approval.items.find((i) => i.description?.includes('当前活动')) ?? approval.items[0]
+      return [preferred.id]
+    }
+    return []
+  })
   const [sent, setSent] = useState(false)
   const reply = async (accept: boolean): Promise<void> => {
     if (sent) return
@@ -515,7 +396,11 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     target
   } = useAiStore()
   const { message } = AntApp.useApp()
-  const [choosing, setChoosing] = useState(false)
+  const tabs = useTerminalStore((s) => s.tabs)
+  const activeTabId = useTerminalStore((s) => s.activeTabId)
+  const { connections, groups } = useConnectionStore()
+  const [mention, setMention] = useState<MentionTrigger | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false)
   const [attachments, setAttachments] = useState<DraftAttachment[]>([])
   const [dragging, setDragging] = useState(false)
@@ -537,6 +422,78 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const imagePicker = useRef<HTMLInputElement>(null)
   const follow = useRef(true)
   const enabled = config.enabled && !!config.baseUrl && !!config.model
+
+  const allMentionOptions = useMemo<MentionOption[]>(() => {
+    const groupLabels = new Map(groups.map((g) => [g.id, g.name]))
+    const tabItems: MentionOption[] = tabs.map((t, index) => ({
+      key: 'tab:' + t.id,
+      kind: 'tab',
+      name: t.title,
+      label: `终端 ${index + 1} · ${t.title}`,
+      binding: t.sessionId,
+      status: t.status,
+      active: t.id === activeTabId
+    }))
+    const sessionItems: MentionOption[] = connections.map((c) => ({
+      key: 'session:' + c.id,
+      kind: 'session',
+      name: c.name,
+      label: `${groupLabels.get(c.groupId ?? 'default') ?? '会话'} / ${c.name} · ${sessionAddress(c)}`,
+      detail: sessionAddress(c),
+      binding: identity(c)
+    }))
+    return [...tabItems, ...sessionItems]
+  }, [tabs, activeTabId, connections, groups])
+
+  const filteredMentions = useMemo(() => {
+    if (!mention) return []
+    const q = mention.query.trim().toLowerCase()
+    if (!q) return allMentionOptions
+    return allMentionOptions.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.label.toLowerCase().includes(q) ||
+        (item.detail?.toLowerCase().includes(q) ?? false)
+    )
+  }, [allMentionOptions, mention])
+
+  const selectedTarget = useMemo(
+    () =>
+      target
+        ? allMentionOptions.find(
+            (item) => item.key === target.key && item.binding === target.binding
+          )
+        : undefined,
+    [allMentionOptions, target]
+  )
+
+  const runningTab = run?.tabId ? tabs.find((item) => item.id === run.tabId) : undefined
+  const runningLabel = runningTab?.title ?? run?.target
+
+  const selectMention = (option: MentionOption): void => {
+    const trigger = mention
+    setMention(null)
+    setMentionIndex(0)
+    useAiStore.setState({
+      target: { key: option.key, label: option.label, binding: option.binding }
+    })
+    if (trigger) {
+      const before = draft.slice(0, trigger.start)
+      const after = draft.slice(trigger.end)
+      const nextDraft =
+        before.endsWith(' ') && after.startsWith(' ') ? before + after.slice(1) : before + after
+      useAiStore.setState({ draft: nextDraft })
+      requestAnimationFrame(() => {
+        const el = input.current
+        if (!el) return
+        el.focus()
+        const pos = Math.min(trigger.start, nextDraft.length)
+        el.setSelectionRange(pos, pos)
+      })
+    } else {
+      input.current?.focus()
+    }
+  }
 
   useEffect(() => {
     if (target && !useAiStore.getState().state.run) input.current?.focus()
@@ -705,7 +662,8 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
           : {}),
         ...promptTarget(draft)
       })
-      useAiStore.setState({ thread: id, draft: '', draftImages: [] })
+      useAiStore.setState({ thread: id, draft: '', draftImages: [], target: undefined })
+      setMention(null)
       setAttachments([])
     } catch (error) {
       message.error(aiError(error))
@@ -848,8 +806,12 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             <span className="ai-gradient-text">AI 助手</span>
           </h3>
           <div className="ai-target-slot">
-            {enabled && !showingHistory && (
-              <AiTarget open={choosing} onOpen={setChoosing} run={run} sending={sending} />
+            {enabled && !showingHistory && run && runningLabel && (
+              <span className="ai-target-running" title={run.target ?? runningLabel}>
+                <CodeOutlined />
+                <span>{runningLabel}</span>
+                <i aria-hidden="true" />
+              </span>
             )}
           </div>
           <div className="ai-header-actions">
@@ -941,9 +903,17 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                   </div>
                 </section>
               )}
-              {groupEntries(current?.entries ?? []).map((block) => {
-                if (block.kind === 'steps')
-                  return <StepGroup key={block.key} steps={block.steps} run={currentRun} />
+              {groupFeedEntries(current?.entries ?? []).map((block) => {
+                if (block.kind === 'process') {
+                  return (
+                    <AiProcessGroup
+                      key={block.key}
+                      items={block.items}
+                      run={currentRun}
+                      thinkingId={thinkingId}
+                    />
+                  )
+                }
                 if (block.kind === 'thinking') {
                   return (
                     <AiThoughtLine
@@ -1065,14 +1035,38 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
               </div>
             )}
             <div className="ai-compose" data-dragging={dragging || undefined}>
+              {mention && !run && !sending && (
+                <AiMentionMenu
+                  options={filteredMentions}
+                  activeIndex={Math.min(mentionIndex, Math.max(0, filteredMentions.length - 1))}
+                  onHover={setMentionIndex}
+                  onSelect={selectMention}
+                />
+              )}
               {dragging && <div className="ai-drop-hint">图片供 AI 分析，其他文件供 SFTP 上传</div>}
+              {selectedTarget && !run && (
+                <div className="ai-target-bar" aria-label="已指定目标终端">
+                  <span className="ai-target-chip" title={selectedTarget.label}>
+                    {selectedTarget.kind === 'tab' ? <CodeOutlined /> : <DesktopOutlined />}
+                    <span className="ai-target-chip-name">@{selectedTarget.name}</span>
+                    <button
+                      type="button"
+                      className="ai-target-chip-remove"
+                      aria-label={`取消指定 ${selectedTarget.name}`}
+                      onClick={() => useAiStore.setState({ target: undefined })}
+                    >
+                      <CloseOutlined />
+                    </button>
+                  </span>
+                </div>
+              )}
               <AiDraftImages unsupported={unsupportedImages} />
               <textarea
                 aria-label="发给 AI 助手"
                 placeholder={
                   config.webEnabled
-                    ? '输入指令、粘贴图片或链接，@ 选择目标…'
-                    : '输入指令、粘贴图片或用 @ 选择目标…'
+                    ? '输入指令、粘贴图片或链接，输入 @ 指定终端标签…'
+                    : '输入指令、粘贴图片，或输入 @ 指定终端标签…'
                 }
                 maxLength={100000}
                 value={draft}
@@ -1080,14 +1074,54 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                 rows={1}
                 readOnly={sending || !!run?.terminalInput}
                 onPaste={pasteImages}
+                onBlur={() => setMention(null)}
+                onClick={(e) => {
+                  if (run || sending) return
+                  const next = findMentionTrigger(
+                    e.currentTarget.value,
+                    e.currentTarget.selectionStart ?? e.currentTarget.value.length
+                  )
+                  setMention(next)
+                  setMentionIndex(0)
+                }}
                 onChange={(e) => {
-                  if (!run && e.target.value === draft + '@' && (!draft || /\s$/.test(draft))) {
-                    setChoosing(true)
+                  const value = e.target.value
+                  useAiStore.setState({ draft: value })
+                  if (run || sending) {
+                    setMention(null)
                     return
                   }
-                  useAiStore.setState({ draft: e.target.value })
+                  const next = findMentionTrigger(value, e.target.selectionStart ?? value.length)
+                  setMention(next)
+                  setMentionIndex(0)
                 }}
                 onKeyDown={(e) => {
+                  if (mention && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setMention(null)
+                      return
+                    }
+                    if (e.key === 'ArrowDown' && filteredMentions.length > 0) {
+                      e.preventDefault()
+                      setMentionIndex((i) => (i + 1) % filteredMentions.length)
+                      return
+                    }
+                    if (e.key === 'ArrowUp' && filteredMentions.length > 0) {
+                      e.preventDefault()
+                      setMentionIndex(
+                        (i) => (i - 1 + filteredMentions.length) % filteredMentions.length
+                      )
+                      return
+                    }
+                    if ((e.key === 'Enter' || e.key === 'Tab') && filteredMentions.length > 0) {
+                      e.preventDefault()
+                      const chosen =
+                        filteredMentions[Math.min(mentionIndex, filteredMentions.length - 1)]
+                      if (chosen) selectMention(chosen)
+                      return
+                    }
+                  }
                   if (
                     e.key === 'Enter' &&
                     !e.shiftKey &&

@@ -64,6 +64,10 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
     if (open) {
       loadKeys()
     }
+    window.api?.window?.setKeysOpen?.(open)
+    return () => {
+      if (open) window.api?.window?.setKeysOpen?.(false)
+    }
   }, [open, loadKeys])
 
   const handleDelete = async (id: string): Promise<void> => {
@@ -202,6 +206,7 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
         title="密钥管理器"
         zIndex={1100}
         open={open}
+        maskClosable={false}
         onCancel={onClose}
         width={650}
         footer={null}
@@ -234,6 +239,7 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
         width={360}
         zIndex={1110}
         open={!!renaming}
+        maskClosable={false}
         title="重命名密钥"
         okText="保存"
         cancelText="取消"
@@ -259,6 +265,7 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
         title="生成新密钥"
         zIndex={1110}
         open={generatorOpen}
+        maskClosable={false}
         onCancel={() => setGeneratorOpen(false)}
         onOk={handleGenerate}
         confirmLoading={generating}

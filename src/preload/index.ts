@@ -89,6 +89,7 @@ const api = {
       subscribe('window:connectSession', callback),
     openKeys: (): void => ipcRenderer.send('window:openKeys'),
     onOpenKeys: (callback: () => void): (() => void) => subscribe('window:openKeys', callback),
+    setKeysOpen: (open: boolean): void => ipcRenderer.send('window:setKeysOpen', open),
     minimize: (): void => ipcRenderer.send('window:minimize'),
     maximize: (): void => ipcRenderer.send('window:maximize'),
     close: (): void => ipcRenderer.send('window:close'),
@@ -287,8 +288,9 @@ const api = {
 }
 
 // 辅助窗口不接收 AI 助手、终端、剪贴板或私钥文件接口。
-const { aiView: _omitAiView, ...auxWindowApi } = api.window
+const { aiView: _omitAiView, setKeysOpen: _omitSetKeysOpen, ...auxWindowApi } = api.window
 void _omitAiView
+void _omitSetKeysOpen
 
 const exposed =
   role === 'files'

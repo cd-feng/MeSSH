@@ -72,7 +72,8 @@ export function registerAiHandlers(
     ui: router.request.bind(router),
     audit: (item) => store.saveAiOperation(item),
     loadConversations: () => store.listAiConversations(),
-    saveConversation: (conversation) => store.saveAiConversation(conversation),
+    loadConversationContexts: () => store.listAiConversationContexts(),
+    saveConversation: (conversation, context) => store.saveAiConversation(conversation, context),
     deleteConversation: (id) => store.deleteAiConversation(id),
     clearConversations: () => store.clearAiConversations()
   })

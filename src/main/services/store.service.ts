@@ -125,8 +125,12 @@ export class StoreService {
     return this.ai.listConversations(limit)
   }
 
-  saveAiConversation(conversation: AiConversation): void {
-    this.ai.saveConversation(conversation)
+  listAiConversationContexts(limit?: number): Map<string, string> {
+    return this.ai.listConversationContexts(limit)
+  }
+
+  saveAiConversation(conversation: AiConversation, context?: string): void {
+    this.ai.saveConversation(conversation, context)
   }
 
   deleteAiConversation(id: string): void {

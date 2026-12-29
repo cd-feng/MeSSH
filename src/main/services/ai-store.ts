@@ -3,7 +3,9 @@ import {
   AI_MODES,
   AI_REASONING,
   DEFAULT_AI_CONFIG,
+  DEFAULT_MAX_CONTEXT_TOKENS,
   MAX_AI_IMAGES,
+  isMaxContextTokens,
   isStreamRetryCount,
   type AiAttachmentView,
   type AiAuditEntry,
@@ -127,6 +129,7 @@ function sanitizeConversationEntries(
         status,
         summary: status === 'unknown' && rawStatus === 'running' ? '上次会话异常中断' : rec.summary,
         ...(typeof rec.detail === 'string' ? { detail: rec.detail } : {}),
+        ...(typeof rec.output === 'string' ? { output: rec.output } : {}),
         ...(typeof rec.exitCode === 'number' ? { exitCode: rec.exitCode } : {}),
         at: rec.at
       })
@@ -192,6 +195,9 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
   const streamRetries =
     input.streamRetries === undefined ? saved.streamRetries : input.streamRetries
   if (!isStreamRetryCount(streamRetries)) throw new Error('自动重试次数无效')
+  const maxContextTokens =
+    input.maxContextTokens === undefined ? saved.maxContextTokens : input.maxContextTokens
+  if (!isMaxContextTokens(maxContextTokens)) throw new Error('最大上下文长度无效')
   const { webEnabled = saved.webEnabled, webSearchEngine = saved.webSearchEngine } = input
   if (typeof webEnabled !== 'boolean' || !isWebSearchEngine(webSearchEngine))
     throw new Error('联网设置无效')
@@ -253,6 +259,7 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
     confirmCommands,
     readOnlyCommands,
     streamRetries,
+    maxContextTokens,
     webEnabled,
     webSearchEngine,
     auth,
@@ -277,7 +284,7 @@ export class AiStore {
       .prepare(
         `
       SELECT enabled, protocol, base_url, model, reasoning, mode, confirm_commands, read_only_commands,
-        stream_retries, web_enabled, web_search_engine, auth, allow_insecure_http,
+        stream_retries, max_context_tokens, web_enabled, web_search_engine, auth, allow_insecure_http,
         api_key IS NOT NULL AS has_key, revision
       FROM ai_config LEFT JOIN ai_web_config USING (id) WHERE id=1
     `
@@ -301,6 +308,9 @@ export class AiStore {
       confirmCommands: parseStoredConfirmCommands(row.confirm_commands),
       readOnlyCommands: storedReadOnlyCommands(row.read_only_commands),
       streamRetries: isStreamRetryCount(row.stream_retries) ? row.stream_retries : 0,
+      maxContextTokens: isMaxContextTokens(row.max_context_tokens)
+        ? row.max_context_tokens
+        : DEFAULT_MAX_CONTEXT_TOKENS,
       webEnabled: row.web_enabled === 1 && engine !== undefined,
       webSearchEngine: engine ?? DEFAULT_AI_CONFIG.webSearchEngine,
       auth: row.auth as AiConfig['auth'],
@@ -359,12 +369,13 @@ export class AiStore {
           `
         INSERT INTO ai_config
           (id,enabled,protocol,base_url,model,reasoning,mode,confirm_commands,read_only_commands,
-           stream_retries,auth,allow_insecure_http,api_key,revision)
-        VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           stream_retries,max_context_tokens,auth,allow_insecure_http,api_key,revision)
+        VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
           enabled=excluded.enabled,protocol=excluded.protocol,base_url=excluded.base_url,model=excluded.model,
           reasoning=excluded.reasoning,mode=excluded.mode,confirm_commands=excluded.confirm_commands,auth=excluded.auth,
           read_only_commands=excluded.read_only_commands,stream_retries=excluded.stream_retries,
+          max_context_tokens=excluded.max_context_tokens,
           allow_insecure_http=excluded.allow_insecure_http,
           api_key=CASE WHEN ? THEN ai_config.api_key ELSE excluded.api_key END,
           revision=excluded.revision
@@ -380,6 +391,7 @@ export class AiStore {
           JSON.stringify(config.confirmCommands),
           JSON.stringify(config.readOnlyCommands),
           config.streamRetries,
+          config.maxContextTokens,
           config.auth,
           Number(config.allowInsecureHttp),
           encrypted,
@@ -546,7 +558,26 @@ export class AiStore {
     return conversations
   }
 
-  saveConversation(conversation: AiConversation): void {
+  listConversationContexts(limit = MAX_CONVERSATIONS): Map<string, string> {
+    if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('对话记录条数无效')
+    const rows = this.db
+      .prepare(
+        `
+      SELECT id, context FROM ai_conversations
+      ORDER BY updated_at DESC, rowid DESC LIMIT ?
+    `
+      )
+      .all(Math.min(limit, MAX_CONVERSATIONS))
+    const result = new Map<string, string>()
+    for (const row of rows) {
+      if (typeof row.id === 'string' && typeof row.context === 'string' && row.context) {
+        result.set(row.id, row.context)
+      }
+    }
+    return result
+  }
+
+  saveConversation(conversation: AiConversation, context?: string): void {
     if (
       !conversation ||
       typeof conversation.id !== 'string' ||
@@ -555,25 +586,35 @@ export class AiStore {
       typeof conversation.title !== 'string' ||
       !Number.isSafeInteger(conversation.updatedAt) ||
       conversation.updatedAt < 0 ||
-      !Array.isArray(conversation.entries)
+      !Array.isArray(conversation.entries) ||
+      (context !== undefined && typeof context !== 'string')
     ) {
       throw new Error('AI 对话记录参数无效')
     }
     const entries = sanitizeConversationEntries(conversation.entries, false)
     const title = conversation.title.slice(0, 256)
+    const hasContext = context !== undefined
     transaction(this.db, () => {
       this.db
         .prepare(
           `
-        INSERT INTO ai_conversations (id, title, entries, updated_at)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO ai_conversations (id, title, entries, context, updated_at)
+        VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           title=excluded.title,
           entries=excluded.entries,
+          context=CASE WHEN ? THEN excluded.context ELSE ai_conversations.context END,
           updated_at=excluded.updated_at
       `
         )
-        .run(conversation.id, title, JSON.stringify(entries), conversation.updatedAt)
+        .run(
+          conversation.id,
+          title,
+          JSON.stringify(entries),
+          hasContext ? context : null,
+          conversation.updatedAt,
+          Number(hasContext)
+        )
       this.db
         .prepare(
           `

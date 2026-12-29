@@ -8,7 +8,10 @@ import {
 } from '@ant-design/icons'
 import {
   AI_REASONING,
+  DEFAULT_MAX_CONTEXT_TOKENS,
+  MAX_MAX_CONTEXT_TOKENS,
   MAX_STREAM_RETRIES,
+  MIN_MAX_CONTEXT_TOKENS,
   type AiConfigChange,
   type AiReasoning
 } from '../../../../shared/ai'
@@ -37,6 +40,15 @@ const queryOptions = Object.entries(READ_ONLY_COMMANDS).map(([name, description]
   label: name,
   description
 }))
+
+const CONTEXT_PRESETS = [
+  { label: '64K', value: 64_000 },
+  { label: '128K', value: 128_000 },
+  { label: '200K', value: 200_000 },
+  { label: '512K', value: 512_000 },
+  { label: '1M', value: 1_000_000 },
+  { label: '2M', value: 2_000_000 }
+] as const
 
 const LEVELS: Record<AiReasoning, string> = {
   default: '跟随模型',
@@ -153,7 +165,8 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
         'webSearchEngine' in patch ||
         'confirmCommands' in patch ||
         'readOnlyCommands' in patch ||
-        'streamRetries' in patch
+        'streamRetries' in patch ||
+        'maxContextTokens' in patch
       )
     )
       setNotice(undefined)
@@ -398,6 +411,47 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
             </Button>
           </div>
         )}
+        <div className="ai-settings-line ai-settings-context">
+          <label htmlFor="settings-ai-context">最大上下文</label>
+          <InputNumber
+            id="settings-ai-context"
+            aria-label="每个会话的最大上下文长度"
+            aria-describedby="settings-ai-context-hint"
+            min={MIN_MAX_CONTEXT_TOKENS}
+            max={MAX_MAX_CONTEXT_TOKENS}
+            step={8192}
+            precision={0}
+            formatter={(val) => (val == null ? '' : `${val}`.replace(/\B(?=(\d{3})+(?!\d))/g, ','))}
+            parser={(val) => {
+              const cleaned = Number((val ?? '').replace(/,/g, ''))
+              return Number.isFinite(cleaned) ? cleaned : DEFAULT_MAX_CONTEXT_TOKENS
+            }}
+            value={value.maxContextTokens}
+            onChange={(tokens) =>
+              update({ maxContextTokens: tokens ?? DEFAULT_MAX_CONTEXT_TOKENS })
+            }
+            disabled={!!pending}
+          />
+          <span className="ai-settings-unit">tokens</span>
+          <div className="ai-context-presets" role="group" aria-label="常用上下文长度">
+            {CONTEXT_PRESETS.map((preset) => (
+              <button
+                key={preset.value}
+                type="button"
+                className="ai-context-preset"
+                data-active={value.maxContextTokens === preset.value || undefined}
+                disabled={!!pending}
+                onClick={() => update({ maxContextTokens: preset.value })}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="ai-settings-hint" id="settings-ai-context-hint">
+          每个会话发送给模型的最大上下文长度（默认 1M
+          tokens），超出时自动压缩较早工具输出并按轮次裁剪历史。
+        </p>
         <div className="ai-settings-line ai-settings-retries">
           <label htmlFor="settings-ai-retries">自动重试</label>
           <InputNumber

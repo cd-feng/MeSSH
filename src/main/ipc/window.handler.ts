@@ -16,6 +16,7 @@ interface WindowActions {
   openEditor: (owner: BrowserWindow, target: SessionEditorTarget) => void
   openManager: () => void
   openFiles: () => void
+  setKeysOpen?: (open: boolean) => void
 }
 
 export function registerWindowHandlers({
@@ -25,7 +26,8 @@ export function registerWindowHandlers({
   editors,
   openEditor,
   openFiles,
-  openManager
+  openManager,
+  setKeysOpen
 }: WindowActions): void {
   function owner(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | undefined {
     return [main(), manager(), files(), ...editors.keys()].find(
@@ -80,6 +82,7 @@ export function registerWindowHandlers({
       !id
     )
       return
+    if (source === manager()) source.close()
     focusWindow(win)
     win.webContents.send('window:connectSession', id)
   })
@@ -88,7 +91,12 @@ export function registerWindowHandlers({
     const source = owner(event)
     if (!win || !source || (source !== manager() && source !== files() && !editors.has(source)))
       return
+    setKeysOpen?.(true)
     focusWindow(win)
     win.webContents.send('window:openKeys')
+  })
+  ipcMain.on('window:setKeysOpen', (event, open: unknown) => {
+    if (owner(event) !== main() || typeof open !== 'boolean') return
+    setKeysOpen?.(open)
   })
 }

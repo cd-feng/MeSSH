@@ -7,7 +7,7 @@ const MAX_COMMAND_LENGTH = 4096
 const MAX_OUTPUT_BYTES = 64 * 1024
 const DEFAULT_OUTPUT_BYTES = 32 * 1024
 const DEFAULT_TIMEOUT_MS = 15_000
-const MAX_TIMEOUT_MS = 60_000
+const MAX_TIMEOUT_MS = 120_000
 const DEFAULT_SETTLE_MS = 350
 const DEFAULT_INTERACTIVE_SETTLE_MS = 450
 const MAX_INTERACTIVE_WAIT_MS = 1200
@@ -52,9 +52,12 @@ type TerminalRunState =
   | 'closed'
   | 'rejected'
 
+export type TerminalRunnerMode = 'command' | 'input' | 'observe' | 'interrupt'
+
 export interface TerminalCommandOptions {
   signal?: AbortSignal
   onInputStage?: (stage: TerminalInputStage | undefined) => void
+  mode?: TerminalRunnerMode
   timeoutMs?: number
   settleMs?: number
   interactiveSettleMs?: number
@@ -67,6 +70,7 @@ export interface TerminalCommandResult {
   commandRef: string
   output: string
   truncated: boolean
+  hasNewOutput?: boolean
   errorCode?: string
 }
 
@@ -186,8 +190,10 @@ export class VisibleTerminalRunner {
   readonly commandRef = randomUUID()
   private phase: 'running' | 'done' = 'running'
   private sawNewline = false
+  private hasNewOutput = false
   private enteredAlternate = false
   private interrupted = false
+  private readonly mode: TerminalRunnerMode
   private inputStage?: TerminalInputStage
   private readonly timeoutMs: number
   private tailRaw = ''
@@ -209,11 +215,13 @@ export class VisibleTerminalRunner {
   ) {
     const {
       signal,
+      mode = command === null ? 'input' : 'command',
       timeoutMs = DEFAULT_TIMEOUT_MS,
       settleMs = DEFAULT_SETTLE_MS,
       interactiveSettleMs = DEFAULT_INTERACTIVE_SETTLE_MS,
       outputLimit = DEFAULT_OUTPUT_BYTES
     } = options
+    this.mode = mode
     this.signal = signal
     this.timeoutMs = timeoutMs
     this.settleMs = settleMs
@@ -231,7 +239,7 @@ export class VisibleTerminalRunner {
       return
     }
     if (
-      (command !== null && !isTerminalCommand(command)) ||
+      (mode === 'command' && !isTerminalCommand(command)) ||
       !validTimeout(timeoutMs) ||
       !Number.isSafeInteger(outputLimit) ||
       outputLimit < 1 ||
@@ -243,8 +251,27 @@ export class VisibleTerminalRunner {
     this.onAbort = () => this.cancel()
     signal?.addEventListener('abort', this.onAbort, { once: true })
     // 已有提示时只观察当前终端，不能把下一条命令当作用户的回答发送。
-    if (command === null) {
+    if (mode === 'input') {
       this.waitForInput()
+      return
+    }
+    if (mode === 'observe') {
+      // 持续观察已运行中的命令，不发送任何输入；允许直接匹配当前行提示符。
+      this.sawNewline = true
+      this.startTimeout()
+      return
+    }
+    if (mode === 'interrupt') {
+      this.sawNewline = true
+      this.interrupted = true
+      this.startTimeout()
+      try {
+        if (!this.send('\x03')) {
+          this.finish('failed', 'rejected', 'INPUT_REJECTED')
+        }
+      } catch {
+        this.finish('failed', 'rejected', 'INPUT_ERROR')
+      }
       return
     }
     this.startTimeout()
@@ -349,6 +376,8 @@ export class VisibleTerminalRunner {
     }
 
     this.output.append(data)
+    const strippedChunk = stripTerminalEscapes(data).trim()
+    if (strippedChunk) this.hasNewOutput = true
     const strippedTail = stripTerminalEscapes(this.tailRaw)
     if (!this.interrupted && isTerminalInputPrompt(strippedTail)) {
       this.output.discardPromptLine()
@@ -360,7 +389,11 @@ export class VisibleTerminalRunner {
     const lastNewline = strippedTail.lastIndexOf('\n')
     const currentLine = lastNewline >= 0 ? strippedTail.slice(lastNewline + 1) : strippedTail
     const oscPrompt = data.includes('\x1b]133;A') || data.includes('\x1b]633;A')
-    if (oscPrompt || looksLikeShellPrompt(currentLine)) {
+    if (
+      oscPrompt ||
+      (this.mode === 'interrupt' && returnedToShell(data)) ||
+      looksLikeShellPrompt(currentLine)
+    ) {
       this.schedulePromptSettle()
     } else {
       this.clearSettle()
@@ -425,6 +458,7 @@ export class VisibleTerminalRunner {
       commandRef: this.commandRef,
       output,
       truncated: this.output.truncated,
+      hasNewOutput: this.hasNewOutput,
       ...(errorCode ? { errorCode } : {})
     })
   }

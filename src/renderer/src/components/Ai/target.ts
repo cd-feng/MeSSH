@@ -1,6 +1,7 @@
 import { useTerminalStore } from '../../stores/terminalStore'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useAiStore } from '../../stores/aiStore'
+import type { AiPromptTabHint } from '../../../../shared/ai'
 import type { ConnectionSummary } from '../../../../shared/store'
 
 export function identity(item: ConnectionSummary): string {
@@ -14,11 +15,24 @@ export function identity(item: ConnectionSummary): string {
   ])
 }
 
-/** 发送时只取用户明确选择的本地 ID。目标名称、地址不会跟指令一起默认发出。 */
+/** 仅提取当前已打开终端的轻量元数据（不含主机地址或凭据），用于辅助 AI 自动识别或发起选择。 */
+export function openTabHints(): AiPromptTabHint[] | undefined {
+  const { tabs, activeTabId } = useTerminalStore.getState()
+  if (!tabs.length) return undefined
+  return tabs.map((tab) => ({
+    id: tab.id,
+    title: tab.title,
+    status: tab.status,
+    active: tab.id === activeTabId
+  }))
+}
+
+/** 发送时优先使用用户通过 @ 明确指定的目标；未指定时透传已打开标签页列表交由 AI 智能选择。 */
 export function promptTarget(text: string): {
   tabId?: string
   connectionId?: string
   tabSessionId?: string
+  openTabs?: AiPromptTabHint[]
 } {
   const { target } = useAiStore.getState()
   if (!target && /(当前|这个|该)(终端|标签)|current (?:terminal|tab)/i.test(text)) {
@@ -27,7 +41,10 @@ export function promptTarget(text: string): {
     if (!tab) throw new Error('还没有打开终端，请先选择会话')
     return { tabId: tab.id, tabSessionId: tab.sessionId }
   }
-  if (!target) return {}
+  if (!target) {
+    const openTabs = openTabHints()
+    return openTabs ? { openTabs } : {}
+  }
   const key = target.key.slice(target.key.indexOf(':') + 1)
   if (target.key.startsWith('tab:')) {
     const tab = useTerminalStore.getState().tabs.find((t) => t.id === key)

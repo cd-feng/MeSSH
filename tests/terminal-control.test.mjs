@@ -389,3 +389,141 @@ test('模型先于未决的人工提示异常结束时，旧观察器也必须�
   assert.deepEqual(a.writes, ['pwd\r', 'manual'])
   assert.equal((await pending).status, 'cancelled')
 })
+
+test('terminal.wait 支持持续等待长命令完成、识别无输出停滞并在提前完成时直接返回', async (t) => {
+  const { a, start, screen } = setup(t)
+  const run = start()
+  screen.atShellPrompt = true
+  const slow = await run.call({ action: 'run', command: 'docker pull nginx', timeoutMs: 1000 })
+  assert.equal(slow.data.state, 'running')
+
+  // 仍在运行且等待期间无新输出，返回 noNewOutput=true
+  screen.atShellPrompt = false
+  const stalled = await run.call({ action: 'wait', timeoutMs: 1000 })
+  assert.equal(stalled.status, 'ok')
+  assert.equal(stalled.data.state, 'running')
+  assert.equal(stalled.data.noNewOutput, true)
+
+  // 继续等待并输出进度后回到提示符，立即提前返回 completed
+  const waiting = run.call({ action: 'wait', timeoutMs: 5000 })
+  await nextTurn()
+  a.output('Status: Downloaded newer image for nginx:latest\r\ntester@test:~$ ')
+  const done = await waiting
+  assert.equal(done.status, 'ok')
+  assert.equal(done.data.state, 'completed')
+  assert.equal(done.data.atShellPrompt, true)
+  assert.match(done.data.output, /Downloaded newer image/)
+
+  // 已回到提示符时再次 wait 直接读尾返回 completed，无需等待超时
+  screen.atShellPrompt = true
+  screen.text = 'Status: Downloaded newer image for nginx:latest'
+  const immediate = await run.call({ action: 'wait', timeoutMs: 5000 })
+  assert.equal(immediate.status, 'ok')
+  assert.equal(immediate.data.state, 'completed')
+  assert.equal(immediate.data.atShellPrompt, true)
+  await run.finish()
+})
+
+test('terminal.interrupt 发送 Ctrl+C 并等待回到提示符；只读模式仅可中断自己启动的前台命令', async (t) => {
+  const { a, start, screen } = setup(t)
+  const run = start()
+  const slow = await run.call({ action: 'run', command: 'docker pull slow-img', timeoutMs: 1000 })
+  assert.equal(slow.data.state, 'running')
+
+  screen.atShellPrompt = false
+  const interrupting = run.call({ action: 'interrupt', timeoutMs: 5000 })
+  await nextTurn()
+  a.output('^C\r\ntester@test:~$ ')
+  const res = await interrupting
+  assert.equal(res.status, 'ok')
+  assert.equal(res.data.state, 'interrupted')
+  assert.equal(res.data.atShellPrompt, true)
+  assert.deepEqual(a.writes, ['docker pull slow-img\r', '\x03'])
+  await run.finish()
+
+  // 只读模式：未占用终端时拒绝中断，启动慢查询后允许中断自己的命令
+  const ro = setup(t, { mode: 'readonly', readOnlyCommands: ['pwd'] })
+  const roRun = ro.start()
+  const deniedInterrupt = await roRun.call({ action: 'interrupt', timeoutMs: 1000 })
+  assert.equal(deniedInterrupt.status, 'denied')
+  const roSlow = await roRun.call({ action: 'run', command: 'pwd', timeoutMs: 1000 })
+  assert.equal(roSlow.data.state, 'running')
+  const roInterrupting = roRun.call({ action: 'interrupt', timeoutMs: 5000 })
+  await nextTurn()
+  ro.a.output('^C\r\ntester@test:~$ ')
+  const roDone = await roInterrupting
+  assert.equal(roDone.status, 'ok')
+  assert.equal(roDone.data.state, 'interrupted')
+  await roRun.finish()
+})
+
+test('terminal.run 多行命令给出明确单行提示，刚完成时的短暂提示符延迟自动复查', async (t) => {
+  const { a, start, screen } = setup(t, { confirmCommands: ['rm'] })
+  const run = start()
+  const multi = await run.call({ action: 'run', command: 'echo 1\necho 2' })
+  assert.equal(multi.status, 'failed')
+  assert.match(multi.summary, /单行命令/)
+
+  // 先建立独占控制权
+  const first = run.call(pwd)
+  await nextTurn()
+  a.output(prompt)
+  assert.equal((await first).data.state, 'completed')
+
+  // 模拟 xterm 尚未刷完最后一帧，50ms 后恢复 atShellPrompt
+  screen.atShellPrompt = false
+  setTimeout(() => {
+    screen.atShellPrompt = true
+  }, 40)
+  const second = run.call(pwd)
+  await new Promise((r) => setTimeout(r, 200))
+  a.output(prompt)
+  const secondRes = await second
+  assert.equal(secondRes.status, 'ok')
+  assert.equal(secondRes.data.state, 'completed')
+  await run.finish()
+})
+
+test('terminal.select 多标签时弹出单选并绑定目标，openTabs 自动告知模型已打开标签', async (t) => {
+  const { b, start, state, runs, tabs } = setup(t)
+  const run = start({
+    openTabs: [
+      { id: 'A', title: '生产 Nginx', status: 'connected', active: true },
+      { id: 'B', title: '测试 DB', status: 'connected', active: false }
+    ]
+  })
+  // systemPrompt 应包含已打开标签概览与自动匹配/select 规则
+  assert.match(run.options.systemPrompt, /生产 Nginx/)
+  assert.match(run.options.systemPrompt, /测试 DB/)
+  assert.match(run.options.systemPrompt, /terminal\.select/)
+
+  // 模型不确定目标时调用 terminal.select，在输入框上方弹出单选确认
+  const selecting = run.call({ action: 'select', reason: '请选择要操作的服务器' })
+  await nextTurn()
+  const approval = state().approval
+  assert.equal(approval.kind, 'select')
+  assert.equal(approval.items.length, 2)
+  assert.equal(approval.items[0].id, 'A')
+  assert.equal(approval.items[1].id, 'B')
+  runs.decide({ runId: run.id, approvalId: approval.id, accept: true, selected: ['B'] })
+  const picked = await selecting
+  assert.equal(picked.status, 'ok')
+  assert.equal(picked.data.tabId, 'B')
+
+  // 选定后后续省略 tabId 的命令应自动命中 B
+  const cmd = run.call(pwd)
+  await nextTurn()
+  b.output(prompt)
+  assert.equal((await cmd).data.tabId, 'B')
+  assert.deepEqual(b.writes, ['pwd\r'])
+  await run.finish()
+
+  // 仅剩 1 个已连接终端时调用 terminal.select 不弹窗，直接返回该终端
+  tabs[1].status = 'disconnected'
+  const single = start()
+  const auto = await single.call({ action: 'select' })
+  assert.equal(auto.status, 'ok')
+  assert.equal(auto.data.tabId, 'A')
+  assert.equal(state().approval, undefined)
+  await single.finish()
+})

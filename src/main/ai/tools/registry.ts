@@ -29,6 +29,8 @@ export interface ActionContext {
   /** 使用过不可信网页资料的对话，不能仅凭模型输出批准写操作。 */
   webContext?: boolean
   bindWebTarget?: (tab: Pick<AiTab, 'id' | 'sessionId'>) => void
+  /** 用户在运行中通过 terminal.select 显式选定目标后，绑定到本次任务供后续工具默认命中。 */
+  bindTarget?: (tab: Pick<AiTab, 'id' | 'sessionId'>) => void
   confirmCommands: readonly string[]
   readOnlyCommands: readonly ReadOnlyCommand[]
   signal: AbortSignal

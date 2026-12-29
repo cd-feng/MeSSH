@@ -2,13 +2,26 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentTool, ThinkingLevel } from '@earendil-works/pi-agent-core'
 import type {
+  AssistantMessage,
   AssistantMessageEvent,
   AssistantMessageEventStream,
   Message,
   Model
 } from '@earendil-works/pi-ai'
-import { DEFAULT_STREAM_RETRIES, isStreamRetryCount, type AiImageInput } from '../../shared/ai'
+import {
+  DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_STREAM_RETRIES,
+  isMaxContextTokens,
+  isStreamRetryCount,
+  type AiImageInput
+} from '../../shared/ai'
 import { aiEndpoint, DEFAULT_PROTOCOL, type AiProtocol } from '../../shared/ai-protocol'
+import {
+  extractContextFromPiMessages,
+  fitPiMessages,
+  sanitizeContextMessages,
+  type AiContextMessage
+} from './context-manager'
 import {
   authHeaders,
   buildApiRequest,
@@ -26,6 +39,7 @@ interface PiConfig {
   reasoning?: 'default' | ThinkingLevel
   allowInsecureHttp?: boolean
   streamRetries?: number
+  maxContextTokens?: number
 }
 
 export interface PiTool {
@@ -35,12 +49,12 @@ export interface PiTool {
   execute: (args: Record<string, unknown>, signal: AbortSignal, callId: string) => Promise<string>
 }
 
-export type PiHistoryEntry =
-  | { role: 'user' | 'assistant'; text: string }
-  | { role: 'step'; tool: string; action: string; status: string; summary?: string }
+export type PiHistoryEntry = AiContextMessage
 
-/** Pi 在结束事件中给出该块的最终文本，可能修订或补齐已流出的片段。 */
-type ThinkingUpdate = { index: number; delta: string } | { index: number; content: string }
+/** Pi 在结束事件中可能给出最终文本；若为空则仅结束当前块，不覆盖已流出的内容。 */
+type ThinkingUpdate =
+  | { index: number; delta: string }
+  | { index: number; content?: string; done: true }
 
 interface PiRunOptions {
   config: PiConfig
@@ -51,6 +65,7 @@ interface PiRunOptions {
   tools?: PiTool[]
   onText?: (delta: string) => void
   onThinking?: (update: ThinkingUpdate) => void
+  onContextUpdate?: (messages: AiContextMessage[]) => void
   onRetry?: (attempt: number, limit: number) => void
   beforeTurn?: (signal: AbortSignal) => Promise<void>
   signal?: AbortSignal
@@ -64,6 +79,7 @@ interface PiRunResult {
   text: string
   turns: number
   toolCalls: number
+  contextMessages?: AiContextMessage[]
 }
 
 interface PiTestResult {
@@ -84,6 +100,7 @@ const messages = {
   REASONING: '模型不支持所选推理等级，请改用跟随模型',
   VISION: '当前模型不支持图片，请切换到支持图片输入的模型',
   IMAGE_REQUEST: '模型服务拒绝了含图片的请求，请检查模型是否支持图片，或减少图片数量和大小',
+  CONTEXT_LIMIT: '当前对话上下文超出模型实际窗口上限，请调低设置中的最大上下文或新建对话',
   TOOLS: '工具调用无效或不受支持，已停止执行',
   LIMIT: '本次任务达到调用上限，已停止执行',
   RESPONSE: '模型未返回完整的流式响应，请检查接口协议',
@@ -127,7 +144,13 @@ function responseError(status: number, detail = ''): PiError {
   if (status >= 300 && status < 400) return new PiError('REDIRECT')
   if (status === 401 || status === 403) return new PiError('AUTH')
   if (status === 429) return new PiError('RATE_LIMIT')
-  if (status === 400 || status === 422) {
+  if (status === 400 || status === 413 || status === 422) {
+    if (
+      /context[_ -]?length|maximum context|context[_ -]?window|prompt is too long|too many tokens|exceeds? (?:the )?(?:maximum|max) (?:number of )?tokens|token limit/i.test(
+        detail
+      )
+    )
+      return new PiError('CONTEXT_LIMIT')
     if (
       /reasoning[._ -]?(effort|summary)|thinking[._ -]?(level|budget)|output_config\.effort|prompt_mode|options\.reasoning/i.test(
         detail
@@ -228,6 +251,9 @@ async function makeModel(config: PiConfig, withImages: boolean): Promise<Model<A
   const limits = getModelLimits(api, id)
   if (withImages && known?.supportsImages === false) throw new PiError('VISION')
   if (known && !known.levels.includes(level)) throw new PiError('REASONING')
+  const contextWindow = isMaxContextTokens(config.maxContextTokens)
+    ? config.maxContextTokens
+    : (limits?.contextWindow ?? DEFAULT_MAX_CONTEXT_TOKENS)
   return {
     id,
     name: id,
@@ -236,7 +262,7 @@ async function makeModel(config: PiConfig, withImages: boolean): Promise<Model<A
     baseUrl,
     // 未登记的兼容模型按本次输入声明能力，否则 Pi 会把图片替换为占位文字。
     input: withImages ? ['text', 'image'] : ['text'],
-    contextWindow: limits?.contextWindow ?? 1_000_000,
+    contextWindow,
     maxTokens: limits?.maxTokens ?? 32_768,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     reasoning: level !== 'default',
@@ -260,11 +286,35 @@ async function makeModel(config: PiConfig, withImages: boolean): Promise<Model<A
 }
 
 function transcript(options: PiRunOptions, model: Model<AiProtocol>): Message[] {
-  return (options.history ?? []).flatMap<Message>((entry, index) => {
-    const timestamp = Date.now()
+  const sanitized = sanitizeContextMessages(options.history ?? [], options.config.apiKey)
+  return sanitized.flatMap<Message>((entry) => {
+    const timestamp = entry.timestamp || Date.now()
     if (entry.role === 'user') return { role: 'user', content: entry.text, timestamp }
-    const assistant = {
-      role: 'assistant' as const,
+    if (entry.role === 'toolResult') {
+      return {
+        role: 'toolResult',
+        toolCallId: entry.toolCallId,
+        toolName: entry.toolName,
+        timestamp,
+        isError: entry.isError,
+        content: [{ type: 'text', text: entry.text }]
+      }
+    }
+    const content: AssistantMessage['content'] = []
+    if (entry.text) content.push({ type: 'text', text: entry.text })
+    if (entry.toolCalls?.length) {
+      for (const call of entry.toolCalls) {
+        content.push({
+          type: 'toolCall',
+          id: call.id,
+          name: call.name,
+          arguments: call.arguments
+        })
+      }
+    }
+    if (!content.length) return []
+    return {
+      role: 'assistant',
       api: model.api,
       provider: model.provider,
       model: model.id,
@@ -276,37 +326,10 @@ function transcript(options: PiRunOptions, model: Model<AiProtocol>): Message[] 
         cacheWrite: 0,
         totalTokens: 0,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
-      }
+      },
+      stopReason: entry.toolCalls?.length ? 'toolUse' : 'stop',
+      content
     }
-    // 保留上一次确实调用过工具的事实，不重放命令、标识、参数或原始输出。
-    // 使用独立的线协议 ID，避免发送本机审计记录的 operationId。
-    if (entry.role === 'step') {
-      const id = 'mh' + String(index).padStart(7, '0')
-      return [
-        {
-          ...assistant,
-          stopReason: 'toolUse',
-          content: [{ type: 'toolCall', name: entry.tool, id, arguments: { action: entry.action } }]
-        },
-        {
-          role: 'toolResult',
-          toolCallId: id,
-          toolName: entry.tool,
-          timestamp,
-          isError: entry.status !== 'ok',
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                status: entry.status,
-                ...(entry.summary ? { summary: entry.summary } : {})
-              })
-            }
-          ]
-        }
-      ]
-    }
-    return { ...assistant, content: [{ type: 'text', text: entry.text }], stopReason: 'stop' }
   })
 }
 
@@ -395,9 +418,16 @@ async function readAttempt(
         const block = part.partial.content[index]
         const visible = block?.type === 'thinking' && !block.redacted
         if (part.type === 'thinking_end') {
+          const writer = thinkingStreams.get(index)
           thinkingStreams.delete(index)
           const content = visible && typeof part.content === 'string' ? part.content : ''
-          options.onThinking({ index, content: redact(content, apiKey) })
+          if (content.trim()) {
+            options.onThinking({ index, content: redact(content, apiKey), done: true })
+          } else {
+            // 部分兼容网关在 thinking_end 返回空 content；刷出缓冲后保留已流出的思考文本。
+            writer?.('', true)
+            options.onThinking({ index, done: true })
+          }
         } else if (visible && typeof part.delta === 'string' && part.delta) {
           let writer = thinkingStreams.get(index)
           if (!writer) {
@@ -473,6 +503,14 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
       thinkingLevel: config.reasoning && config.reasoning !== 'default' ? config.reasoning : 'off'
     },
     toolExecution: 'sequential',
+    transformContext: async (messages) => {
+      const outputReserve = Math.min(
+        model.maxTokens,
+        Math.max(2048, Math.floor(model.contextWindow * 0.2))
+      )
+      const budget = Math.max(2048, model.contextWindow - outputReserve)
+      return fitPiMessages(messages as Message[], budget)
+    },
     streamFn: async (current, context, opts) => {
       if (++turns > maxTurns) throw (failure = new PiError('LIMIT'))
       const signal = opts?.signal ?? new AbortController().signal
@@ -526,9 +564,17 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
       return undefined
     }
   })
+  const emitContext = (): AiContextMessage[] => {
+    const snapshot = extractContextFromPiMessages(agent.state.messages as Message[], config.apiKey)
+    options.onContextUpdate?.(snapshot)
+    return snapshot
+  }
   const abort = (): void => agent.abort()
   const unsubscribe = agent.subscribe((event) => {
     if (options.signal?.aborted || failure) return
+    if (event.type === 'turn_end') {
+      emitContext()
+    }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
       const msg = event.message
       if (msg.stopReason === 'error' || msg.stopReason === 'aborted' || msg.stopReason === 'length')
@@ -569,8 +615,10 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     if (last?.role !== 'assistant' || last.stopReason !== 'stop') throw new PiError('RESPONSE')
     const text = last.content.map((c) => (c.type === 'text' ? c.text : '')).join('')
     if (!text.trim()) throw new PiError('RESPONSE')
-    return { text: redact(text, config.apiKey), turns, toolCalls }
+    const contextMessages = emitContext()
+    return { text: redact(text, config.apiKey), turns, toolCalls, contextMessages }
   } finally {
+    emitContext()
     unsubscribe()
     options.signal?.removeEventListener('abort', abort)
   }

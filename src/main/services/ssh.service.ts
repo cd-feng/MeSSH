@@ -655,6 +655,15 @@ export class SSHService {
     return !!session && this.hasShell(session) && !!session.input && !session.activeCommand?.active
   }
 
+  hasForegroundCommand(sessionId: string, runId: string): boolean {
+    const session = this.sessions.get(sessionId)
+    return (
+      !!session &&
+      session.terminalOwner?.runId === runId &&
+      (!!session.terminalOwner.commandRef || !!session.activeCommand?.active)
+    )
+  }
+
   /** 控制权长于单条命令：思考、暂停及等待下一步期间都不能混入人工按键。 */
   claimTerminal(sessionId: string, owner: TerminalOwner, allowPending: boolean): boolean {
     const session = this.sessions.get(sessionId)
@@ -747,6 +756,71 @@ export class SSHService {
         state !== 'running' &&
         state !== 'interactive'
       )
+        this.setForeground(session)
+    })
+    return { done: runner.done }
+  }
+
+  /** 持续等待当前可见终端中已启动的前台命令完成或输出增量，不发送任何输入。 */
+  waitVisibleCommand(
+    sessionId: string,
+    options: TerminalCommandOptions & { runId: string }
+  ): { done: Promise<TerminalCommandResult> } | undefined {
+    const session = this.sessions.get(sessionId)
+    if (
+      !session?.terminalOwner ||
+      session.terminalOwner.runId !== options.runId ||
+      session.activeCommand?.active ||
+      !this.hasShell(session)
+    )
+      return
+    const runner = new VisibleTerminalRunner(
+      null,
+      (text) => this.writeTask(session, options.runId, text),
+      { ...options, mode: 'observe' }
+    )
+    if (!runner.active) return
+    session.activeCommand = runner
+    this.setForeground(session, runner.commandRef)
+    void runner.done.then(({ state }) => {
+      if (session.activeCommand !== runner) return
+      session.activeCommand = undefined
+      if (
+        session.terminalOwner?.commandRef === runner.commandRef &&
+        state !== 'running' &&
+        state !== 'interactive'
+      )
+        this.setForeground(session)
+    })
+    return { done: runner.done }
+  }
+
+  /** 向当前可见终端的前台命令发送单个 Ctrl+C，并等待其退出回到提示符。 */
+  interruptVisibleCommand(
+    sessionId: string,
+    options: TerminalCommandOptions & { runId: string }
+  ): { done: Promise<TerminalCommandResult> } | undefined {
+    const session = this.sessions.get(sessionId)
+    if (
+      !session?.terminalOwner ||
+      session.terminalOwner.runId !== options.runId ||
+      session.activeCommand?.active ||
+      !this.hasShell(session)
+    )
+      return
+    const runner = new VisibleTerminalRunner(
+      null,
+      (text) => this.writeTask(session, options.runId, text),
+      { ...options, mode: 'interrupt' }
+    )
+    if (!runner.active) return
+    session.pendingInput = false
+    session.activeCommand = runner
+    this.setForeground(session, runner.commandRef)
+    void runner.done.then(({ state }) => {
+      if (session.activeCommand !== runner) return
+      session.activeCommand = undefined
+      if (session.terminalOwner?.commandRef === runner.commandRef && state !== 'running')
         this.setForeground(session)
     })
     return { done: runner.done }
