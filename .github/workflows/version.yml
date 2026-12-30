@@ -81,10 +81,21 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         shell: bash
         run: |
           if [ -n "${CSC_LINK:-}" ] && [ -n "${CSC_KEY_PASSWORD:-}" ]; then
-            npx electron-builder --mac dmg "${{ matrix.arch }}" --publish never
+            if [ -n "${APPLE_API_KEY_BASE64:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_notarize.p8"
+              trap 'rm -f "$KEY_PATH"' EXIT
+              node -e "require('node:fs').writeFileSync(process.argv[1], Buffer.from(process.env.APPLE_API_KEY_BASE64, 'base64'), { mode: 0o600 })" "$KEY_PATH"
+              APPLE_API_KEY="$KEY_PATH" npx electron-builder --mac dmg "${{ matrix.arch }}" -c.mac.notarize=true --publish never
+            else
+              echo "::warning::未完整配置 Apple 公证 Secret，本次 macOS 产物仅完成签名，未进行公证。"
+              npx electron-builder --mac dmg "${{ matrix.arch }}" --publish never
+            fi
           else
             echo "::warning::未配置 CSC_LINK 或 CSC_KEY_PASSWORD，本次 macOS 产物将跳过 Developer ID 签名。"
             CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dmg "${{ matrix.arch }}" -c.mac.hardenedRuntime=false -c.mac.timestamp=none --publish never
