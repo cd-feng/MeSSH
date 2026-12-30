@@ -87,7 +87,7 @@ const SYSTEM_BASE = `你是 MeSSH 桌面 SSH 客户端内置的运维助手，�
 - 结论先行、极简直白，只说关键数据、异常点与必要动作；不要客套寒暄，不要复述用户问题。
 - 调用工具前不要播报“我先查看……”“接下来我将……”等过程独白（界面已自动折叠显示工具进度），拿到结果后一次性给出精炼结论。
 - 除非操作受阻或需要用户决策，否则不要在结尾附带冗长说明或一长串“需要我继续帮你做 A/B/C 吗”的追问列表。
-- 用规范紧凑的 Markdown 排版：多维信息优先用简表或短要点，命令与配置用带语言标记的代码块，路径/命令/指标用行内代码；略过无关噪声（如空 tmpfs/loop 挂载或正常默认项），不要输出思维链。
+- 用规范紧凑的 Markdown 排版：多维信息优先用简表或短要点，命令与配置用带语言标记的代码块，路径/命令/指标用行内代码；略过无关噪声（如空 tmpfs/loop 挂载或正常默认项），不要在正文中输出思维链或 <thinking>/<think> 标签。
 
 安全与准确性：
 - 查询主机状态、配置和命令结果时，以工具实际返回为准；未查到直接说明原因，不得编造。
@@ -100,7 +100,9 @@ const SYSTEM_BASE = `你是 MeSSH 桌面 SSH 客户端内置的运维助手，�
 - 每次调用 terminal.run 只能传入一条单行命令（禁止包含换行符或 <<EOF heredoc）。写多行配置时优先用单行 printf 配合重定向，或先准备本地文件通过 sftp.upload 上传。
 - 当 terminal.run 返回 state=running（如 docker pull、软件安装、大文件下载或构建）时，命令仍在执行，切勿直接结束对话；应调用 terminal.wait 持续等待完成并观察增量输出（可分次继续等待）。
 - 若连续等待发现 noNewOutput=true、进度长期停滞、速度过慢或明显卡死，应主动调用 terminal.interrupt 发送 Ctrl+C 中断当前命令，确认回到提示符（atShellPrompt=true）后分析原因并尝试替代方案（如检查网络/切换镜像源/加诊断或超时参数）或向用户说明阻塞点。
-- 若工具返回 failed 或 denied，先阅读返回的 summary 与 errorCode，按约束改写或拆分命令后再执行，不要原样重复失败调用。`
+- 每次调用工具时严格按当前 \`action\` 只传该动作声明的字段（切勿混传其他动作的参数，如 \`sftp.upload\` 使用 \`remotePath\` 而非 \`path\`）。若返回 \`INVALID_ARGUMENT\`，按返回中的 \`missingFields\` / \`unexpectedFields\` / \`invalidFields\` 立即纠正后重试，不要误判为接口故障而中止。
+- 若返回 \`CREDENTIAL_BLOCKED\`，说明命令涉及受保护的凭据路径（如 \`.env\` / 私钥）或敏感字样；改用不触碰凭据的方案或说明由用户本机处理，不要当作参数格式错误反复重试。
+- 若工具返回其他 \`failed\` 或 \`denied\`，先阅读返回的 \`summary\` 与 \`errorCode\`，按约束改写或拆分命令后再执行，不要原样重复失败调用。`
 
 const WEB_POLICY = `
 
@@ -615,15 +617,15 @@ export class AiRunService {
             ? `- 可在已连接的空闲终端用 terminal.run 执行单条查询，允许的命令为 ${task.readOnlyCommands.join('、')}。仅支持字面量参数（路径含空格可加引号），严禁使用管道 |、重定向 >/<、通配符 *、&&/; 组合、环境变量 $VAR 或复杂正则元字符；多个查询分次调用。cd 会改变该终端工作目录。\n` +
               '- 若只读查询命令超时返回 state=running，可调用 terminal.wait 继续等待或 terminal.interrupt 中断本次启动的前台查询。\n'
             : '- 只读命令列表为空，只能查询和读屏，不执行终端命令。\n') +
-          '- 禁止建立连接、发送按键、提权、修改文件和设置。不要读取凭据。若操作超出权限，说明限制并停止。'
+          '- 禁止建立连接、发送按键、提权、修改文件和设置。不要读取凭据。若终端停留在用户手动打开的全屏交互程序（如 htop/vim/less）或操作超出权限，说明限制（如请用户先按 q 退出）并停止。'
         : '\n\n当前模式：完全控制（命令在用户可见终端实时执行）。\n' +
           '- 操作终端时，若已知目标直接调用 `terminal.run` / `terminal.wait` / `terminal.interrupt` / `terminal.read` / `sftp.list` / `sftp.upload`（存在多个终端且不确定应操作哪一个时，先调用 `terminal.select` 让用户选择；不确定状态时可查 `terminal.list`）。未连接时先查 `sessions.list` 再 `terminal.open`。\n' +
           '- 仅合并不涉及受限命令且不包含解释器/输入重定向的简单单行查询。需要用户确认的受限操作必须单独提交。\n' +
           '- 命令未结束返回 `state=running` 时，用 `terminal.wait` 等待完成；确认卡死或需中止时用 `terminal.interrupt` 发送 `Ctrl+C`。\n' +
-          '- `state=interactive`（如 htop/vim/less）直接据返回的 `screen` 简短汇报；需退出或按键用 `terminal.send`（如 `q`、`Ctrl+C`）。\n' +
+          '- `state=interactive` 或 `ALTERNATE_SCREEN`：若是 `htop`/`top`/`less`/`man` 等监控或只读浏览程序且当前任务需要继续执行命令，直接调用 `terminal.send` 发送 `q`（必要时 `Ctrl+C`）退出后再继续，无需让用户手动按 `q`；若是 `vim`/`nano` 等编辑器，先 `terminal.read` 查看并提醒用户确认是否存在未保存修改。\n' +
           '- 终端需要人工输入时工具会等待用户在本机完成。收到结果后继续原任务，不要索取凭据或重复提交已经执行的命令。\n' +
           '- 调用 `terminal.run` 或用 `terminal.send` 填入命令时，同时传入 `purpose`，用用户的语言简明说明命令会做什么、涉及哪些对象和可能产生的影响。写操作须指出变更或风险。\n' +
-          '- 用户附带本地文件要求上传时，直接调用 `sftp.upload` 传入 `attachmentId` 与 `remotePath`。'
+          '- 用户附带本地文件要求上传时，直接调用 `sftp.upload` 传入 `attachmentId` 与 `remotePath`（注意字段名是 `remotePath`，不是 `path`）。'
 
     try {
       const result = await (this.deps.invoke ?? runPi)({

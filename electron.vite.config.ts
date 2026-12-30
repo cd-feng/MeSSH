@@ -36,8 +36,12 @@ export default defineConfig({
       // electron-vite 5 的默认版本映射止于 Electron 39。
       target: 'node24',
       license: { fileName: 'bundled-licenses.md' },
-      // Turndown 的 ESM 入口用 require 加载 DOM 适配器，必须一并打包进 ASAR。
-      commonjsOptions: { transformMixedEsModules: true },
+      // Turndown 的 ESM 入口用 require 加载 DOM 适配器，必须一并打包进 ASAR；
+      // 忽略 ws 的可选原生 peer 依赖，避免 Vite 生成顶层 throw 桩导致 Google 协议加载失败。
+      commonjsOptions: {
+        transformMixedEsModules: true,
+        ignore: ['bufferutil', 'utf-8-validate']
+      },
       // Pi 仅发布 ESM。单独编译用到的适配器和协议，按需加载，避免打入其他厂商的 SDK。
       lib: {
         entry: {

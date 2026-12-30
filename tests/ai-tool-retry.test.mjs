@@ -197,3 +197,78 @@ test('连续无效工具调用超过 streamRetries 上限时才熔断报错，�
   )
   assert.equal(leakCalled, false)
 })
+
+test('纯文本 <thinking> 标签跨分片分流到思考摘要且不污染正文', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    sse([
+      { choices: [{ index: 0, delta: { content: '<thi' }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { content: 'nking>检查服务状态' }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { content: '</thin' }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { content: 'king>\n\n服务正常。' }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }
+    ])
+  )
+
+  let streamedText = ''
+  const thoughts = []
+  const result = await runPi({
+    config: baseConfig,
+    systemPrompt: 'Test',
+    prompt: '检查状态',
+    onText: (delta) => {
+      streamedText += delta
+    },
+    onThinking: (update) => thoughts.push(update)
+  })
+
+  assert.equal(streamedText, '服务正常。')
+  assert.equal(result.text, '服务正常。')
+  const thoughtText = thoughts
+    .filter((item) => 'delta' in item)
+    .map((item) => item.delta)
+    .join('')
+  assert.equal(thoughtText, '检查服务状态')
+  assert.equal(
+    thoughts.some((item) => 'done' in item && item.done),
+    true
+  )
+})
+
+test('仅输出 <thinking> 无正文时自动重试，达到 length 上限时明确报 LENGTH', async (t) => {
+  let step = 0
+  let retries = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    step++
+    if (step === 1) {
+      return textChunk('<thinking>only thinking without answer</thinking>')
+    }
+    return textChunk('已完成全部调整。')
+  })
+
+  const recovered = await runPi({
+    config: { ...baseConfig, streamRetries: 2 },
+    systemPrompt: 'Test',
+    prompt: '继续',
+    onRetry: () => {
+      retries++
+    }
+  })
+  assert.equal(recovered.text, '已完成全部调整。')
+  assert.equal(retries, 1)
+  assert.equal(step, 2)
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    sse([
+      { choices: [{ index: 0, delta: { content: '截断输出' }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'length' }] }
+    ])
+  )
+  await assert.rejects(
+    runPi({
+      config: { ...baseConfig, streamRetries: 1 },
+      systemPrompt: 'Test',
+      prompt: '超长测试'
+    }),
+    { code: 'LENGTH' }
+  )
+})

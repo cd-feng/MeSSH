@@ -102,6 +102,8 @@ const messages = {
   CONTEXT_LIMIT: '当前对话上下文超出模型实际窗口上限，请调低设置中的最大上下文或新建对话',
   TOOLS: '工具调用无效或不受支持，已停止执行',
   LIMIT: '本次任务达到调用上限，已停止执行',
+  LENGTH: '模型输出达到长度上限被截断，请缩小单次任务范围或分步执行',
+  EMPTY_RESPONSE: '模型未返回有效正文（仅输出了思考过程或空内容），请重试',
   RESPONSE: '模型未返回完整的流式响应，请检查接口协议',
   NETWORK: '无法连接 AI 服务，请检查接口地址和网络',
   INTERRUPTED: '模型响应流中断，请检查网络或模型服务',
@@ -235,6 +237,106 @@ function textStream(
   }
 }
 
+const INLINE_THINK_OPEN_RE = /<(thinking|think)>/i
+const INLINE_THINK_BLOCK_RE = /<(thinking|think)>[\s\S]*?(?:<\/\1>|$)/gi
+
+/** 去除兼容网关混入正文的纯文本 <thinking>/<think> 块，避免污染最终回复与上下文。 */
+export function stripInlineThinking(text: string): string {
+  return text.replace(INLINE_THINK_BLOCK_RE, '')
+}
+
+function trailingTagPrefixLength(text: string, candidates: readonly string[]): number {
+  const lower = text.toLowerCase()
+  const maxLen = Math.min(text.length, Math.max(...candidates.map((tag) => tag.length)) - 1)
+  for (let len = maxLen; len > 0; len--) {
+    const suffix = lower.slice(-len)
+    if (candidates.some((tag) => tag.startsWith(suffix))) return len
+  }
+  return 0
+}
+
+/**
+ * 流式分流混在普通 text_delta 中的 <thinking>/<think> 标签：
+ * 标签内文本交给 onThinking 折叠展示，标签外正文交给 onText。
+ */
+function createInlineThinkingSplitter(
+  onText: (delta: string) => void,
+  onThinking?: (update: ThinkingUpdate) => void
+): (delta: string, final?: boolean) => void {
+  let mode: 'text' | 'thinking' = 'text'
+  let closingTag = '</thinking>'
+  let buf = ''
+  let emittedText = false
+  let nextIndex = 10_000
+  let currentIndex = 10_000
+  let justClosedThinking = false
+
+  const emitText = (chunk: string): void => {
+    let text = chunk
+    if (justClosedThinking && !emittedText) {
+      text = text.replace(/^[\r\n]+/, '')
+      if (text) justClosedThinking = false
+    }
+    if (!text) return
+    emittedText = true
+    onText(text)
+  }
+
+  return (delta: string, final = false) => {
+    if (delta) buf += delta
+    while (buf) {
+      if (mode === 'text') {
+        const match = INLINE_THINK_OPEN_RE.exec(buf)
+        if (match) {
+          if (match.index > 0) emitText(buf.slice(0, match.index))
+          closingTag = `</${match[1].toLowerCase()}>`
+          currentIndex = nextIndex++
+          mode = 'thinking'
+          buf = buf.slice(match.index + match[0].length)
+          continue
+        }
+        if (final) {
+          emitText(buf)
+          buf = ''
+          break
+        }
+        const hold = trailingTagPrefixLength(buf, ['<thinking>', '<think>'])
+        const safeEnd = buf.length - hold
+        if (safeEnd > 0) {
+          emitText(buf.slice(0, safeEnd))
+          buf = buf.slice(safeEnd)
+        }
+        break
+      }
+
+      const lower = buf.toLowerCase()
+      const closeIdx = lower.indexOf(closingTag)
+      if (closeIdx !== -1) {
+        if (closeIdx > 0) onThinking?.({ index: currentIndex, delta: buf.slice(0, closeIdx) })
+        onThinking?.({ index: currentIndex, done: true })
+        mode = 'text'
+        justClosedThinking = true
+        buf = buf.slice(closeIdx + closingTag.length)
+        continue
+      }
+      if (final) {
+        if (buf) onThinking?.({ index: currentIndex, delta: buf })
+        onThinking?.({ index: currentIndex, done: true })
+        buf = ''
+        mode = 'text'
+        break
+      }
+      const hold = trailingTagPrefixLength(buf, [closingTag])
+      const safeEnd = buf.length - hold
+      if (safeEnd > 0) {
+        onThinking?.({ index: currentIndex, delta: buf.slice(0, safeEnd) })
+        buf = buf.slice(safeEnd)
+      }
+      break
+    }
+  }
+}
+
 const providerId = 'messh-gateway'
 
 async function makeModel(config: PiConfig, withImages: boolean): Promise<Model<AiProtocol>> {
@@ -356,8 +458,28 @@ async function readAttempt(
   start: StartStream
 ): Promise<Extract<AssistantMessageEvent, { type: 'done' }>> {
   const { apiKey } = options.config
-  const write = textStream(apiKey, options.onText)
+  const rawWrite = textStream(apiKey, options.onText)
   const thinkingStreams = new Map<number, ReturnType<typeof textStream>>()
+  const emitInlineThinking = options.onThinking
+    ? (update: ThinkingUpdate): void => {
+        if ('done' in update) {
+          const writer = thinkingStreams.get(update.index)
+          thinkingStreams.delete(update.index)
+          writer?.('', true)
+          options.onThinking?.(update)
+          return
+        }
+        let writer = thinkingStreams.get(update.index)
+        if (!writer) {
+          writer = textStream(apiKey, (delta) =>
+            options.onThinking?.({ index: update.index, delta })
+          )
+          thinkingStreams.set(update.index, writer)
+        }
+        writer(update.delta)
+      }
+    : undefined
+  const splitText = createInlineThinkingSplitter((delta) => rawWrite(delta), emitInlineThinking)
   const timeoutMs = options.timeoutMs ?? 120_000
   const idle = new AbortController()
   const timer = timeoutMs > 0 ? setTimeout(() => idle.abort(), timeoutMs) : undefined
@@ -403,12 +525,26 @@ async function readAttempt(
         throw issue
       }
       if (part.type === 'done') {
-        if (part.reason === 'length') throw new PiError('RESPONSE')
-        write('', true)
+        if (part.reason === 'length') throw new PiError('LENGTH')
+        splitText('', true)
+        rawWrite('', true)
+        // 从最终消息的 text 块中剔除混入的 <thinking>/<think> 标签，保留工具调用与其他块。
+        for (const block of part.message.content) {
+          if (block.type === 'text') {
+            block.text = stripInlineThinking(block.text).trimStart()
+          }
+        }
+        const hasToolCalls = part.message.content.some((block) => block.type === 'toolCall')
+        const visibleText = part.message.content
+          .map((block) => (block.type === 'text' ? block.text : ''))
+          .join('')
+        if (part.reason === 'stop' && !hasToolCalls && !visibleText.trim()) {
+          throw new PiError('EMPTY_RESPONSE')
+        }
         return part
       }
       if (part.type === 'text_delta') {
-        write(part.delta)
+        splitText(part.delta)
       } else if (
         options.onThinking &&
         (part.type === 'thinking_delta' || part.type === 'thinking_end')
@@ -602,7 +738,9 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
           if (signal.aborted || options.signal?.aborted) throw new PiError('ABORTED')
           const issue = error instanceof PiError ? error : new PiError('RESPONSE')
           if (
-            !['NETWORK', 'INTERRUPTED', 'TIMEOUT', 'RATE_LIMIT'].includes(issue.code) ||
+            !['NETWORK', 'INTERRUPTED', 'TIMEOUT', 'RATE_LIMIT', 'EMPTY_RESPONSE'].includes(
+              issue.code
+            ) ||
             attempt >= limit
           )
             throw (failure = new PiError(issue.code, attempt))
@@ -643,7 +781,8 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
       const msg = event.message
-      if (msg.stopReason === 'error' || msg.stopReason === 'aborted' || msg.stopReason === 'length')
+      if (msg.stopReason === 'length') failure = new PiError('LENGTH')
+      else if (msg.stopReason === 'error' || msg.stopReason === 'aborted')
         failure = new PiError('RESPONSE')
       for (const call of msg.content) {
         if (call.type !== 'toolCall') continue
@@ -677,9 +816,13 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     if (options.signal?.aborted) throw new PiError('ABORTED')
     if (failure) throw failure
     const last = agent.state.messages.at(-1)
-    if (last?.role !== 'assistant' || last.stopReason !== 'stop') throw new PiError('RESPONSE')
-    const text = last.content.map((c) => (c.type === 'text' ? c.text : '')).join('')
-    if (!text.trim()) throw new PiError('RESPONSE')
+    if (last?.role !== 'assistant') throw new PiError('RESPONSE')
+    if (last.stopReason === 'length') throw new PiError('LENGTH')
+    if (last.stopReason !== 'stop') throw new PiError('RESPONSE')
+    const text = stripInlineThinking(
+      last.content.map((c) => (c.type === 'text' ? c.text : '')).join('')
+    ).trim()
+    if (!text) throw new PiError('EMPTY_RESPONSE')
     const contextMessages = emitContext()
     return { text: redact(text, config.apiKey), turns, toolCalls, contextMessages }
   } finally {
@@ -731,7 +874,10 @@ export async function testPi(config: PiConfig, signal?: AbortSignal): Promise<Pi
     })
     result.tools = ping && run.turns === 2
   } catch (err) {
-    if (!(err instanceof PiError) || !['TOOLS', 'REQUEST', 'RESPONSE', 'LIMIT'].includes(err.code))
+    if (
+      !(err instanceof PiError) ||
+      !['TOOLS', 'REQUEST', 'RESPONSE', 'LENGTH', 'EMPTY_RESPONSE', 'LIMIT'].includes(err.code)
+    )
       throw err
   }
   if (!result.tools) result.warning = '对话可用，未验证完整工具调用，请选用支持工具调用的模型'
