@@ -51,19 +51,34 @@ const timeoutMsField = {
     '等待超时毫秒数（1000–120000）。run 默认 15000，wait 默认 30000，interrupt 默认 5000。'
 }
 
-function commandValidationError(command: string): string | undefined {
-  if (!command) return '命令不能为空。'
+function commandValidationError(
+  command: string
+): { summary: string; errorCode: string } | undefined {
+  if (!command) return { summary: '命令不能为空。', errorCode: 'INVALID_ARGUMENT' }
   if (/[\r\n]/.test(command)) {
-    return '命令包含换行符。terminal.run 每次仅支持单行命令，请拆分为单行命令依次执行，不要使用多行脚本或 heredoc（<<EOF）。'
+    return {
+      summary:
+        '命令包含换行符。terminal.run 每次仅支持单行命令，请拆分为单行命令依次执行，不要使用多行脚本或 heredoc（<<EOF）。',
+      errorCode: 'INVALID_ARGUMENT'
+    }
   }
   if (command.length > 4096) {
-    return '单条命令长度超过 4096 字符上限，请精简或拆分执行。'
+    return {
+      summary: '单条命令长度超过 4096 字符上限，请精简或拆分执行。',
+      errorCode: 'INVALID_ARGUMENT'
+    }
   }
   if (!isTerminalCommand(command)) {
-    return '命令包含非法控制字符，请移除控制字符后重试。'
+    return {
+      summary: '命令包含非法控制字符，请移除控制字符后重试。',
+      errorCode: 'INVALID_ARGUMENT'
+    }
   }
   if (redactSecrets(command) !== command || referencesCredentialFile(command)) {
-    return '命令包含或引用了敏感凭据，已拒绝执行。'
+    return {
+      summary: '命令包含敏感凭据或引用了受保护凭据文件（如 .env / 私钥等），已拒绝执行。',
+      errorCode: 'CREDENTIAL_BLOCKED'
+    }
   }
   return undefined
 }
@@ -646,7 +661,7 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           const command = String(args.command)
           const issue = commandValidationError(command)
           if (issue) {
-            return fail(issue, 'INVALID_ARGUMENT')
+            return fail(issue.summary, issue.errorCode)
           }
           const readOnly = ctx.mode === 'readonly'
           if (
@@ -876,12 +891,14 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
           }
           if (hasText) {
             const text = String(args.text)
-            if (
-              !isTerminalCommand(text) ||
-              redactSecrets(text) !== text ||
-              referencesCredentialFile(text)
-            ) {
-              return fail('文本格式无效或包含敏感凭据，已拒绝发送。', 'INVALID_ARGUMENT')
+            if (!isTerminalCommand(text)) {
+              return fail('文本格式无效或包含换行/非法控制字符，已拒绝发送。', 'INVALID_ARGUMENT')
+            }
+            if (redactSecrets(text) !== text || referencesCredentialFile(text)) {
+              return fail(
+                '文本包含敏感凭据或引用了受保护凭据文件，已拒绝发送。',
+                'CREDENTIAL_BLOCKED'
+              )
             }
             const review = reviewTerminalCommand(text, ctx.confirmCommands)
             if (review.decision !== 'allow') return separateCommand(review.matched)

@@ -120,15 +120,22 @@ export const denied = (summary: string): ActionResult => ({
 /** 统一工具注册表：按 action 校验参数，并在工具声明与执行两层同步落实只读/完全控制边界。 */
 export class ToolRegistry {
   private readonly checks = new Map<string, (args: unknown) => boolean>()
+  private readonly fieldChecks = new Map<string, Map<string, (value: unknown) => boolean>>()
 
   constructor(readonly groups: ToolGroups) {
     for (const [name, group] of Object.entries(groups)) {
       for (const [verb, action] of Object.entries(group.actions)) {
+        const key = name + '.' + verb
         const schema = object({ action: choice(verb), ...action.fields }, [
           'action',
           ...(action.required ?? [])
         ])
-        this.checks.set(name + '.' + verb, compile(schema).check)
+        this.checks.set(key, compile(schema).check)
+        const perField = new Map<string, (value: unknown) => boolean>()
+        for (const [field, fieldSchema] of Object.entries(action.fields ?? {})) {
+          perField.set(field, compile(fieldSchema).check)
+        }
+        this.fieldChecks.set(key, perField)
       }
     }
     // 构造期提前校验全部模式下的工具参数声明，防止同工具不同动作字段定义冲突延迟到运行时暴露。
@@ -149,7 +156,12 @@ export class ToolRegistry {
     return this.groups[tool].actions[verb]
   }
 
-  invalidArguments(tool: string, args: Args): ActionResult {
+  invalidArguments(
+    tool: string,
+    args: Args,
+    mode?: AiMode,
+    readOnlyCommands: readonly ReadOnlyCommand[] = DEFAULT_AI_READ_ONLY_COMMANDS
+  ): ActionResult {
     const verb = args.action
     if (
       typeof verb !== 'string' ||
@@ -157,15 +169,46 @@ export class ToolRegistry {
       !Object.hasOwn(this.groups[tool].actions, verb)
     ) {
       const available = Object.hasOwn(this.groups, tool)
-        ? Object.keys(this.groups[tool].actions)
+        ? Object.entries(this.groups[tool].actions)
+            .filter(([, action]) => !mode || allowsAction(mode, action.access, readOnlyCommands))
+            .map(([name]) => name)
         : []
-      return fail('操作名称无效，请核对可用 action。', 'INVALID_ARGUMENT', { available })
+      return fail(
+        available.length
+          ? `操作名称无效，${tool} 可用 action：${available.join(', ')}。`
+          : '操作名称无效，请核对可用 action。',
+        'INVALID_ARGUMENT',
+        { available }
+      )
     }
     const action = this.groups[tool].actions[verb]
-    return fail('参数不符合该动作的要求，请按字段定义纠正。', 'INVALID_ARGUMENT', {
+    const allowedFields = action.fields ?? {}
+    const required = action.required ?? []
+    const perField = this.fieldChecks.get(tool + '.' + verb)
+    const missingFields = required.filter((field) => !Object.hasOwn(args, field))
+    const unexpectedFields = Object.keys(args).filter(
+      (field) => field !== 'action' && !Object.hasOwn(allowedFields, field)
+    )
+    const invalidFields = Object.keys(args).filter(
+      (field) =>
+        field !== 'action' &&
+        Object.hasOwn(allowedFields, field) &&
+        !(perField?.get(field)?.(args[field]) ?? true)
+    )
+    const reasons: string[] = []
+    if (missingFields.length) reasons.push(`缺少必填字段：${missingFields.join(', ')}`)
+    if (unexpectedFields.length) reasons.push(`不支持字段：${unexpectedFields.join(', ')}`)
+    if (invalidFields.length) reasons.push(`字段值不符合约束：${invalidFields.join(', ')}`)
+    const summary = reasons.length
+      ? `参数不符合 ${tool}.${verb} 的要求（${reasons.join('；')}），请按字段定义纠正。`
+      : `参数不符合 ${tool}.${verb} 的要求，请按字段定义纠正。`
+    return fail(summary, 'INVALID_ARGUMENT', {
       action: verb,
-      required: action.required ?? [],
-      fields: action.fields ?? {}
+      ...(missingFields.length ? { missingFields } : {}),
+      ...(unexpectedFields.length ? { unexpectedFields } : {}),
+      ...(invalidFields.length ? { invalidFields } : {}),
+      required,
+      fields: allowedFields
     })
   }
 

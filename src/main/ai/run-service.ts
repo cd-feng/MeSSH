@@ -871,7 +871,31 @@ export class AiRunService {
       )
     const spec = this.deps.tools.lookup(tool, args)
     if (!spec) {
-      return JSON.stringify(this.deps.tools.invalidArguments(tool, args))
+      const rejected = this.deps.tools.invalidArguments(
+        tool,
+        args,
+        task.view.mode,
+        task.readOnlyCommands
+      )
+      const actionName =
+        typeof args.action === 'string' && args.action.trim()
+          ? cleanText(args.action).trim().slice(0, 64)
+          : 'invalid'
+      task.buffer = undefined
+      task.view.thinkingId = undefined
+      task.thread.entries.push({
+        kind: 'step',
+        operationId: randomUUID(),
+        runId: task.view.id,
+        tool,
+        action: actionName,
+        title: '参数校验失败',
+        status: 'failed',
+        summary: rejected.summary,
+        at: Date.now()
+      })
+      this.publish()
+      return JSON.stringify(rejected)
     }
     if (!allowsAction(task.view.mode, spec.access, task.readOnlyCommands)) {
       return JSON.stringify(denied('只读模式不允许执行该操作，请切换至完全控制模式'))

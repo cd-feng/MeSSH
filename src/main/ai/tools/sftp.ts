@@ -178,7 +178,11 @@ export function sftpTool(access: SftpToolAccess): ToolGroup {
         fields: {
           tabId: str(128),
           attachmentId: str(64),
-          remotePath: str(2048)
+          remotePath: {
+            ...str(2048),
+            description:
+              '远端目标目录或完整文件路径（字段名是 remotePath，不要传 path；省略默认主目录）。'
+          }
         },
         required: ['attachmentId'],
         run: async (ctx, args) => {
