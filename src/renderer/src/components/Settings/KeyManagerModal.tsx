@@ -64,10 +64,6 @@ export function KeyManagerModal({ open, onClose }: KeyManagerModalProps): JSX.El
     if (open) {
       loadKeys()
     }
-    window.api?.window?.setKeysOpen?.(open)
-    return () => {
-      if (open) window.api?.window?.setKeysOpen?.(false)
-    }
   }, [open, loadKeys])
 
   const handleDelete = async (id: string): Promise<void> => {

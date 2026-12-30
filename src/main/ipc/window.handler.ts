@@ -16,7 +16,7 @@ interface WindowActions {
   openEditor: (owner: BrowserWindow, target: SessionEditorTarget) => void
   openManager: () => void
   openFiles: () => void
-  setKeysOpen?: (open: boolean) => void
+  setMainModalOpen?: (open: boolean) => void
 }
 
 export function registerWindowHandlers({
@@ -27,7 +27,7 @@ export function registerWindowHandlers({
   openEditor,
   openFiles,
   openManager,
-  setKeysOpen
+  setMainModalOpen
 }: WindowActions): void {
   function owner(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | undefined {
     return [main(), manager(), files(), ...editors.keys()].find(
@@ -74,15 +74,18 @@ export function registerWindowHandlers({
   ipcMain.on('window:connectSession', (event, id: unknown) => {
     const win = main()
     const source = owner(event)
+    const mgr = manager()
     if (
       !win ||
       !source ||
-      (source !== manager() && !editors.has(source)) ||
+      (source !== mgr && !editors.has(source)) ||
       typeof id !== 'string' ||
       !id
     )
       return
-    if (source === manager()) source.close()
+    // 从编辑窗点击「保存并连接」时同步关闭编辑窗与会话管理窗，避免管理窗继续遮挡主窗口的密钥信任与登录弹窗。
+    if (editors.has(source) && !source.isDestroyed()) source.close()
+    if (mgr && !mgr.isDestroyed()) mgr.close()
     focusWindow(win)
     win.webContents.send('window:connectSession', id)
   })
@@ -91,12 +94,12 @@ export function registerWindowHandlers({
     const source = owner(event)
     if (!win || !source || (source !== manager() && source !== files() && !editors.has(source)))
       return
-    setKeysOpen?.(true)
+    setMainModalOpen?.(true)
     focusWindow(win)
     win.webContents.send('window:openKeys')
   })
-  ipcMain.on('window:setKeysOpen', (event, open: unknown) => {
+  ipcMain.on('window:setMainModalOpen', (event, open: unknown) => {
     if (owner(event) !== main() || typeof open !== 'boolean') return
-    setKeysOpen?.(open)
+    setMainModalOpen?.(open)
   })
 }

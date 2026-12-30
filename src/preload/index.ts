@@ -92,7 +92,7 @@ const api = {
     onOpenKeys: (callback: () => void): (() => void) => subscribe('window:openKeys', callback),
     onOpenSettings: (callback: () => void): (() => void) =>
       subscribe('window:openSettings', callback),
-    setKeysOpen: (open: boolean): void => ipcRenderer.send('window:setKeysOpen', open),
+    setMainModalOpen: (open: boolean): void => ipcRenderer.send('window:setMainModalOpen', open),
     minimize: (): void => ipcRenderer.send('window:minimize'),
     maximize: (): void => ipcRenderer.send('window:maximize'),
     close: (): void => ipcRenderer.send('window:close'),
@@ -305,9 +305,9 @@ const api = {
 }
 
 // 辅助窗口不接收 AI 助手、终端、剪贴板或私钥文件接口。
-const { aiView: _omitAiView, setKeysOpen: _omitSetKeysOpen, ...auxWindowApi } = api.window
+const { aiView: _omitAiView, setMainModalOpen: _omitSetMainModalOpen, ...auxWindowApi } = api.window
 void _omitAiView
-void _omitSetKeysOpen
+void _omitSetMainModalOpen
 
 const exposed =
   role === 'files'

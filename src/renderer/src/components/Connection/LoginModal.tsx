@@ -203,8 +203,21 @@ function LoginStep({ prompt, onKeys }: { prompt: LoginPrompt; onKeys: () => void
   )
 }
 
-export function LoginModal({ onKeys }: { onKeys: () => void }): JSX.Element | null {
+export function LoginModal({
+  onKeys,
+  onOpenChange
+}: {
+  onKeys: () => void
+  onOpenChange?: (open: boolean) => void
+}): JSX.Element | null {
   const [queue, setQueue] = useState<LoginPrompt[]>([])
+  const isOpen = queue.length > 0
+  useEffect(() => {
+    onOpenChange?.(isOpen)
+  }, [isOpen, onOpenChange])
+  useEffect(() => {
+    return () => onOpenChange?.(false)
+  }, [onOpenChange])
   useEffect(() => {
     const stop = window.api.ssh.onLoginPrompt((data) => setQueue((list) => [...list, data]))
     const close = window.api.ssh.onLoginClosed((id) =>

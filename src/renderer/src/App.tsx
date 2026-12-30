@@ -38,13 +38,36 @@ function AppContent(): JSX.Element {
   } | null>(null)
   const [settingsSection, setSettingsSection] = useState<AiSection>()
   const [keysOpen, setKeysOpen] = useState(false)
+  const [hostKeyOpen, setHostKeyOpen] = useState(false)
+  const [loginOpen, setLoginOpen] = useState(false)
+  const mainModalSyncedRef = useRef(false)
   const notifiedVersionRef = useRef<string | undefined>(undefined)
   const { message, notification } = AntApp.useApp()
   const updateState = useUpdateStore((state) => state.state)
+  const updateModalOpen = useUpdateStore((state) => state.modalOpen)
   const openUpdateModal = useUpdateStore((state) => state.openModal)
   const openNew = useCallback((groupId?: string) => window.api.window.openEditor({ groupId }), [])
   const openManager = useCallback(() => window.api?.window.openManager(), [])
   const openKeys = useCallback(() => setKeysOpen(true), [])
+  const mainModalOpen =
+    role === 'main' &&
+    (keysOpen || hostKeyOpen || loginOpen || !!settingsSection || updateModalOpen)
+
+  useEffect(() => {
+    if (role !== 'main') return
+    if (!mainModalOpen && !mainModalSyncedRef.current) return
+    mainModalSyncedRef.current = true
+    window.api?.window?.setMainModalOpen?.(mainModalOpen)
+  }, [role, mainModalOpen])
+
+  useEffect(() => {
+    if (role !== 'main') return
+    return () => {
+      if (mainModalSyncedRef.current) {
+        window.api?.window?.setMainModalOpen?.(false)
+      }
+    }
+  }, [role])
 
   useEffect(() => {
     if (role !== 'main' || !window.api?.window.aiView) return
@@ -189,7 +212,7 @@ function AppContent(): JSX.Element {
         }
         message.destroy(key)
         if (result.warning) message.warning(result.warning)
-        const connection = original ?? getConnection()
+        const connection = getConnection() ?? original
         attachSession({
           tabId: crypto.randomUUID(),
           sessionId,
@@ -310,8 +333,11 @@ function AppContent(): JSX.Element {
       )}
       {(role === 'main' || files) && (
         <>
-          <LoginModal onKeys={files ? () => window.api.window.openKeys() : openKeys} />
-          <HostKeyPromptModal />
+          <LoginModal
+            onKeys={files ? () => window.api.window.openKeys() : openKeys}
+            onOpenChange={role === 'main' ? setLoginOpen : undefined}
+          />
+          <HostKeyPromptModal onOpenChange={role === 'main' ? setHostKeyOpen : undefined} />
         </>
       )}
     </div>

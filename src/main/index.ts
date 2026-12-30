@@ -33,7 +33,7 @@ const editorParents = new Map<BrowserWindow, 'main' | 'manager'>()
 let filesWindow: BrowserWindow | null = null
 const filesService = new SSHService()
 let managerWindow: BrowserWindow | null = null
-let keysModalOpen = false
+let mainModalOpen = false
 let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
 let resetAssistant: () => void
@@ -148,7 +148,7 @@ function createAppWindow(
   const minimum =
     role === 'editor' ? { width: 410, height: 306 } : owner ? managerMinimum : mainMinimum
   const attachParent =
-    (role === 'manager' || role === 'editor') && !keysModalOpen && owner && !owner.isDestroyed()
+    (role === 'manager' || role === 'editor') && !mainModalOpen && owner && !owner.isDestroyed()
       ? owner
       : undefined
   const win = new BrowserWindow({
@@ -234,8 +234,8 @@ function createAppWindow(
 function syncOwnedWindowParents(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
   const liveManager = managerWindow && !managerWindow.isDestroyed() ? managerWindow : null
-  if (keysModalOpen) {
-    // 主窗口打开密钥管理器时，临时解除子窗口附着，避免会话管理或编辑窗遮挡主窗口内的密钥管理器。
+  if (mainModalOpen) {
+    // 主窗口展示主机密钥确认、登录验证、密钥管理或设置等弹窗时，临时解除子窗口附着，避免会话管理或编辑窗遮挡弹窗。
     for (const editor of editors.keys()) {
       if (!editor.isDestroyed()) editor.setParentWindow(null)
     }
@@ -251,9 +251,9 @@ function syncOwnedWindowParents(): void {
   }
 }
 
-function setKeysModalActive(active: boolean): void {
-  if (keysModalOpen === active) return
-  keysModalOpen = active
+function setMainModalActive(active: boolean): void {
+  if (mainModalOpen === active) return
+  mainModalOpen = active
   syncOwnedWindowParents()
   if (active && mainWindow && !mainWindow.isDestroyed()) {
     focusWindow(mainWindow)
@@ -278,7 +278,7 @@ function openSessionManager(): void {
     for (const [editor, kind] of editorParents) {
       if (kind !== 'manager' || editor.isDestroyed()) continue
       editorParents.set(editor, 'main')
-      if (!keysModalOpen && mainWindow && !mainWindow.isDestroyed()) {
+      if (!mainModalOpen && mainWindow && !mainWindow.isDestroyed()) {
         editor.setParentWindow(mainWindow)
       } else {
         editor.setParentWindow(null)
@@ -336,15 +336,21 @@ function notifyChange(change: StoreChange): void {
 function createWindow(): void {
   mainWindow = createAppWindow()
   exitConfirmation.guardWindow(mainWindow)
-  mainWindow.webContents.on('render-process-gone', resetAssistant)
+  mainWindow.webContents.on('render-process-gone', () => {
+    setMainModalActive(false)
+    resetAssistant()
+  })
   mainWindow.webContents.on('did-start-navigation', (_, _url, inPlace, mainFrame) => {
-    if (mainFrame && !inPlace) resetAssistant()
+    if (mainFrame && !inPlace) {
+      setMainModalActive(false)
+      resetAssistant()
+    }
   })
   mainWindow.once('closed', () => {
     if (windowBoundsTimer) clearTimeout(windowBoundsTimer)
     windowBoundsTimer = null
     mainWindow = null
-    keysModalOpen = false
+    mainModalOpen = false
     resetAssistant()
     for (const editor of editors.keys()) editor.destroy()
     editorParents.clear()
@@ -412,15 +418,17 @@ if (!gotTheLock) {
     installApplicationMenu({
       onCheckUpdates: () => {
         if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isLoading()) {
+          setMainModalActive(true)
+        }
         updateHandler.checkFromMenu()
       },
       onOpenSettings: () => {
         if (!mainWindow || mainWindow.isDestroyed()) createWindow()
         const win = mainWindow
         if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
-        if (win.isMinimized()) win.restore()
-        win.show()
-        win.focus()
+        if (!win.webContents.isLoading()) setMainModalActive(true)
+        focusWindow(win)
         const notifyOpen = (): void => {
           if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
             win.webContents.send('window:openSettings')
@@ -477,7 +485,7 @@ if (!gotTheLock) {
       openEditor: openSessionEditor,
       openManager: openSessionManager,
       openFiles: openFilesWindow,
-      setKeysOpen: setKeysModalActive
+      setMainModalOpen: setMainModalActive
     })
 
     // IPC: 主题相关

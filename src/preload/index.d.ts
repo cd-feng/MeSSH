@@ -36,7 +36,7 @@ interface WindowAPI {
   openKeys: () => void
   onOpenKeys: (callback: () => void) => () => void
   onOpenSettings: (callback: () => void) => () => void
-  setKeysOpen?: (open: boolean) => void
+  setMainModalOpen?: (open: boolean) => void
   minimize: () => void
   maximize: () => void
   close: () => void

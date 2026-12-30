@@ -15,8 +15,23 @@ import { SafetyOutlined, WarningOutlined } from '@ant-design/icons'
 import type { HostKeyPromptPayload } from '../../../../shared/host-key'
 import './HostKeyPromptModal.css'
 
-export function HostKeyPromptModal(): JSX.Element | null {
+interface HostKeyPromptModalProps {
+  onOpenChange?: (open: boolean) => void
+}
+
+export function HostKeyPromptModal({
+  onOpenChange
+}: HostKeyPromptModalProps = {}): JSX.Element | null {
   const [queue, setQueue] = useState<HostKeyPromptPayload[]>([])
+  const isOpen = queue.length > 0
+
+  useEffect(() => {
+    onOpenChange?.(isOpen)
+  }, [isOpen, onOpenChange])
+
+  useEffect(() => {
+    return () => onOpenChange?.(false)
+  }, [onOpenChange])
 
   useEffect(() => {
     const disposePrompt = window.api?.ssh?.onHostKeyPrompt?.((data) => {

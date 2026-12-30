@@ -90,7 +90,13 @@ export function registerSSHHandlers(
   })
 
   // 渲染进程对主机密钥确认弹窗的回应（接受 / 拒绝）
-  ipcMain.on('ssh:hostKeyDecision', (_event, requestId: string, decision: 'accept' | 'reject') => {
-    serviceFor(_event.sender).respondHostKey(requestId, decision)
+  ipcMain.on('ssh:hostKeyDecision', (event, requestId: string, decision: 'accept' | 'reject') => {
+    if (!event.senderFrame || event.sender.mainFrame !== event.senderFrame) return
+    if (typeof requestId !== 'string' || !requestId) return
+    try {
+      serviceFor(event.sender).respondHostKey(requestId, decision)
+    } catch {
+      // 忽略来自非会话窗口的迟到或无效回应
+    }
   })
 }
