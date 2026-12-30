@@ -2,22 +2,15 @@ import { MovableModal } from './movable-modal'
 import { useState, useCallback, useEffect, useRef, type JSX } from 'react'
 import { Empty, App as AntApp } from 'antd'
 import { SessionHome } from './SessionHome'
-import {
-  PlusOutlined,
-  CodeOutlined,
-  LockOutlined,
-  ArrowUpOutlined,
-  ArrowDownOutlined,
-  CloseOutlined
-} from '@ant-design/icons'
+import { PlusOutlined, CodeOutlined, LockOutlined, CloseOutlined } from '@ant-design/icons'
 import { useTerminalStore, type TabStatus } from '../../stores/terminalStore'
 import { useConnectionStore } from '../../stores/connectionStore'
-import { useNetworkStore, formatSpeed } from '../../stores/networkStore'
 import { useAiStore } from '../../stores/aiStore'
 import { Sparkle } from '../Ai/AiButton'
 import { TerminalView } from '../Terminal/TerminalView'
 import { TerminalErrorBoundary } from '../Terminal/TerminalErrorBoundary'
 import { GpuStatusIndicator } from '../Terminal/GpuStatus'
+import { ServerMetricsStatus } from './ServerMetricsStatus'
 import { getTerminalControl } from '../Terminal/terminal-ownership'
 import { getTerminalShortcutAction } from '../Terminal/terminal-shortcuts'
 import { closeTerminalTab } from '../Terminal/terminal-tab-actions'
@@ -43,24 +36,6 @@ function TabIcon({
     <span className="tab-icon tab-ai-sparkle" role="img" aria-label="AI 控制中" title="AI 控制中">
       <Sparkle size={14} />
     </span>
-  )
-}
-
-// 网速更新不应让所有终端和文件面板每秒重新渲染。
-function NetworkSpeed(): JSX.Element {
-  const rxSpeed = useNetworkStore((state) => state.rxSpeed)
-  const txSpeed = useNetworkStore((state) => state.txSpeed)
-  return (
-    <div className="status-right">
-      <span className="speed-item">
-        <ArrowUpOutlined className="speed-icon-tx" />
-        {formatSpeed(txSpeed)}
-      </span>
-      <span className="speed-item">
-        <ArrowDownOutlined className="speed-icon-rx" />
-        {formatSpeed(rxSpeed)}
-      </span>
-    </div>
   )
 }
 
@@ -319,7 +294,6 @@ export function MainContent({
                 <span className="status-dot" aria-hidden="true" />
                 {getStatusText(activeTab.status)}
               </span>
-              <span className="status-item">{activeTab.title}</span>
               <span className="status-item">UTF-8</span>
               <span className="status-item">
                 <LockOutlined style={{ marginRight: 4 }} />
@@ -332,7 +306,10 @@ export function MainContent({
           )}
         </div>
 
-        <NetworkSpeed />
+        <ServerMetricsStatus
+          sessionId={activeTab?.sessionId}
+          connected={activeTab?.status === 'connected'}
+        />
       </div>
     </main>
   )

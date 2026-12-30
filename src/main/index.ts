@@ -13,6 +13,7 @@ import { join } from 'path'
 import { electronApp, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { sshService, SSHService } from './services/ssh.service'
+import { ServerMetricsService } from './services/server-metrics.service'
 import { StoreService } from './services/store.service'
 import type { StoreChange, SessionEditorTarget, WindowRole } from '../shared/store'
 import { focusWindow, registerWindowHandlers } from './ipc/window.handler'
@@ -36,6 +37,7 @@ let managerWindow: BrowserWindow | null = null
 let mainModalOpen = false
 let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
+let serverMetricsService: ServerMetricsService | null = null
 let resetAssistant: () => void
 // macOS 在 Electron 44 / Chromium 152 下启用 under-window vibrancy + #00000000 透明底
 // 会导致合成器局部重绘不清空旧帧，开关侧栏或切换皮肤时出现重影与背景断层。
@@ -338,19 +340,27 @@ function createWindow(): void {
   exitConfirmation.guardWindow(mainWindow)
   mainWindow.webContents.on('render-process-gone', () => {
     setMainModalActive(false)
+    serverMetricsService?.setActiveSession(null)
     resetAssistant()
   })
   mainWindow.webContents.on('did-start-navigation', (_, _url, inPlace, mainFrame) => {
     if (mainFrame && !inPlace) {
       setMainModalActive(false)
+      serverMetricsService?.setActiveSession(null)
       resetAssistant()
     }
   })
+  mainWindow.on('minimize', () => serverMetricsService?.setWindowVisible(false))
+  mainWindow.on('hide', () => serverMetricsService?.setWindowVisible(false))
+  mainWindow.on('restore', () => serverMetricsService?.setWindowVisible(true))
+  mainWindow.on('show', () => serverMetricsService?.setWindowVisible(true))
   mainWindow.once('closed', () => {
     if (windowBoundsTimer) clearTimeout(windowBoundsTimer)
     windowBoundsTimer = null
     mainWindow = null
     mainModalOpen = false
+    serverMetricsService?.setActiveSession(null)
+    serverMetricsService?.setWindowVisible(false)
     resetAssistant()
     for (const editor of editors.keys()) editor.destroy()
     editorParents.clear()
@@ -461,13 +471,48 @@ if (!gotTheLock) {
       }
     })
 
+    const initialSettings = storeService.getSettings()
+    serverMetricsService = new ServerMetricsService({
+      transport: {
+        isConnected: (sessionId) => sshService.isSessionConnected(sessionId),
+        openMonitorExec: (sessionId, command) => sshService.openMonitorExec(sessionId, command)
+      },
+      emit: (snapshot) => {
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+          mainWindow.webContents.send('ssh:serverMetrics', snapshot)
+        }
+      },
+      enabled: initialSettings?.serverMonitorEnabled ?? true,
+      intervalSec: initialSettings?.serverMonitorInterval ?? 1
+    })
+    const disposeMetricsEnd = sshService.onSessionEnded((sessionId) => {
+      serverMetricsService?.handleSessionEnded(sessionId)
+    })
+    app.once('will-quit', () => {
+      disposeMetricsEnd()
+      serverMetricsService?.dispose()
+      serverMetricsService = null
+    })
+
     // 注册 IPC 处理器
-    registerSSHHandlers(storeService, () => notifyChange('connections'), sessionService)
+    registerSSHHandlers(
+      storeService,
+      () => notifyChange('connections'),
+      sessionService,
+      () => mainWindow,
+      serverMetricsService
+    )
     registerStoreHandlers(
       storeService,
       notifyChange,
       () => managerWindow,
-      (win) => editors.get(win)?.editingId
+      (win) => editors.get(win)?.editingId,
+      (latest) => {
+        serverMetricsService?.updateConfig(
+          latest.serverMonitorEnabled ?? true,
+          latest.serverMonitorInterval ?? 1
+        )
+      }
     )
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)

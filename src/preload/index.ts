@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { HostKeyPromptPayload } from '../shared/host-key'
+import type { ServerMetricsSnapshot } from '../shared/server-metrics'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { AiApi, AiViewApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
@@ -227,7 +228,16 @@ const api = {
     // 回应主机密钥的处理决定
     respondHostKey: (requestId: string, decision: 'accept' | 'reject'): void => {
       ipcRenderer.send('ssh:hostKeyDecision', requestId, decision)
-    }
+    },
+
+    // 设置需要实时监控服务器资源的活动会话（仅主窗口）
+    setMetricsSession: (sessionId: string | null): void => {
+      ipcRenderer.send('ssh:setMetricsSession', sessionId)
+    },
+
+    // 监听服务器资源监控快照（仅主窗口）
+    onServerMetrics: (callback: (snapshot: ServerMetricsSnapshot) => void): (() => void) =>
+      subscribe('ssh:serverMetrics', callback)
   },
 
   // 连接配置存储

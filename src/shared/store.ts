@@ -1,3 +1,5 @@
+import type { ServerMonitorInterval } from './server-metrics'
+
 /** 主进程、preload 和界面共用的配置契约。私钥原文仅在主进程使用。 */
 export interface StoredConnection {
   id: string
@@ -107,6 +109,8 @@ export interface AppSettings {
   theme?: ThemeMode
   autoCheckUpdates?: boolean
   skippedUpdateVersion?: string
+  serverMonitorEnabled?: boolean
+  serverMonitorInterval?: ServerMonitorInterval
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -116,5 +120,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   connectionTimeout: 20,
   keepaliveInterval: 30,
   rememberWindowSize: true,
-  autoCheckUpdates: true
+  autoCheckUpdates: true,
+  serverMonitorEnabled: true,
+  serverMonitorInterval: 1
 }

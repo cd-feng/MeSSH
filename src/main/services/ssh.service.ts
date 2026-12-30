@@ -143,6 +143,60 @@ export class SSHService {
   private pendingHostKeyPrompts: Map<string, PendingHostKeyPrompt> = new Map()
   private pendingTerminalSizes: Map<string, { cols: number; rows: number }> = new Map()
 
+  private readonly sessionEndedListeners = new Set<(sessionId: string) => void>()
+
+  onSessionEnded(listener: (sessionId: string) => void): () => void {
+    this.sessionEndedListeners.add(listener)
+    return () => this.sessionEndedListeners.delete(listener)
+  }
+
+  private notifySessionEnded(sessionId: string): void {
+    for (const listener of this.sessionEndedListeners) {
+      try {
+        listener(sessionId)
+      } catch {
+        // 单个监听异常不影响会话清理
+      }
+    }
+  }
+
+  isSessionConnected(sessionId: string): boolean {
+    return !!this.sessions.get(sessionId)?.connected
+  }
+
+  /** 在既有 SSH 连接上打开独立非 PTY exec 通道，仅用于服务器资源监控，不干扰交互终端。 */
+  openMonitorExec(sessionId: string, command: string): Promise<ClientChannel | null> {
+    const session = this.sessions.get(sessionId)
+    if (!session || !session.connected) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      let settled = false
+      const done = (channel: ClientChannel | null): void => {
+        if (settled) return
+        settled = true
+        resolve(channel)
+      }
+      try {
+        session.client.exec(command, { pty: false }, (err, channel) => {
+          if (err || !channel || !session.connected || this.sessions.get(sessionId) !== session) {
+            if (channel) {
+              try {
+                channel.close()
+                channel.destroy()
+              } catch {
+                // 忽略清理失败
+              }
+            }
+            done(null)
+            return
+          }
+          done(channel)
+        })
+      } catch {
+        done(null)
+      }
+    })
+  }
+
   setMainWindow(window: BrowserWindow): void {
     this.mainWindow = window
   }
@@ -1030,6 +1084,7 @@ export class SSHService {
     this.notifyShell(session, false)
     this.dismissHostKeyPrompts(sessionId)
     this.sessions.delete(sessionId)
+    this.notifySessionEnded(sessionId)
     this.pendingTerminalSizes.delete(sessionId)
     this.shellOpenPromises.delete(sessionId)
     session.connected = false
@@ -1076,6 +1131,7 @@ export class SSHService {
       this.notifyShell(session, false)
       session.connected = false
       this.sessions.delete(sessionId)
+      this.notifySessionEnded(sessionId)
       this.closeTerminal(session)
       session.input?.dispose()
       // 先关闭 SFTP 子系统

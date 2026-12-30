@@ -25,7 +25,8 @@ export function registerStoreHandlers(
   storeService: StoreService,
   notify: (change: StoreChange) => void,
   manager: () => BrowserWindow | null,
-  editingId: (window: BrowserWindow) => string | undefined
+  editingId: (window: BrowserWindow) => string | undefined,
+  onSettingsUpdated?: (settings: AppSettings) => void
 ): void {
   function requireManager(event: IpcMainInvokeEvent): void {
     const win = manager()
@@ -120,6 +121,8 @@ export function registerStoreHandlers(
   // 保存设置
   ipcMain.handle('store:saveSettings', (_event, settings: Partial<AppSettings>): void => {
     storeService.updateSettings(settings)
+    const latest = storeService.getSettings()
+    if (latest) onSettingsUpdated?.(latest)
     if (settings.theme) notify('theme')
   })
 

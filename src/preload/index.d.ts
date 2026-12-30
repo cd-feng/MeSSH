@@ -1,4 +1,5 @@
 import type { HostKeyPromptPayload } from '../shared/host-key'
+import type { ServerMetricsSnapshot } from '../shared/server-metrics'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { AiApi, AiViewApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
@@ -81,6 +82,10 @@ interface SSHAPI {
   onHostKeyPromptClosed: (callback: (requestId: string) => void) => () => void
   /** 回应对主机密钥的处理决定 */
   respondHostKey: (requestId: string, decision: 'accept' | 'reject') => void
+  /** 设置当前需要监控服务器资源的活动会话（仅主窗口） */
+  setMetricsSession?: (sessionId: string | null) => void
+  /** 订阅当前活动服务器的资源监控快照（仅主窗口） */
+  onServerMetrics?: (callback: (snapshot: ServerMetricsSnapshot) => void) => () => void
 }
 
 interface StoreAPI {

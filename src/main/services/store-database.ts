@@ -77,7 +77,9 @@ const schema = `
     window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1)),
     theme TEXT,
     auto_check_updates INTEGER NOT NULL DEFAULT 1 CHECK (auto_check_updates IN (0, 1)),
-    skipped_update_version TEXT
+    skipped_update_version TEXT,
+    server_monitor_enabled INTEGER NOT NULL DEFAULT 1 CHECK (server_monitor_enabled IN (0, 1)),
+    server_monitor_interval INTEGER NOT NULL DEFAULT 1 CHECK (server_monitor_interval IN (1, 2, 5))
   ) STRICT;
 `
 
@@ -246,7 +248,7 @@ export function openStoreDatabase(userData: string): DatabaseSync {
     } else {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')
     }
-    // 补齐 settings 表后续新增的更新偏好列，不改动 user_version，兼容已有 v3 库。
+    // 补齐 settings 表后续新增的更新与服务器监控偏好列，不改动 user_version，兼容已有 v3 库。
     const settingColumns = new Set(
       db
         .prepare("PRAGMA table_info('settings')")
@@ -255,7 +257,9 @@ export function openStoreDatabase(userData: string): DatabaseSync {
     )
     if (
       !settingColumns.has('auto_check_updates') ||
-      !settingColumns.has('skipped_update_version')
+      !settingColumns.has('skipped_update_version') ||
+      !settingColumns.has('server_monitor_enabled') ||
+      !settingColumns.has('server_monitor_interval')
     ) {
       transaction(db, () => {
         if (!settingColumns.has('auto_check_updates'))
@@ -264,6 +268,14 @@ export function openStoreDatabase(userData: string): DatabaseSync {
           )
         if (!settingColumns.has('skipped_update_version'))
           db.exec('ALTER TABLE settings ADD COLUMN skipped_update_version TEXT')
+        if (!settingColumns.has('server_monitor_enabled'))
+          db.exec(
+            'ALTER TABLE settings ADD COLUMN server_monitor_enabled INTEGER NOT NULL DEFAULT 1 CHECK (server_monitor_enabled IN (0, 1))'
+          )
+        if (!settingColumns.has('server_monitor_interval'))
+          db.exec(
+            'ALTER TABLE settings ADD COLUMN server_monitor_interval INTEGER NOT NULL DEFAULT 1 CHECK (server_monitor_interval IN (1, 2, 5))'
+          )
       })
     }
     // 独立保存联网偏好，不改动已有 v3 库中含密钥的 ai_config 表。

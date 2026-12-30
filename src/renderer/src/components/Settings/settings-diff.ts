@@ -14,6 +14,8 @@ export function hasSettingsChanged(current: AppSettings, next: AppSettings): boo
     current.connectionTimeout !== next.connectionTimeout ||
     current.keepaliveInterval !== next.keepaliveInterval ||
     Boolean(current.rememberWindowSize) !== Boolean(next.rememberWindowSize) ||
-    Boolean(current.autoCheckUpdates ?? true) !== Boolean(next.autoCheckUpdates ?? true)
+    Boolean(current.autoCheckUpdates ?? true) !== Boolean(next.autoCheckUpdates ?? true) ||
+    Boolean(current.serverMonitorEnabled ?? true) !== Boolean(next.serverMonitorEnabled ?? true) ||
+    (current.serverMonitorInterval ?? 1) !== (next.serverMonitorInterval ?? 1)
   )
 }

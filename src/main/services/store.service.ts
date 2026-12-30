@@ -19,6 +19,7 @@ import {
   type StoredConnection,
   type StoredGroup
 } from '../../shared/store'
+import { isServerMonitorInterval } from '../../shared/server-metrics'
 import { openStoreDatabase, transaction } from './store-database'
 
 interface KeyEntity extends KeyInfo {
@@ -390,21 +391,31 @@ export class StoreService {
           : Boolean(row.auto_check_updates),
       ...(typeof row.skipped_update_version === 'string' && row.skipped_update_version
         ? { skippedUpdateVersion: row.skipped_update_version }
-        : {})
+        : {}),
+      serverMonitorEnabled:
+        row.server_monitor_enabled === null || row.server_monitor_enabled === undefined
+          ? true
+          : Boolean(row.server_monitor_enabled),
+      serverMonitorInterval: isServerMonitorInterval(row.server_monitor_interval)
+        ? row.server_monitor_interval
+        : 1
     }
   }
 
   updateSettings(partial: Partial<AppSettings>): void {
     const settings = { ...DEFAULT_SETTINGS, ...this.getSettings(), ...partial }
     if (settings.theme !== undefined && !isThemeMode(settings.theme)) throw new Error('未知的主题')
+    const monitorInterval = isServerMonitorInterval(settings.serverMonitorInterval)
+      ? settings.serverMonitorInterval
+      : 1
     this.db
       .prepare(
         `
       INSERT OR REPLACE INTO settings (
         id, font_size, scrollback, cursor_blink, connection_timeout, keepalive_interval,
         remember_window_size, window_width, window_height, window_x, window_y, window_maximized, theme,
-        auto_check_updates, skipped_update_version
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        auto_check_updates, skipped_update_version, server_monitor_enabled, server_monitor_interval
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
       )
       .run(
@@ -421,7 +432,9 @@ export class StoreService {
         Number(settings.windowMaximized ?? false),
         settings.theme ?? null,
         Number(settings.autoCheckUpdates ?? true),
-        settings.skippedUpdateVersion?.trim() || null
+        settings.skippedUpdateVersion?.trim() || null,
+        Number(settings.serverMonitorEnabled ?? true),
+        monitorInterval
       )
   }
 

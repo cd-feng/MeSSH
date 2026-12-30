@@ -2,9 +2,10 @@
  * SSH IPC 处理器
  * 处理渲染进程发来的 SSH 相关请求
  */
-import { ipcMain, type WebContents } from 'electron'
+import { ipcMain, type BrowserWindow, type WebContents } from 'electron'
 import type { SessionRequest, LoginAnswer, ConnectResult } from '../../shared/store'
 import { sshService, type SSHService } from '../services/ssh.service'
+import type { ServerMetricsService } from '../services/server-metrics.service'
 import { connectStored, type LoginStore } from '../services/connection-coordinator'
 import { answerLogin, cancelLogin } from './login-prompts'
 
@@ -13,7 +14,9 @@ export type SessionService = (sender: WebContents) => SSHService
 export function registerSSHHandlers(
   storeService: LoginStore,
   onConnected: () => void,
-  serviceFor: SessionService = () => sshService
+  serviceFor: SessionService = () => sshService,
+  mainWindow?: () => BrowserWindow | null,
+  serverMetrics?: ServerMetricsService
 ): void {
   ipcMain.on('ssh:loginAnswer', (event, requestId: string, answer: LoginAnswer | null) => {
     if (event.sender.mainFrame === event.senderFrame) answerLogin(event.sender, requestId, answer)
@@ -98,5 +101,21 @@ export function registerSSHHandlers(
     } catch {
       // 忽略来自非会话窗口的迟到或无效回应
     }
+  })
+
+  // 仅主窗口主框架可指定当前需要实时监控服务器资源的活动会话
+  ipcMain.on('ssh:setMetricsSession', (event, sessionId: unknown) => {
+    const win = mainWindow?.()
+    if (
+      !win ||
+      win.isDestroyed() ||
+      event.sender !== win.webContents ||
+      !event.senderFrame ||
+      event.senderFrame !== win.webContents.mainFrame
+    ) {
+      return
+    }
+    if (sessionId !== null && (typeof sessionId !== 'string' || sessionId.length > 128)) return
+    serverMetrics?.setActiveSession(sessionId)
   })
 }

@@ -10,7 +10,7 @@
  */
 import { MovableModal } from '../Layout/movable-modal'
 import { useEffect, useState, type JSX } from 'react'
-import { App as AntApp, Button, InputNumber, Modal, Switch } from 'antd'
+import { App as AntApp, Button, InputNumber, Modal, Segmented, Switch } from 'antd'
 import {
   ApiOutlined,
   BgColorsOutlined,
@@ -29,6 +29,7 @@ import {
 import type { AiSection } from '../../../../shared/ai'
 import { AiSettingsSection } from './AiSettingsSection'
 import { aiChange, aiChanged, aiFailure, aiIssue, startAiDraft, type AiDraft } from './ai-settings'
+import type { ServerMonitorInterval } from '../../../../shared/server-metrics'
 import { THEME_CYCLE, THEME_LABELS, useThemeStore, type ThemeMode } from '../../stores/themeStore'
 import { THEME_PALETTES } from '../../styles/theme-palettes'
 import { useSettingsStore, type AppSettings } from '../../stores/settingsStore'
@@ -421,6 +422,50 @@ export function SettingsModal({
                     />
                   </div>
                 </div>
+
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-server-monitor">
+                      服务器状态栏监控
+                    </label>
+                    <p className="setting-row-desc">
+                      在底部状态栏实时显示当前活动标签服务器的
+                      CPU、内存与网卡速率（仅采集当前可见标签）。
+                    </p>
+                  </div>
+                  <div className="setting-row-control">
+                    <Switch
+                      id="settings-server-monitor"
+                      checked={effective.serverMonitorEnabled ?? true}
+                      onChange={(value) => handleFieldChange('serverMonitorEnabled', value)}
+                    />
+                  </div>
+                </div>
+
+                {(effective.serverMonitorEnabled ?? true) && (
+                  <div className="setting-row">
+                    <div className="setting-row-main">
+                      <span className="setting-row-label">监控刷新间隔</span>
+                      <p className="setting-row-desc">
+                        读取服务器资源状态的采样频率，默认 1 秒，保存后立即生效。
+                      </p>
+                    </div>
+                    <div className="setting-row-control">
+                      <Segmented
+                        size="small"
+                        value={effective.serverMonitorInterval ?? 1}
+                        options={[
+                          { label: '1 秒', value: 1 },
+                          { label: '2 秒', value: 2 },
+                          { label: '5 秒', value: 5 }
+                        ]}
+                        onChange={(value) =>
+                          handleFieldChange('serverMonitorInterval', value as ServerMonitorInterval)
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
           )}
