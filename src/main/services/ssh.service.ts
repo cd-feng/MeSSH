@@ -1016,7 +1016,9 @@ export class SSHService {
         resolve({ success: true })
       }
 
-      session.client.shell(pty, attach)
+      // 默认附带 C.UTF-8，避免最小化 Linux/Debian 服务端回落到 LANG=C 导致 nano 等交互编辑器粘贴中文乱码；
+      // ssh2 的 env 请求为单向发送，服务端未开启 AcceptEnv 时会静默忽略，不影响建连。
+      session.client.shell(pty, { env: { LANG: 'C.UTF-8' } }, attach)
     }).catch((error: unknown) => {
       if (this.sessions.get(sessionId) === session) this.disconnect(sessionId)
       return { success: false, error: error instanceof Error ? error.message : '打开 Shell 失败' }
