@@ -1544,32 +1544,650 @@
   background: var(--hover-bg);
   color: var(--accent-color);
 }
-.ai-panel button.ai-reasoning-pill {
-  flex: 0 0 auto;
-}
-.ai-reasoning-icon {
-  flex-shrink: 0;
-  opacity: 0.8;
-}
-.ai-panel button.ai-reasoning-pill:not(:disabled):hover .ai-reasoning-icon {
-  color: var(--accent-color);
-  opacity: 1;
-}
-.ai-panel button.ai-mode-pill {
-  flex: 0 0 auto;
-  padding: 0 8px 0 9px;
+.ai-panel button.ai-model-trigger {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  gap: 5px;
+  padding: 0 7px 0 6px;
   color: var(--text-primary);
 }
-.ai-panel button.ai-mode-pill[data-mode='full'] {
-  border-color: color-mix(in srgb, var(--accent-color) 36%, var(--glass-seam));
-  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+.ai-model-spark {
+  flex-shrink: 0;
+}
+.ai-model-trigger-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.ai-model-trigger-level {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--text-secondary);
+}
+.ai-model-popover-overlay.ant-popover .ant-popover-inner {
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-seam);
+  background: var(--glass-sheen) var(--glass-popup);
+  backdrop-filter: var(--glass-frost);
+  box-shadow: var(--shadow-lg), var(--glass-polish);
+}
+.ai-model-popover {
+  width: 268px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-primary);
+  font: 12px/1.5 var(--font-sans);
+}
+.ai-model-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-model-section + .ai-model-section {
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-seam);
+}
+.ai-model-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.ai-model-refresh {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ai-model-refresh:not(:disabled):hover {
+  background: var(--hover-bg);
+  color: var(--accent-color);
+}
+.ai-model-reasoning-section {
+  gap: 8px;
+}
+.ai-model-reasoning-value {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-color);
+  transition: color var(--motion-fast);
+}
+.ai-model-reasoning-value[data-level='off'] {
+  color: var(--text-secondary);
+}
+.ai-model-reasoning-value[data-level='xhigh'] {
+  color: var(--warning-color);
+}
+.ai-model-reasoning-value[data-level='max'] {
+  color: transparent;
+  background: linear-gradient(
+    90deg,
+    var(--accent-color),
+    var(--warning-color),
+    var(--danger-color)
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  animation: ai-level-flow 1.4s linear infinite;
+}
+.ai-reasoning-slider-wrap {
+  --level-color: var(--accent-color);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 2px 2px 0;
+}
+.ai-reasoning-slider-wrap[data-level='off'] {
+  --level-color: var(--text-secondary);
+}
+.ai-reasoning-slider-wrap[data-level='default'] {
+  --level-color: color-mix(in srgb, var(--accent-color) 72%, var(--text-secondary));
+}
+.ai-reasoning-slider-wrap[data-level='minimal'] {
+  --level-color: color-mix(in srgb, var(--accent-color) 78%, var(--text-primary));
+}
+.ai-reasoning-slider-wrap[data-level='low'] {
+  --level-color: var(--accent-color);
+}
+.ai-reasoning-slider-wrap[data-level='medium'] {
+  --level-color: color-mix(in srgb, var(--accent-color) 65%, var(--accent-color-2));
+}
+.ai-reasoning-slider-wrap[data-level='high'] {
+  --level-color: var(--accent-color-2);
+}
+.ai-reasoning-slider-wrap[data-level='xhigh'] {
+  --level-color: var(--warning-color);
+}
+.ai-reasoning-slider-wrap[data-level='max'] {
+  --level-color: var(--danger-color);
+}
+.ai-reasoning-track-box {
+  position: relative;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+.ai-reasoning-track {
+  position: relative;
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+}
+.ai-reasoning-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--slider-pct, 0%);
+  border-radius: inherit;
+  background: var(--level-color);
+  transition:
+    width 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 200ms ease;
+}
+.ai-reasoning-slider-wrap[data-dragging='true'] .ai-reasoning-fill {
+  transition: background 200ms ease;
+}
+/* 中、高、很高、最高档轨道依次增强流光速度与色彩张力 */
+.ai-reasoning-slider-wrap[data-level='medium'] .ai-reasoning-fill {
+  background: linear-gradient(
+    90deg,
+    var(--accent-color),
+    var(--accent-color-2),
+    var(--accent-color)
+  );
+  background-size: 220% 100%;
+  animation: ai-level-flow 2.8s linear infinite;
+}
+.ai-reasoning-slider-wrap[data-level='high'] .ai-reasoning-fill {
+  background: linear-gradient(
+    90deg,
+    var(--accent-color),
+    var(--accent-color-2),
+    color-mix(in srgb, var(--accent-color-2) 55%, var(--glass-glint)),
+    var(--accent-color)
+  );
+  background-size: 220% 100%;
+  animation: ai-level-flow 1.7s linear infinite;
+}
+.ai-reasoning-slider-wrap[data-level='xhigh'] .ai-reasoning-fill {
+  background: linear-gradient(
+    90deg,
+    var(--accent-color-2),
+    var(--warning-color),
+    color-mix(in srgb, var(--warning-color) 60%, var(--glass-glint)),
+    var(--accent-color-2)
+  );
+  background-size: 220% 100%;
+  animation: ai-level-flow 1.15s linear infinite;
+}
+.ai-reasoning-slider-wrap[data-level='max'] .ai-reasoning-fill {
+  background: linear-gradient(
+    90deg,
+    var(--accent-color),
+    var(--warning-color),
+    var(--danger-color),
+    var(--warning-color),
+    var(--accent-color)
+  );
+  background-size: 240% 100%;
+  animation: ai-level-flow 0.78s linear infinite;
+}
+.ai-reasoning-dots {
+  position: absolute;
+  inset: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ai-reasoning-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-primary) 26%, transparent);
+}
+.ai-reasoning-dot[data-passed='true'] {
+  background: color-mix(in srgb, var(--content-bg) 72%, transparent);
+}
+.ai-reasoning-thumb-layer {
+  position: absolute;
+  inset: 0 8px;
+  pointer-events: none;
+}
+.ai-reasoning-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--slider-pct, 0%);
+  width: 15px;
+  height: 15px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--level-color);
+  border: 2px solid var(--content-bg);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--level-color) 45%, transparent),
+    var(--shadow-sm);
+  transition:
+    left 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+.ai-reasoning-slider-wrap[data-dragging='true'] .ai-reasoning-thumb {
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+.ai-reasoning-thumb::before,
+.ai-reasoning-thumb::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+}
+/* 1. 默认：空心轻环 + 静谧呼吸 */
+.ai-reasoning-thumb[data-level='default'] {
+  background: var(--content-bg);
+  border: 2.5px solid var(--level-color);
+  animation: ai-thumb-pop 220ms cubic-bezier(0.25, 1.5, 0.5, 1);
+}
+.ai-reasoning-thumb[data-level='default']::before {
+  inset: -4px;
+  border: 1.5px solid color-mix(in srgb, var(--level-color) 45%, transparent);
+  animation: ai-thumb-breathe 3.2s ease-in-out infinite;
+}
+/* 2. 关闭：哑光沉静，无动效 */
+.ai-reasoning-thumb[data-level='off'] {
+  opacity: 0.78;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-secondary) 35%, transparent);
+  animation: ai-thumb-settle 180ms ease-out;
+}
+/* 3. 最低：微弱冷光缓息 */
+.ai-reasoning-thumb[data-level='minimal'] {
+  animation: ai-thumb-pop 220ms cubic-bezier(0.25, 1.5, 0.5, 1);
+}
+.ai-reasoning-thumb[data-level='minimal']::before {
+  inset: -3px;
+  background: color-mix(in srgb, var(--level-color) 28%, transparent);
+  animation: ai-thumb-breathe 2.6s ease-in-out infinite;
+}
+/* 4. 低：柔和单波纹向外舒展 */
+.ai-reasoning-thumb[data-level='low'] {
+  animation: ai-thumb-pop 220ms cubic-bezier(0.25, 1.5, 0.5, 1);
+}
+.ai-reasoning-thumb[data-level='low']::before {
+  inset: -2px;
+  border: 1.5px solid var(--level-color);
+  animation: ai-thumb-ripple 2.3s cubic-bezier(0.2, 0.7, 0.4, 1) infinite;
+}
+/* 5. 中：双色流光核 + 旋转光环 */
+.ai-reasoning-thumb[data-level='medium'] {
+  background: linear-gradient(135deg, var(--accent-color), var(--accent-color-2));
+  box-shadow:
+    0 0 10px color-mix(in srgb, var(--accent-color) 42%, transparent),
+    var(--shadow-sm);
+  animation: ai-thumb-pop 240ms cubic-bezier(0.25, 1.6, 0.45, 1);
+}
+.ai-reasoning-thumb[data-level='medium']::before {
+  inset: -4px;
+  border: 1.5px solid transparent;
+  border-top-color: var(--accent-color);
+  border-right-color: var(--accent-color-2);
+  opacity: 0.9;
+  animation: ai-thumb-orbit 1.8s linear infinite;
+}
+/* 6. 高：双层能量波纹交替扩散 */
+.ai-reasoning-thumb[data-level='high'] {
+  background: radial-gradient(
+    circle at 35% 35%,
+    var(--text-on-accent) 0%,
+    var(--accent-color-2) 48%,
+    var(--accent-color) 100%
+  );
+  box-shadow:
+    0 0 12px color-mix(in srgb, var(--accent-color-2) 58%, transparent),
+    var(--shadow-sm);
+  animation: ai-thumb-pop 240ms cubic-bezier(0.25, 1.7, 0.4, 1);
+}
+.ai-reasoning-thumb[data-level='high']::before,
+.ai-reasoning-thumb[data-level='high']::after {
+  inset: -2px;
+  border: 1.5px solid var(--accent-color-2);
+  animation: ai-thumb-ripple 1.5s cubic-bezier(0.16, 0.8, 0.35, 1) infinite;
+}
+.ai-reasoning-thumb[data-level='high']::after {
+  animation-delay: 0.75s;
+}
+/* 7. 很高：炽热心跳脉动 + 疾速双环 */
+.ai-reasoning-thumb[data-level='xhigh'] {
+  background: radial-gradient(
+    circle at 35% 35%,
+    var(--text-on-accent) 0%,
+    var(--warning-color) 52%,
+    var(--danger-color) 100%
+  );
+  box-shadow:
+    0 0 14px color-mix(in srgb, var(--warning-color) 68%, transparent),
+    var(--shadow-sm);
+  animation: ai-thumb-heartbeat 1.05s ease-in-out infinite;
+}
+.ai-reasoning-thumb[data-level='xhigh']::before {
+  inset: -4px;
+  border: 1.5px dashed color-mix(in srgb, var(--warning-color) 85%, transparent);
+  opacity: 0.9;
+  animation: ai-thumb-orbit 1.15s linear infinite;
+}
+.ai-reasoning-thumb[data-level='xhigh']::after {
+  inset: -2px;
+  border: 1.5px solid var(--warning-color);
+  animation: ai-thumb-ripple 1.15s ease-out infinite;
+}
+/* 8. 最高：过载能量核 + 高频双波纹 + 炫光旋环 */
+.ai-reasoning-thumb[data-level='max'] {
+  background: conic-gradient(
+    from 0deg,
+    var(--accent-color),
+    var(--warning-color),
+    var(--danger-color),
+    var(--accent-color-2),
+    var(--accent-color)
+  );
+  box-shadow:
+    0 0 16px color-mix(in srgb, var(--danger-color) 72%, transparent),
+    0 0 6px color-mix(in srgb, var(--warning-color) 80%, transparent);
+  animation: ai-thumb-overdrive 0.85s ease-in-out infinite;
+}
+.ai-reasoning-thumb[data-level='max']::before {
+  inset: -5px;
+  border: 2px solid transparent;
+  border-top-color: var(--danger-color);
+  border-bottom-color: var(--warning-color);
+  opacity: 0.95;
+  animation: ai-thumb-orbit 0.72s linear infinite;
+}
+.ai-reasoning-thumb[data-level='max']::after {
+  inset: -2px;
+  border: 2px solid var(--danger-color);
+  animation: ai-thumb-ripple-max 0.9s cubic-bezier(0.12, 0.85, 0.3, 1) infinite;
+}
+.ai-reasoning-slider {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ai-reasoning-slider:active {
+  cursor: grabbing;
+}
+.ai-reasoning-slider:focus-visible ~ .ai-reasoning-thumb-layer .ai-reasoning-thumb,
+.ai-reasoning-track-box:has(.ai-reasoning-slider:focus-visible) .ai-reasoning-thumb {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--level-color) 38%, transparent),
+    var(--shadow-sm);
+}
+@keyframes ai-level-flow {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 220% 50%;
+  }
+}
+@keyframes ai-thumb-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.84);
+  }
+  65% {
+    transform: translate(-50%, -50%) scale(1.16);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+@keyframes ai-thumb-settle {
+  0% {
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+@keyframes ai-thumb-breathe {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.14);
+  }
+}
+@keyframes ai-thumb-ripple {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+@keyframes ai-thumb-ripple-max {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.05);
+  }
+}
+@keyframes ai-thumb-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ai-thumb-heartbeat {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  30% {
+    transform: translate(-50%, -50%) scale(1.14);
+  }
+  55% {
+    transform: translate(-50%, -50%) scale(1.03);
+  }
+  75% {
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+}
+@keyframes ai-thumb-overdrive {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1.04) rotate(0deg);
+  }
+  25% {
+    transform: translate(-50%, -50%) scale(1.16) rotate(90deg);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.08) rotate(180deg);
+  }
+  75% {
+    transform: translate(-50%, -50%) scale(1.18) rotate(270deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-model-reasoning-value[data-level='max'],
+  .ai-reasoning-fill,
+  .ai-reasoning-thumb,
+  .ai-reasoning-thumb::before,
+  .ai-reasoning-thumb::after {
+    animation: none;
+  }
+}
+.ai-reasoning-ticks {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+.ai-reasoning-tick {
+  border: none;
+  background: transparent;
+  padding: 2px 3px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast),
+    background-color var(--motion-fast);
+}
+.ai-reasoning-tick:hover {
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+.ai-reasoning-tick[data-active='true'] {
+  color: var(--level-color);
+  font-weight: 600;
+}
+.ai-model-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-seam);
+  background: color-mix(in srgb, var(--input-bg) 72%, transparent);
+}
+.ai-model-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent-color) 68%, var(--glass-seam));
+}
+.ai-model-search-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ai-model-search input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+}
+.ai-model-search input::placeholder {
+  color: var(--text-secondary);
+}
+.ai-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 216px;
+  overflow-y: auto;
+}
+.ai-model-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+.ai-model-item:hover {
+  background: var(--hover-bg);
+}
+.ai-model-item[data-active='true'] {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
   color: var(--accent-color);
   font-weight: 500;
 }
-.ai-panel button.ai-mode-pill[data-mode='full']:not(:disabled):hover {
-  border-color: color-mix(in srgb, var(--accent-color) 62%, var(--glass-seam));
-  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+.ai-model-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-model-item-check {
+  flex-shrink: 0;
+  font-size: 11px;
   color: var(--accent-color);
+}
+.ai-model-custom {
+  color: var(--accent-color);
+}
+.ai-model-empty {
+  padding: 8px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.ai-model-error {
+  color: var(--danger-color);
+}
+.ai-panel button.ai-mode-pill {
+  flex: 0 0 auto;
+  padding: 0 8px 0 8px;
+  color: var(--text-primary);
+}
+.ai-mode-icon {
+  flex-shrink: 0;
+}
+.ai-panel button.ai-mode-pill[data-mode='full'] {
+  border-color: color-mix(in srgb, var(--danger-color) 48%, var(--glass-seam));
+  background: color-mix(in srgb, var(--danger-color) 14%, transparent);
+  color: var(--danger-color);
+  font-weight: 600;
+}
+.ai-panel button.ai-mode-pill[data-mode='full']:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--danger-color) 72%, var(--glass-seam));
+  background: color-mix(in srgb, var(--danger-color) 20%, transparent);
+  color: var(--danger-color);
+}
+.ai-menu-mode-item[data-mode='full'] .ai-menu-label,
+.ai-menu-mode-item[data-mode='full'] .ai-menu-check {
+  color: var(--danger-color);
 }
 .ai-composer-dropdown.ant-dropdown .ant-dropdown-menu {
   padding: 5px;

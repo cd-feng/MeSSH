@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction, type JSX } from 'react'
 import { AutoComplete, Button, Checkbox, Input, InputNumber, Select, Switch } from 'antd'
+import type { BaseSelectRef } from 'rc-select'
 import {
   ApiOutlined,
   CheckCircleOutlined,
+  CheckOutlined,
   ReloadOutlined,
   WarningOutlined
 } from '@ant-design/icons'
@@ -76,9 +78,16 @@ interface Props {
 export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Element {
   const [loadingFailed, setLoadingFailed] = useState(false)
   const [models, setModels] = useState<string[]>([])
+  const [loadingModels, setLoadingModels] = useState(false)
+  const [modelOpen, setModelOpen] = useState(false)
+  const [modelSearching, setModelSearching] = useState(false)
   const [pending, setPending] = useState<Operation>()
   const [notice, setNotice] = useState<Notice>()
   const request = useRef<symbol | undefined>(undefined)
+  const modelListReq = useRef<symbol | undefined>(undefined)
+  const fetchedSignature = useRef<string | undefined>(undefined)
+  const modelInputRef = useRef<BaseSelectRef | null>(null)
+  const modelFocused = useRef(false)
   const loaded = !!draft
   const selected = draft?.value.protocol
   const model = draft?.value.model
@@ -125,8 +134,9 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
 
   useEffect(() => {
     return () => {
-      if (!request.current) return
+      if (!request.current && !modelListReq.current) return
       request.current = undefined
+      modelListReq.current = undefined
       void window.api.ai.cancelTest().catch(() => {})
       onBusy(false)
     }
@@ -154,9 +164,16 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
   const sameKey = canKeepKey(draft)
   const removed = value.apiKey === null
   const changedEndpoint = saved.hasKey && !sameKey
+  const currentSignature = `${value.protocol}\0${value.baseUrl.trim()}\0${value.auth}\0${value.apiKey ?? (sameKey ? '__saved__' : '')}`
+
   const update = (patch: Partial<AiConfigChange>): void => {
-    if ('baseUrl' in patch || 'protocol' in patch || 'auth' in patch || 'apiKey' in patch)
+    if ('baseUrl' in patch || 'protocol' in patch || 'auth' in patch || 'apiKey' in patch) {
+      modelListReq.current = undefined
+      fetchedSignature.current = undefined
+      setLoadingModels(false)
       setModels([])
+      setModelOpen(false)
+    }
     if (
       !(
         'enabled' in patch ||
@@ -173,13 +190,94 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
     onChange(editAiDraft(draft, patch))
   }
 
+  /** 拉取模型列表：silent 模式下后台静默刷新，不阻塞用户输入与保存。 */
+  const fetchModels = async (silent: boolean): Promise<void> => {
+    if (request.current || !protocol.models) return
+    const problem = aiIssue(draft, 'list')
+    if (problem) {
+      if (!silent) setNotice({ type: 'error', text: problem })
+      return
+    }
+    const id = Symbol()
+    const signature = currentSignature
+    modelListReq.current = id
+    setLoadingModels(true)
+    if (!silent) {
+      request.current = id
+      setPending('list')
+      setNotice(undefined)
+      onBusy(true)
+    }
+    try {
+      const items = await window.api.ai.listModels(aiChange(draft))
+      if (modelListReq.current !== id) return
+      fetchedSignature.current = signature
+      setModels(items)
+      if (!silent || items.length > 0) {
+        const currentModel = draft.value.model.trim()
+        const missingCurrent = items.length > 0 && !!currentModel && !items.includes(currentModel)
+        setNotice({
+          type: items.length ? (missingCurrent ? 'info' : 'success') : 'info',
+          text: items.length
+            ? missingCurrent
+              ? `已获取 ${items.length} 个模型（当前模型不在新列表中，可直接点选）。`
+              : `已获取 ${items.length} 个模型，可直接选择或输入关键词筛选。`
+            : '未找到模型，可手动输入模型 ID。'
+        })
+      }
+      if (items.length > 0 && (!silent || modelFocused.current)) {
+        setModelSearching(false)
+        setModelOpen(true)
+        if (!silent) {
+          requestAnimationFrame(() => modelInputRef.current?.focus())
+        }
+      }
+    } catch (error) {
+      if (modelListReq.current === id && !silent) {
+        const reason = aiFailure(error)
+        setNotice({
+          type: 'error',
+          text: `未能获取模型，${reason}。也可手动填写。`
+        })
+      }
+    } finally {
+      if (modelListReq.current === id) {
+        modelListReq.current = undefined
+        setLoadingModels(false)
+      }
+      if (request.current === id) {
+        request.current = undefined
+        setPending(undefined)
+        onBusy(false)
+      }
+    }
+  }
+
+  const triggerSilentModelFetch = (): void => {
+    if (
+      !protocol.models ||
+      pending ||
+      loadingModels ||
+      fetchedSignature.current === currentSignature ||
+      aiIssue(draft, 'list')
+    )
+      return
+    void fetchModels(true)
+  }
+
   const check = async (operation: Operation): Promise<void> => {
+    if (operation === 'list') {
+      await fetchModels(false)
+      return
+    }
     if (request.current) return
     const problem = aiIssue(draft, operation)
     if (problem) {
       setNotice({ type: 'error', text: problem })
       return
     }
+    modelListReq.current = undefined
+    setLoadingModels(false)
     const id = Symbol()
     request.current = id
     setPending(operation)
@@ -187,34 +285,19 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
     onBusy(true)
     try {
       const input = aiChange(draft)
-      if (operation === 'list') {
-        const items = await window.api.ai.listModels(input)
-        if (request.current !== id) return
-        setModels(items)
-        setNotice({
-          type: items.length ? 'success' : 'info',
-          text: items.length
-            ? `已获取 ${items.length} 个模型，点击模型 ID 选择。`
-            : '未找到模型，可手动输入模型 ID。'
-        })
-      } else {
-        const result = await window.api.ai.testConfig(input)
-        if (request.current !== id) return
-        setNotice({
-          type: result.tools && result.reasoning !== false ? 'success' : 'warning',
-          text: testSummary(result),
-          tested: result.reasoning !== false
-        })
-      }
+      const result = await window.api.ai.testConfig(input)
+      if (request.current !== id) return
+      setNotice({
+        type: result.tools && result.reasoning !== false ? 'success' : 'warning',
+        text: testSummary(result),
+        tested: result.reasoning !== false
+      })
     } catch (error) {
       if (request.current === id) {
         const reason = aiFailure(error)
         setNotice({
           type: 'error',
-          text:
-            operation === 'test'
-              ? `测试失败，${reason}。`
-              : `未能获取模型，${reason}。也可手动填写。`
+          text: `测试失败，${reason}。`
         })
       }
     } finally {
@@ -228,6 +311,8 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
 
   const cancel = (): void => {
     request.current = undefined
+    modelListReq.current = undefined
+    setLoadingModels(false)
     void window.api.ai.cancelTest().catch(() => {})
     setPending(undefined)
     onBusy(false)
@@ -306,8 +391,7 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
         )}
         <div className="ai-settings-line">
           <label htmlFor="settings-ai-key">API Key</label>
-          <Input
-            type="password"
+          <Input.Password
             autoComplete="new-password"
             id="settings-ai-key"
             aria-label="API Key"
@@ -320,6 +404,9 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
                   : '输入 API Key'
             }
             onChange={(e) => update({ apiKey: e.target.value })}
+            onBlur={() => {
+              if (value.apiKey?.trim()) triggerSilentModelFetch()
+            }}
             disabled={keyless || !!pending}
           />
           {!keyless && saved.hasKey && (
@@ -356,33 +443,76 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
         <div className="ai-settings-line">
           <label htmlFor="settings-ai-model">模型 ID</label>
           <AutoComplete
+            ref={modelInputRef}
             id="settings-ai-model"
             value={value.model}
+            allowClear
+            open={modelOpen}
+            listHeight={280}
             placeholder={
               value.protocol === 'azure-openai-responses'
                 ? '填写 Azure 部署名称'
                 : !protocol.models
                   ? '请手动输入模型 ID'
-                  : models.length
-                    ? '选择模型或手动输入'
-                    : '手动输入或获取模型列表'
+                  : loadingModels
+                    ? '正在获取可用模型列表…'
+                    : models.length
+                      ? '选择模型或输入关键词筛选'
+                      : '点击自动获取模型，或手动输入'
             }
-            disabled={!!pending}
-            options={models.map((model) => ({ value: model }))}
+            disabled={pending === 'test'}
+            options={models.map((item) => ({
+              value: item,
+              label: (
+                <span className="ai-model-option" data-selected={item === value.model || undefined}>
+                  <span>{item}</span>
+                  {item === value.model && <CheckOutlined className="ai-model-check" />}
+                </span>
+              )
+            }))}
             filterOption={(input, option) =>
-              (option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase())
+              !modelSearching ||
+              !input.trim() ||
+              String(option?.value ?? '')
+                .toLowerCase()
+                .includes(input.trim().toLowerCase())
             }
-            onChange={(model) => update({ model })}
+            onFocus={() => {
+              modelFocused.current = true
+              setModelSearching(false)
+              if (models.length > 0) setModelOpen(true)
+              else triggerSilentModelFetch()
+            }}
+            onBlur={() => {
+              modelFocused.current = false
+              setModelOpen(false)
+              setModelSearching(false)
+            }}
+            onOpenChange={(open) => {
+              setModelOpen(open)
+              if (!open) setModelSearching(false)
+            }}
+            onSelect={(nextModel) => {
+              setModelSearching(false)
+              setModelOpen(false)
+              update({ model: nextModel })
+            }}
+            onChange={(nextModel) => {
+              const valueText = nextModel ?? ''
+              setModelSearching(Boolean(valueText.trim()))
+              if (models.length > 0) setModelOpen(true)
+              update({ model: valueText })
+            }}
           />
           {protocol.models && (
             <Button
               aria-label="获取模型列表"
               icon={<ReloadOutlined />}
               disabled={!!pending}
-              loading={pending === 'list'}
+              loading={loadingModels}
               onClick={() => void check('list')}
             >
-              获取模型列表
+              {models.length ? '刷新模型' : '获取模型列表'}
             </Button>
           )}
         </div>
@@ -464,7 +594,9 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
             onChange={(count) => update({ streamRetries: count ?? 0 })}
             disabled={!!pending}
           />
-          <span>次。断流时自动重试，可设为 0–{MAX_STREAM_RETRIES} 次，0 表示关闭。</span>
+          <span>
+            次。断流或工具调用无效时自动重试，可设为 0–{MAX_STREAM_RETRIES} 次，0 表示关闭。
+          </span>
         </div>
         <div className="ai-settings-line">
           <label htmlFor="settings-ai-web">允许联网</label>

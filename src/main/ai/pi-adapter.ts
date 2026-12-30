@@ -1,5 +1,4 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { isDeepStrictEqual } from 'node:util'
 import type { AgentTool, ThinkingLevel } from '@earendil-works/pi-agent-core'
 import type {
   AssistantMessage,
@@ -444,6 +443,28 @@ async function readAttempt(
   }
 }
 
+/** 清理模型偶发传入的 null / undefined 或非必填空字符串，避免触发无意义的 Schema 拒收。 */
+function cleanRawToolArgs(
+  raw: unknown,
+  parameters: Record<string, unknown>
+): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {}
+  }
+  const required = new Set(
+    Array.isArray(parameters.required)
+      ? parameters.required.filter((item): item is string => typeof item === 'string')
+      : []
+  )
+  const cleaned: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (value === undefined || value === null) continue
+    if (value === '' && !required.has(key)) continue
+    cleaned[key] = value
+  }
+  return cleaned
+}
+
 export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   if (options.signal?.aborted) throw new PiError('ABORTED')
   // 本轮的地址、模型和鉴权一起快照。等待本机交互期间修改配置不应影响正在运行的请求。
@@ -475,22 +496,45 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   )
   let turns = 0
   let toolCalls = 0
+  let consecutiveToolErrors = 0
+  let callIdSeq = 0
   let failure: PiError | undefined
-  const seen = new Set<string>()
+  const seenIds = new Set<string>()
+  const toolNames = tools.map((t) => t.name)
   const agentTools: AgentTool[] = tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
     description: tool.description,
     parameters: tool.parameters,
+    prepareArguments: (raw) => cleanRawToolArgs(raw, tool.parameters),
     async execute(id, args, signal) {
-      if (!signal || signal.aborted || failure) throw new PiError('ABORTED')
-      const result = await tool.execute(args as Record<string, unknown>, signal, id).catch(() => {
-        // 避免 Pi 把内部异常中的未脱敏内容作为工具结果发回模型。
-        throw new PiError('TOOLS')
-      })
-      return {
-        content: [{ type: 'text', text: redact(result, config.apiKey) }],
-        details: undefined
+      if (!signal || signal.aborted || options.signal?.aborted || failure) {
+        throw new PiError('ABORTED')
+      }
+      try {
+        const result = await tool.execute(args as Record<string, unknown>, signal, id)
+        return {
+          content: [{ type: 'text', text: redact(result, config.apiKey) }],
+          details: undefined
+        }
+      } catch (err) {
+        if (signal.aborted || options.signal?.aborted) throw new PiError('ABORTED')
+        // 将可恢复的工具异常脱敏为结构化失败结果交回模型重试，避免直接中止整轮对话。
+        const detail =
+          err instanceof Error && err.message ? redact(err.message, config.apiKey) : '工具执行异常'
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                status: 'failed',
+                errorCode: 'TOOL_EXECUTION_ERROR',
+                summary: detail
+              })
+            }
+          ],
+          details: undefined
+        }
       }
     }
   }))
@@ -503,6 +547,8 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
       thinkingLevel: config.reasoning && config.reasoning !== 'default' ? config.reasoning : 'off'
     },
     toolExecution: 'sequential',
+    missingToolError: (toolCall) =>
+      `未找到名为 "${toolCall.name}" 的工具。当前可用工具仅包括：${toolNames.join(', ') || '无'}。请使用正确的工具名并传 action 参数重试（例如终端操作请调 tool="terminal"）。`,
     transformContext: async (messages) => {
       const outputReserve = Math.min(
         model.maxTokens,
@@ -537,31 +583,51 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
         signal.throwIfAborted()
         try {
           const done = await readAttempt({ ...options, config }, model, signal, start)
+          // 部分兼容网关跨轮复用 call_0 / call_1 等重复 ID 或省略 ID，在此统一归一化为本次运行唯一 ID。
+          for (const block of done.message.content) {
+            if (block.type !== 'toolCall') continue
+            if (!block.id || seenIds.has(block.id)) {
+              let nextId: string
+              do {
+                nextId = `tc_${++callIdSeq}`
+              } while (seenIds.has(nextId))
+              block.id = nextId
+            }
+            seenIds.add(block.id)
+          }
           const result = createAssistantMessageEventStream()
           result.push(done)
           return result
         } catch (error) {
           if (signal.aborted || options.signal?.aborted) throw new PiError('ABORTED')
           const issue = error instanceof PiError ? error : new PiError('RESPONSE')
-          if (!['NETWORK', 'INTERRUPTED', 'TIMEOUT'].includes(issue.code) || attempt >= limit)
+          if (
+            !['NETWORK', 'INTERRUPTED', 'TIMEOUT', 'RATE_LIMIT'].includes(issue.code) ||
+            attempt >= limit
+          )
             throw (failure = new PiError(issue.code, attempt))
           options.onRetry?.(attempt + 1, limit)
           await delay(Math.min(1000 * 2 ** attempt, 8000), undefined, { signal })
         }
       }
     },
-    beforeToolCall: async ({ toolCall, args }) => {
-      // Pi 会自动转换类型，需确保下游看到的是完整、未经转换的参数。
+    beforeToolCall: async ({ toolCall }) => {
+      // 严守凭据边界：若模型企图把本机 API Key 放入工具调用 ID 或参数中，直接阻断并终止。
       const key = config.apiKey
-      if (
-        !isDeepStrictEqual(args, toolCall.arguments) ||
-        (key && (toolCall.id.includes(key) || JSON.stringify(toolCall.arguments).includes(key)))
-      ) {
+      if (key && (toolCall.id.includes(key) || JSON.stringify(toolCall.arguments).includes(key))) {
         failure = new PiError('TOOLS')
         agent.abort()
-        return { block: true, reason: failure.message }
+        return { block: true, reason: failure.message, terminate: true }
       }
       return undefined
+    },
+    afterToolCall: async ({ result, isError }) => {
+      if (!isError || !config.apiKey) return undefined
+      return {
+        content: result.content.map((part) =>
+          part.type === 'text' ? { ...part, text: redact(part.text, config.apiKey) } : part
+        )
+      }
     }
   })
   const emitContext = (): AiContextMessage[] => {
@@ -582,20 +648,19 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
       for (const call of msg.content) {
         if (call.type !== 'toolCall') continue
         if (++toolCalls > maxToolCalls) failure = new PiError('LIMIT')
-        else if (
-          !call.id ||
-          seen.has(call.id) ||
-          call.argumentsError ||
-          !tools.some((t) => t.name === call.name)
-        )
-          failure = new PiError('TOOLS')
-        seen.add(call.id)
       }
       if (failure) agent.abort()
     }
-    if (event.type === 'tool_execution_end' && event.isError) {
-      failure = new PiError('TOOLS')
-      agent.abort()
+    if (event.type === 'tool_execution_end') {
+      if (event.isError) {
+        // 允许模型根据校验或工具名错误信息自动重试修正；仅当连续无效调用超过重试上限时终止。
+        if (++consecutiveToolErrors > limit) {
+          failure = new PiError('TOOLS', limit)
+          agent.abort()
+        }
+      } else {
+        consecutiveToolErrors = 0
+      }
     }
   })
   options.signal?.addEventListener('abort', abort, { once: true })

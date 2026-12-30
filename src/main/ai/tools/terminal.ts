@@ -164,7 +164,7 @@ async function chooseTab(
   service: Pick<SSHService, 'describeSession'>,
   candidates: AiTab[],
   reason?: string
-): Promise<AiTab> {
+): Promise<{ tab: AiTab } | { error: ActionResult }> {
   const items = candidates.map((item) => {
     const live = service.describeSession(item.sessionId)
     const dest = live ? formatDestination(live) : ''
@@ -188,10 +188,10 @@ async function chooseTab(
   const latestTabs = await listUiTabs(ctx)
   const picked = latestTabs.find((t) => t.id === pickedId)
   if (!picked || picked.status !== 'connected') {
-    throw new Error('所选终端已关闭或断开连接，请重新选择。')
+    return { error: fail('所选终端已关闭或断开连接，请重新选择。', 'TERMINAL_NOT_READY') }
   }
   ctx.bindTarget?.(picked)
-  return picked
+  return { tab: picked }
 }
 
 async function resolveTab(
@@ -212,7 +212,9 @@ async function resolveTab(
     tab = candidates.find((t) => t.active) ?? (candidates.length === 1 ? candidates[0] : undefined)
     if (!tab) {
       if (candidates.length > 1 && requireConnected) {
-        tab = await chooseTab(ctx, service, candidates)
+        const chosen = await chooseTab(ctx, service, candidates)
+        if ('error' in chosen) return chosen
+        tab = chosen.tab
       } else {
         return {
           error: fail(
@@ -575,8 +577,9 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
             )
           }
           const reason = typeof args.reason === 'string' ? cleanText(args.reason).trim() : undefined
-          const picked = await chooseTab(ctx, service, connected, reason)
-          return ok(`用户已选择终端「${cleanText(picked.title)}」`, describeTab(picked))
+          const chosen = await chooseTab(ctx, service, connected, reason)
+          if ('error' in chosen) return chosen.error
+          return ok(`用户已选择终端「${cleanText(chosen.tab.title)}」`, describeTab(chosen.tab))
         }
       },
 

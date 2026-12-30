@@ -54,9 +54,25 @@
   font-weight: 500;
 }
 .ai-settings-line > .ant-input,
+.ai-settings-line > .ant-input-affix-wrapper,
 .ai-settings-line > .ant-select {
   min-width: 0;
   flex: 1;
+}
+.ai-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-model-option[data-selected='true'] {
+  color: var(--accent-color);
+  font-weight: 500;
+}
+.ai-model-check {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--accent-color);
 }
 .ai-settings-line .ant-checkbox-wrapper,
 .ai-settings-line .ant-btn,

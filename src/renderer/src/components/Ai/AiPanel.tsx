@@ -50,6 +50,7 @@ import { focusTerminalInput } from '../Terminal/terminal-observer'
 import { Sparkle } from './AiButton'
 import { AiMarkdown } from './AiMarkdown'
 import { AiMentionMenu } from './AiMentionMenu'
+import { AiModelPicker } from './AiModelPicker'
 import { findMentionTrigger, type MentionOption, type MentionTrigger } from './mention'
 import { AiProcessGroup } from './AiProcessGroup'
 import { AiThoughtLine } from './AiThoughtLine'
@@ -60,30 +61,10 @@ import { defaultQuickPromptDeck, type QuickPrompt } from './quick-prompts'
 import { identity, promptTarget } from './target'
 import './AiPanel.css'
 
-const MODES: Record<AiMode, string> = { readonly: '只读', full: '完全控制' }
+const MODES: Record<AiMode, string> = { readonly: '只读', full: '控制' }
 const MODE_DESC: Record<AiMode, string> = {
   readonly: '允许查询、读屏和设置中选定的只读命令',
   full: '自主执行操作，受限命令需确认'
-}
-const REASONING_LABELS: Record<AiReasoning, string> = {
-  default: '默认',
-  off: '关闭',
-  minimal: '最低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '很高',
-  max: '最高'
-}
-const REASONING_MENU_LABELS: Record<AiReasoning, string> = {
-  default: '默认（跟随模型）',
-  off: '关闭推理',
-  minimal: '最低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '很高',
-  max: '最高'
 }
 
 function ChevronDownIcon(): JSX.Element {
@@ -105,21 +86,29 @@ function ChevronDownIcon(): JSX.Element {
   )
 }
 
-function ReasoningIcon(): JSX.Element {
+function ModeShieldIcon({ control }: { control: boolean }): JSX.Element {
   return (
     <svg
-      className="ai-reasoning-icon"
-      width="12"
-      height="12"
+      className="ai-mode-icon"
+      width="13"
+      height="13"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="2"
+      strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M13 2 4 14h7l-1 8 10-12h-7l0-8Z" />
+      <path d="M12 3 5 6v6c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6l-7-3Z" />
+      {control ? (
+        <>
+          <path d="M12 8.5v4.2" />
+          <circle cx="12" cy="15.8" r="0.8" fill="currentColor" stroke="none" />
+        </>
+      ) : (
+        <path d="m9.5 12 1.8 1.8 3.6-3.8" />
+      )}
     </svg>
   )
 }
@@ -597,31 +586,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     ]
   }
 
-  const reasoningMenu: MenuProps = {
-    selectable: true,
-    selectedKeys: [activeReasoning],
-    items: reasoningOptions.map((level) => ({
-      key: level,
-      label: (
-        <span className="ai-menu-row">
-          <span className="ai-menu-label">{REASONING_MENU_LABELS[level]}</span>
-          {level === activeReasoning && <CheckOutlined className="ai-menu-check" />}
-        </span>
-      )
-    })),
-    onClick: ({ key }) => {
-      const next = key as AiReasoning
-      if (next !== config.reasoning) void applyQuick({ reasoning: next })
-    }
-  }
-
   const modeMenu: MenuProps = {
     selectable: true,
     selectedKeys: [activeMode],
     items: (Object.keys(MODES) as AiMode[]).map((id) => ({
       key: id,
       label: (
-        <span className="ai-menu-mode-item">
+        <span className="ai-menu-mode-item" data-mode={id}>
           <span className="ai-menu-row">
             <span className="ai-menu-label">{MODES[id]}</span>
             {id === activeMode && <CheckOutlined className="ai-menu-check" />}
@@ -1167,25 +1138,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                       event.currentTarget.value = ''
                     }}
                   />
-                  <Dropdown
-                    menu={reasoningMenu}
-                    trigger={['click']}
-                    placement="topLeft"
-                    disabled={!!run || reasoningOptions.length <= 1}
-                    overlayClassName="ai-composer-dropdown"
-                  >
-                    <button
-                      type="button"
-                      aria-label="推理等级"
-                      title={`推理等级：${REASONING_MENU_LABELS[activeReasoning]}`}
-                      className="ai-select-pill ai-ghost-pill ai-reasoning-pill"
-                      disabled={!!run || reasoningOptions.length <= 1}
-                    >
-                      <ReasoningIcon />
-                      <span className="ai-pill-label">{REASONING_LABELS[activeReasoning]}</span>
-                      <ChevronDownIcon />
-                    </button>
-                  </Dropdown>
+                  <AiModelPicker
+                    config={config}
+                    disabled={!!run || sending}
+                    reasoningOptions={reasoningOptions}
+                    activeReasoning={activeReasoning}
+                    onApply={applyQuick}
+                  />
                 </div>
                 <div className="ai-controls-right">
                   <Dropdown
@@ -1202,6 +1161,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                       data-mode={activeMode}
                       disabled={!!run}
                     >
+                      <ModeShieldIcon control={activeMode === 'full'} />
                       <span className="ai-pill-label">{MODES[activeMode]}</span>
                       <ChevronDownIcon />
                     </button>

@@ -137,7 +137,7 @@ interface ActiveRun {
   webContext: boolean
   modelPrompt: string
   stop: AbortController
-  seen: Set<string>
+  toolCallCount: number
   resume?: () => void
   answer?: (input?: AiDecision) => void
   buffer?: AiMessage
@@ -548,7 +548,7 @@ export class AiRunService {
       webContext: (config.webEnabled && /https?:\/\//i.test(request.text)) || hasWebContext(prior),
       modelPrompt: (web?.prompt ?? request.text) + attachmentPromptSuffix(attachedViews ?? []),
       stop: new AbortController(),
-      seen: new Set(),
+      toolCallCount: 0,
       thoughts: new Map(),
       confirmCommands: [...config.confirmCommands],
       readOnlyCommands: [...config.readOnlyCommands],
@@ -643,11 +643,7 @@ export class AiRunService {
         maxTurns: MAX_TURNS,
         maxToolCalls: MAX_CALLS,
         tools: this.deps.tools
-          .tools(
-            view.mode,
-            (name, args, callId) => this.execute(task, name, args, callId),
-            task.readOnlyCommands
-          )
+          .tools(view.mode, (name, args) => this.execute(task, name, args), task.readOnlyCommands)
           .filter(({ name }) => toolEnabled(task, name)),
         beforeTurn: async () => {
           await this.checkpoint(task)
@@ -861,17 +857,14 @@ export class AiRunService {
     view.terminalInput = undefined
   }
 
-  private async execute(
-    task: ActiveRun,
-    tool: string,
-    args: Args,
-    callId: string
-  ): Promise<string> {
+  private async execute(task: ActiveRun, tool: string, args: Args): Promise<string> {
     await this.checkpoint(task)
-    if (task.seen.size >= MAX_CALLS || task.seen.has(callId)) {
-      throw new Error('重复请求或已达到单轮工具调用上限')
+    if (task.toolCallCount >= MAX_CALLS) {
+      return JSON.stringify(
+        fail('本次任务已达到工具调用次数上限，请汇总当前结果回复用户。', 'LIMIT')
+      )
     }
-    task.seen.add(callId)
+    task.toolCallCount++
     if (!toolEnabled(task, tool))
       return JSON.stringify(
         denied(tool === 'web' ? '联网工具未启用' : '仅发送网址时只允许阅读网页')
