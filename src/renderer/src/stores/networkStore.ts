@@ -5,7 +5,6 @@ interface NetworkState {
   txSpeed: number // bytes per second
   addRx: (bytes: number) => void
   addTx: (bytes: number) => void
-  updateSpeed: () => void
 }
 
 // 累计值放在模块作用域：addRx/addTx 位于终端输出热路径上，
@@ -15,7 +14,7 @@ let totalTx = 0
 let lastRx = 0
 let lastTx = 0
 
-export const useNetworkStore = create<NetworkState>((set) => ({
+export const useNetworkStore = create<NetworkState>(() => ({
   rxSpeed: 0,
   txSpeed: 0,
 
@@ -25,21 +24,19 @@ export const useNetworkStore = create<NetworkState>((set) => ({
   },
   addTx: (bytes) => {
     totalTx += bytes
-  },
-
-  // 由下面的 1 秒定时器统一提交，状态每秒最多变化一次。
-  updateSpeed: () => {
-    const rxSpeed = totalRx - lastRx
-    const txSpeed = totalTx - lastTx
-    lastRx = totalRx
-    lastTx = totalTx
-    set({ rxSpeed, txSpeed })
   }
 }))
 
-// 定时计算每秒网速
+// 定时计算每秒网速；空闲速度未变化时跳过提交，避免无意义的订阅通知。
 setInterval(() => {
-  useNetworkStore.getState().updateSpeed()
+  const rxSpeed = totalRx - lastRx
+  const txSpeed = totalTx - lastTx
+  lastRx = totalRx
+  lastTx = totalTx
+  const current = useNetworkStore.getState()
+  if (rxSpeed !== current.rxSpeed || txSpeed !== current.txSpeed) {
+    useNetworkStore.setState({ rxSpeed, txSpeed })
+  }
 }, 1000)
 
 /** 格式化网速为易读单位 (B/s, KB/s, MB/s) */

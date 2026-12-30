@@ -169,11 +169,10 @@ a:hover {
 /*
  * Electron 窗口拖拽修复：
  * app-header 设置了 -webkit-app-region: drag 使标题栏可拖拽。
- * Antd Drawer/Modal 通过 Portal 渲染在 document.body 上（高 z-index），
+ * Antd Modal 通过 Portal 渲染在 document.body 上（高 z-index），
  * Chromium 按渲染 z-order 计算 drag 区域：
  * 高层级的 no-drag 会从低层级的 drag 区域中减去对应像素。
  */
-.ant-drawer-content-wrapper,
 .ant-modal,
 .ant-dropdown,
 .ant-popover,

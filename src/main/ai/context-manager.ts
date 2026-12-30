@@ -110,7 +110,7 @@ export function estimateTokens(text: string): number {
   return Math.ceil(ascii / 3.5 + nonAscii / 1.4)
 }
 
-export function estimateContextMessageTokens(msg: AiContextMessage): number {
+function estimateContextMessageTokens(msg: AiContextMessage): number {
   const overhead = 8
   if (msg.role === 'user') return overhead + estimateTokens(msg.text)
   if (msg.role === 'toolResult') {
@@ -125,7 +125,7 @@ export function estimateContextMessageTokens(msg: AiContextMessage): number {
   return total
 }
 
-export function estimatePiMessageTokens(msg: Message): number {
+function estimatePiMessageTokens(msg: Message): number {
   const overhead = 8
   if (msg.role === 'system') {
     const text =

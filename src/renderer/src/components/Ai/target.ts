@@ -16,7 +16,7 @@ export function identity(item: ConnectionSummary): string {
 }
 
 /** 仅提取当前已打开终端的轻量元数据（不含主机地址或凭据），用于辅助 AI 自动识别或发起选择。 */
-export function openTabHints(): AiPromptTabHint[] | undefined {
+function openTabHints(): AiPromptTabHint[] | undefined {
   const { tabs, activeTabId } = useTerminalStore.getState()
   if (!tabs.length) return undefined
   return tabs.map((tab) => ({

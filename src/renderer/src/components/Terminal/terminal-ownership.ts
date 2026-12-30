@@ -10,7 +10,7 @@ export function getTerminalControl(
   return run?.terminalControls?.find((item) => item.tabId === tabId && item.sessionId === sessionId)
 }
 
-export function getTerminalAnswerId(run: AiRun | undefined, sessionId: string): string | undefined {
+function getTerminalAnswerId(run: AiRun | undefined, sessionId: string): string | undefined {
   const input = run?.terminalInput
   if (
     !input ||

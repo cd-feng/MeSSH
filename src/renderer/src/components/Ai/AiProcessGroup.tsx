@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type JSX, type ReactNode } from 'react'
+import { memo, useState, type JSX, type ReactNode } from 'react'
 import {
   BulbOutlined,
   CheckCircleOutlined,
@@ -11,6 +11,7 @@ import {
 } from '@ant-design/icons'
 import type { AiMessage, AiStep } from '../../../../shared/ai'
 import { AiMarkdown } from './AiMarkdown'
+import { ThoughtClock } from './AiThoughtLine'
 import type { FeedProcessItem } from './feed-groups'
 
 const STATUS_LABELS: Record<AiStep['status'], string> = {
@@ -21,16 +22,6 @@ const STATUS_LABELS: Record<AiStep['status'], string> = {
   partial: '部分完成',
   unknown: '结果未知',
   cancelled: '已取消'
-}
-
-function ThoughtClock({ start }: { start: number }): JSX.Element {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
-  const seconds = Math.max(0, Math.floor((now - start) / 1000))
-  return <small aria-hidden="true">{seconds} 秒</small>
 }
 
 function stepIcon(status: AiStep['status']): JSX.Element {

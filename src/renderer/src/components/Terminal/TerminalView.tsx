@@ -409,8 +409,7 @@ export const TerminalView = memo(function TerminalView({
 
       const target = event.target
       const commandBlockedByOverlay =
-        target instanceof HTMLElement &&
-        target.closest('.ant-modal-root, .ant-drawer-root') !== null
+        target instanceof HTMLElement && target.closest('.ant-modal-root') !== null
 
       const action = getTerminalShortcutAction({
         key: event.key,

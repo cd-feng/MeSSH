@@ -48,7 +48,7 @@ export interface PiTool {
   execute: (args: Record<string, unknown>, signal: AbortSignal, callId: string) => Promise<string>
 }
 
-export type PiHistoryEntry = AiContextMessage
+type PiHistoryEntry = AiContextMessage
 
 /** Pi 在结束事件中可能给出最终文本；若为空则仅结束当前块，不覆盖已流出的内容。 */
 type ThinkingUpdate =
@@ -241,7 +241,7 @@ const INLINE_THINK_OPEN_RE = /<(thinking|think)>/i
 const INLINE_THINK_BLOCK_RE = /<(thinking|think)>[\s\S]*?(?:<\/\1>|$)/gi
 
 /** 去除兼容网关混入正文的纯文本 <thinking>/<think> 块，避免污染最终回复与上下文。 */
-export function stripInlineThinking(text: string): string {
+function stripInlineThinking(text: string): string {
   return text.replace(INLINE_THINK_BLOCK_RE, '')
 }
 

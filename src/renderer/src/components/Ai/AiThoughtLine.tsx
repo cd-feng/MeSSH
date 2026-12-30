@@ -3,7 +3,7 @@ import { BulbOutlined, RightOutlined } from '@ant-design/icons'
 import type { AiMessage } from '../../../../shared/ai'
 import { AiMarkdown } from './AiMarkdown'
 
-function ThoughtClock({ start }: { start: number }): JSX.Element {
+export function ThoughtClock({ start }: { start: number }): JSX.Element {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)

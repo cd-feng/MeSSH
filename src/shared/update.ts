@@ -1,7 +1,7 @@
 /** 应用检查更新与安装包下载的跨进程契约及纯工具函数。 */
 
-export const UPDATE_REPO_OWNER = 'cd-feng'
-export const UPDATE_REPO_NAME = 'MeSSH'
+const UPDATE_REPO_OWNER = 'cd-feng'
+const UPDATE_REPO_NAME = 'MeSSH'
 export const UPDATE_RELEASES_URL = `https://github.com/${UPDATE_REPO_OWNER}/${UPDATE_REPO_NAME}/releases`
 export const UPDATE_LATEST_API_URL = `https://api.github.com/repos/${UPDATE_REPO_OWNER}/${UPDATE_REPO_NAME}/releases/latest`
 
