@@ -15,10 +15,12 @@ import {
   ApiOutlined,
   BgColorsOutlined,
   CheckOutlined,
+  CloudDownloadOutlined,
   CodeOutlined,
   HeartOutlined,
   InfoCircleOutlined,
   MoonOutlined,
+  ReloadOutlined,
   SaveOutlined,
   SafetyCertificateOutlined,
   SunOutlined,
@@ -30,6 +32,7 @@ import { aiChange, aiChanged, aiFailure, aiIssue, startAiDraft, type AiDraft } f
 import { THEME_CYCLE, THEME_LABELS, useThemeStore, type ThemeMode } from '../../stores/themeStore'
 import { THEME_PALETTES } from '../../styles/theme-palettes'
 import { useSettingsStore, type AppSettings } from '../../stores/settingsStore'
+import { useUpdateStore } from '../../stores/updateStore'
 import { hasSettingsChanged } from './settings-diff'
 import logo from '../../assets/messh.svg'
 import './SettingsModal.css'
@@ -100,6 +103,8 @@ export function SettingsModal({
   const setMode = useThemeStore((state) => state.setMode)
   const settings = useSettingsStore((state) => state.settings)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
+  const updateState = useUpdateStore((state) => state.state)
+  const openUpdateModal = useUpdateStore((state) => state.openModal)
 
   const [section, setSection] = useState<AiSection>()
   const activeSection = section ?? initialSection
@@ -194,6 +199,23 @@ export function SettingsModal({
       }
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleCheckUpdate = async (): Promise<void> => {
+    const api = window.api?.update
+    if (!api) return
+    try {
+      const next = await api.check()
+      if (next.status === 'available' || next.status === 'downloaded') {
+        openUpdateModal()
+      } else if (next.status === 'up-to-date') {
+        message.success(`当前已是最新版本 v${next.currentVersion}`)
+      } else if (next.status === 'error' && next.error) {
+        message.error(next.error)
+      }
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '检查更新失败')
     }
   }
 
@@ -460,16 +482,72 @@ export function SettingsModal({
             <section className="settings-section">
               <header className="settings-section-head">
                 <h3 className="settings-section-title">关于</h3>
-                <p className="settings-section-desc">版本信息与各项设置的生效时机。</p>
+                <p className="settings-section-desc">版本信息、自动更新与设置生效时机。</p>
               </header>
 
               <div className="about-card">
-                <div className="about-brand">
-                  <img src={logo} width="20" height="20" className="about-brand-icon" alt="" />
-                  <span className="about-brand-name">MeSSH</span>
-                  <span className="about-brand-version">{version ? `v${version}` : '—'}</span>
+                <div className="about-brand-row">
+                  <div className="about-brand">
+                    <img src={logo} width="20" height="20" className="about-brand-icon" alt="" />
+                    <span className="about-brand-name">MeSSH</span>
+                    <span className="about-brand-version">{version ? `v${version}` : '—'}</span>
+                  </div>
+                  <div className="about-update-actions">
+                    {updateState.release &&
+                    (updateState.status === 'available' ||
+                      updateState.status === 'downloading' ||
+                      updateState.status === 'downloaded') ? (
+                      <Button
+                        type="primary"
+                        size="small"
+                        icon={<CloudDownloadOutlined />}
+                        onClick={openUpdateModal}
+                      >
+                        {updateState.status === 'downloaded'
+                          ? '打开新版本'
+                          : updateState.status === 'downloading'
+                            ? `下载中 ${updateState.progress?.percent ?? 0}%`
+                            : `更新至 v${updateState.release.version}`}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="small"
+                        icon={<ReloadOutlined />}
+                        loading={updateState.status === 'checking'}
+                        onClick={() => void handleCheckUpdate()}
+                      >
+                        检查更新
+                      </Button>
+                    )}
+                  </div>
                 </div>
                 <p className="about-desc">跨平台 SSH 客户端 · Electron + React + xterm.js</p>
+                {updateState.status === 'up-to-date' && updateState.checkedAt && (
+                  <p className="about-update-status">当前已是最新版本</p>
+                )}
+                {updateState.status === 'error' && updateState.error && (
+                  <p className="about-update-status about-update-error">{updateState.error}</p>
+                )}
+              </div>
+
+              <div className="settings-group" style={{ marginTop: 14 }}>
+                <div className="setting-row">
+                  <div className="setting-row-main">
+                    <label className="setting-row-label" htmlFor="settings-auto-check-updates">
+                      自动检查更新
+                    </label>
+                    <p className="setting-row-desc">
+                      启动后及每 6 小时检查 GitHub Releases 新版本，仅提醒不强制重启。
+                    </p>
+                  </div>
+                  <div className="setting-row-control">
+                    <Switch
+                      id="settings-auto-check-updates"
+                      checked={effective.autoCheckUpdates ?? true}
+                      onChange={(value) => handleFieldChange('autoCheckUpdates', value)}
+                    />
+                  </div>
+                </div>
               </div>
 
               <ul className="about-list">

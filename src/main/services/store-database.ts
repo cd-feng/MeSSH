@@ -75,7 +75,9 @@ const schema = `
     window_x INTEGER,
     window_y INTEGER,
     window_maximized INTEGER NOT NULL DEFAULT 0 CHECK (window_maximized IN (0, 1)),
-    theme TEXT
+    theme TEXT,
+    auto_check_updates INTEGER NOT NULL DEFAULT 1 CHECK (auto_check_updates IN (0, 1)),
+    skipped_update_version TEXT
   ) STRICT;
 `
 
@@ -243,6 +245,26 @@ export function openStoreDatabase(userData: string): DatabaseSync {
       }
     } else {
       throw new Error('当前程序不支持该配置数据库版本，请使用匹配的 MeSSH 版本。')
+    }
+    // 补齐 settings 表后续新增的更新偏好列，不改动 user_version，兼容已有 v3 库。
+    const settingColumns = new Set(
+      db
+        .prepare("PRAGMA table_info('settings')")
+        .all()
+        .map((row) => row.name)
+    )
+    if (
+      !settingColumns.has('auto_check_updates') ||
+      !settingColumns.has('skipped_update_version')
+    ) {
+      transaction(db, () => {
+        if (!settingColumns.has('auto_check_updates'))
+          db.exec(
+            'ALTER TABLE settings ADD COLUMN auto_check_updates INTEGER NOT NULL DEFAULT 1 CHECK (auto_check_updates IN (0, 1))'
+          )
+        if (!settingColumns.has('skipped_update_version'))
+          db.exec('ALTER TABLE settings ADD COLUMN skipped_update_version TEXT')
+      })
     }
     // 独立保存联网偏好，不改动已有 v3 库中含密钥的 ai_config 表。
     db.exec(`

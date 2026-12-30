@@ -105,6 +105,8 @@ export interface AppSettings {
   windowWidth?: number
   windowHeight?: number
   theme?: ThemeMode
+  autoCheckUpdates?: boolean
+  skippedUpdateVersion?: string
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -113,5 +115,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   cursorBlink: true,
   connectionTimeout: 20,
   keepaliveInterval: 30,
-  rememberWindowSize: true
+  rememberWindowSize: true,
+  autoCheckUpdates: true
 }

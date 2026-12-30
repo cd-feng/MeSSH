@@ -13,11 +13,13 @@ import {
   ExportOutlined,
   FolderOpenOutlined,
   FullscreenOutlined,
-  FullscreenExitOutlined
+  FullscreenExitOutlined,
+  CloudDownloadOutlined
 } from '@ant-design/icons'
 import { App as AntApp, Tooltip } from 'antd'
 import { useThemeStore, THEME_LABELS } from '../../stores/themeStore'
 import type { ThemeMode } from '../../stores/themeStore'
+import { hasVisibleUpdate, useUpdateStore } from '../../stores/updateStore'
 import logo from '../../assets/messh.svg'
 import { AiButton } from '../Ai/AiButton'
 import './AppHeader.css'
@@ -66,7 +68,10 @@ export function AppHeader({
   onOpenSettings
 }: AppHeaderProps): JSX.Element {
   const { mode, cycleMode } = useThemeStore()
+  const updateState = useUpdateStore((state) => state.state)
+  const openUpdateModal = useUpdateStore((state) => state.openModal)
   const { message } = AntApp.useApp()
+  const showUpdateBadge = main && hasVisibleUpdate(updateState)
   const [version, setVersion] = useState('')
   useEffect(() => {
     if (main)
@@ -100,6 +105,24 @@ export function AppHeader({
           <img width="18" height="18" alt="" src={logo} draggable={false} />
           <span>{title}</span>
           {main && version && <span className="header-version">v{version}</span>}
+          {showUpdateBadge && updateState.release && (
+            <button
+              type="button"
+              className="header-update-pill"
+              data-status={updateState.status}
+              onClick={openUpdateModal}
+              title={`点击查看 v${updateState.release.version} 更新详情`}
+            >
+              <CloudDownloadOutlined aria-hidden="true" />
+              <span>
+                {updateState.status === 'downloading'
+                  ? `下载中 ${updateState.progress?.percent ?? 0}%`
+                  : updateState.status === 'downloaded'
+                    ? '更新已就绪'
+                    : `新版本 v${updateState.release.version}`}
+              </span>
+            </button>
+          )}
         </div>
         {main && (
           <div className="header-actions">

@@ -21,6 +21,7 @@ import { registerStoreHandlers } from './ipc/store.handler'
 import { registerSftpHandlers } from './ipc/sftp.handler'
 import { registerClipboardHandlers } from './ipc/clipboard.handler'
 import { registerAiHandlers } from './ipc/ai.handler'
+import { registerUpdateHandlers } from './ipc/update.handler'
 import { installApplicationMenu } from './menu'
 import { createExitConfirmation } from './exit-confirmation'
 import { centeredBounds, managerMinimum, mainMinimum, restoreMainBounds } from './window-bounds'
@@ -436,6 +437,8 @@ if (!gotTheLock) {
     )
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
+    const disposeUpdate = registerUpdateHandlers(storeService, () => mainWindow)
+    app.once('will-quit', disposeUpdate)
     resetAssistant = registerAiHandlers(storeService, () => mainWindow, {
       notify: notifyChange,
       openManager: openSessionManager,

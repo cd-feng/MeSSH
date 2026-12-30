@@ -383,7 +383,14 @@ export class StoreService {
       ...(row.window_maximized ? { windowMaximized: true } : {}),
       ...(row.window_width === null ? {} : { windowWidth: row.window_width as number }),
       ...(row.window_height === null ? {} : { windowHeight: row.window_height as number }),
-      ...(isThemeMode(theme) ? { theme } : {})
+      ...(isThemeMode(theme) ? { theme } : {}),
+      autoCheckUpdates:
+        row.auto_check_updates === null || row.auto_check_updates === undefined
+          ? true
+          : Boolean(row.auto_check_updates),
+      ...(typeof row.skipped_update_version === 'string' && row.skipped_update_version
+        ? { skippedUpdateVersion: row.skipped_update_version }
+        : {})
     }
   }
 
@@ -395,8 +402,9 @@ export class StoreService {
         `
       INSERT OR REPLACE INTO settings (
         id, font_size, scrollback, cursor_blink, connection_timeout, keepalive_interval,
-        remember_window_size, window_width, window_height, window_x, window_y, window_maximized, theme
-      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        remember_window_size, window_width, window_height, window_x, window_y, window_maximized, theme,
+        auto_check_updates, skipped_update_version
+      ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
       )
       .run(
@@ -411,7 +419,9 @@ export class StoreService {
         settings.windowX ?? null,
         settings.windowY ?? null,
         Number(settings.windowMaximized ?? false),
-        settings.theme ?? null
+        settings.theme ?? null,
+        Number(settings.autoCheckUpdates ?? true),
+        settings.skippedUpdateVersion?.trim() || null
       )
   }
 

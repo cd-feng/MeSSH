@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback, type JSX } from 'react'
-import { ConfigProvider, theme, App as AntApp, type ThemeConfig } from 'antd'
+import { useEffect, useRef, useState, useCallback, type JSX } from 'react'
+import { Button, ConfigProvider, theme, App as AntApp, type ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { AppHeader } from './components/Layout/AppHeader'
 import { AiPanel } from './components/Ai/AiPanel'
@@ -16,9 +16,11 @@ import { MainContent } from './components/Layout/MainContent'
 import { ConnectionForm } from './components/Connection/ConnectionForm'
 import { HostKeyPromptModal } from './components/Connection/HostKeyPromptModal'
 import { SettingsModal } from './components/Settings/SettingsModal'
+import { UpdateModal } from './components/Update/UpdateModal'
 import { useThemeStore, initTheme, THEME_CYCLE, type ThemeMode } from './stores/themeStore'
 import { THEME_PALETTES } from './styles/theme-palettes'
 import { useSettingsStore } from './stores/settingsStore'
+import { listenForUpdates, useUpdateStore } from './stores/updateStore'
 import { refreshConnections, useConnectionStore } from './stores/connectionStore'
 import { shouldPreventRendererReload } from './components/Terminal/terminal-shortcuts'
 import displacement from './assets/glass-displacement.svg?inline'
@@ -36,7 +38,10 @@ function AppContent(): JSX.Element {
   } | null>(null)
   const [settingsSection, setSettingsSection] = useState<AiSection>()
   const [keysOpen, setKeysOpen] = useState(false)
-  const { message } = AntApp.useApp()
+  const notifiedVersionRef = useRef<string | undefined>(undefined)
+  const { message, notification } = AntApp.useApp()
+  const updateState = useUpdateStore((state) => state.state)
+  const openUpdateModal = useUpdateStore((state) => state.openModal)
   const openNew = useCallback((groupId?: string) => window.api.window.openEditor({ groupId }), [])
   const openManager = useCallback(() => window.api?.window.openManager(), [])
   const openKeys = useCallback(() => setKeysOpen(true), [])
@@ -45,6 +50,46 @@ function AppContent(): JSX.Element {
     if (role !== 'main' || !window.api?.window.aiView) return
     return connectAssistantView({ openNew, openManager, openKeys, settings: setSettingsSection })
   }, [role, openKeys, openManager, openNew])
+
+  useEffect(() => {
+    if (role !== 'main') return
+    return listenForUpdates()
+  }, [role])
+
+  useEffect(() => {
+    if (role !== 'main') return
+    const release = updateState.release
+    if (
+      updateState.status !== 'available' ||
+      updateState.manual ||
+      !release ||
+      release.version === updateState.skippedVersion ||
+      notifiedVersionRef.current === release.version
+    ) {
+      return
+    }
+    notifiedVersionRef.current = release.version
+    const key = `messh-update-${release.version}`
+    notification.info({
+      key,
+      placement: 'bottomRight',
+      duration: 10,
+      message: `发现 MeSSH 新版本 v${release.version}`,
+      description: '点击查看更新说明并下载安装包，不会自动中断当前会话。',
+      btn: (
+        <Button
+          type="primary"
+          size="small"
+          onClick={() => {
+            notification.destroy(key)
+            openUpdateModal()
+          }}
+        >
+          查看更新
+        </Button>
+      )
+    })
+  }, [role, updateState, notification, openUpdateModal])
 
   useEffect(() => {
     if (files) document.title = '文件管理 · MeSSH'
@@ -255,6 +300,7 @@ function AppContent(): JSX.Element {
             initialSection={settingsSection}
             onClose={() => setSettingsSection(undefined)}
           />
+          <UpdateModal />
           <KeyManagerModal open={keysOpen} onClose={() => setKeysOpen(false)} />
         </>
       )}

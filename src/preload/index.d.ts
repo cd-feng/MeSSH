@@ -2,6 +2,7 @@ import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { AiApi, AiViewApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
+import type { UpdateApi } from '../shared/update'
 import type {
   AppSettings,
   ConnectResult,
@@ -163,6 +164,8 @@ interface CustomAPI {
   }
   theme: ThemeAPI
   app: AppAPI
+  /** 只向主窗口提供。其它窗口的 preload 白名单不包含此属性。 */
+  update?: UpdateApi
   clipboard: ClipboardAPI
   ssh: SSHAPI
   store: StoreAPI

@@ -3,6 +3,7 @@ import type { HostKeyPromptPayload } from '../shared/host-key'
 import type { TerminalOutputFrame } from '../shared/terminal'
 import type { AiApi, AiViewApi } from '../shared/ai'
 import type { GpuStatus } from '../shared/gpu'
+import type { UpdateApi } from '../shared/update'
 import type {
   AppSettings,
   ConnectResult,
@@ -119,6 +120,19 @@ const api = {
   app: {
     getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion')
   },
+
+  // 检查更新（仅主窗口暴露）
+  update: {
+    getState: () => ipcRenderer.invoke('update:getState'),
+    check: () => ipcRenderer.invoke('update:check'),
+    download: () => ipcRenderer.invoke('update:download'),
+    cancelDownload: () => ipcRenderer.invoke('update:cancelDownload'),
+    openDownloaded: () => ipcRenderer.invoke('update:openDownloaded'),
+    revealDownloaded: () => ipcRenderer.invoke('update:revealDownloaded'),
+    openReleasePage: () => ipcRenderer.invoke('update:openReleasePage'),
+    skipVersion: (version) => ipcRenderer.invoke('update:skipVersion', version),
+    onState: (cb) => subscribe('update:state', cb)
+  } satisfies UpdateApi,
 
   // 剪贴板
   clipboard: {

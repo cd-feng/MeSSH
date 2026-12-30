@@ -13,6 +13,7 @@ export function hasSettingsChanged(current: AppSettings, next: AppSettings): boo
     current.cursorBlink !== next.cursorBlink ||
     current.connectionTimeout !== next.connectionTimeout ||
     current.keepaliveInterval !== next.keepaliveInterval ||
-    Boolean(current.rememberWindowSize) !== Boolean(next.rememberWindowSize)
+    Boolean(current.rememberWindowSize) !== Boolean(next.rememberWindowSize) ||
+    Boolean(current.autoCheckUpdates ?? true) !== Boolean(next.autoCheckUpdates ?? true)
   )
 }

@@ -146,3 +146,38 @@
   margin: 2px 0 0 -1px;
   letter-spacing: 0.02em;
 }
+
+.header-update-pill {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 32%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--active-bg);
+  color: var(--accent-color);
+  font: 500 11px/1 var(--font-sans);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    border-color var(--motion-fast);
+}
+
+.header-update-pill:hover {
+  border-color: color-mix(in srgb, var(--accent-color) 55%, transparent);
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+}
+
+.header-update-pill[data-status='downloaded'] {
+  border-color: color-mix(in srgb, var(--success-color) 40%, transparent);
+  background: color-mix(in srgb, var(--success-color) 14%, transparent);
+  color: var(--success-color);
+}
+
+.header-update-pill:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+}
