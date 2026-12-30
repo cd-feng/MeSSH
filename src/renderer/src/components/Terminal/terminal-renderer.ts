@@ -27,6 +27,11 @@ function safeDispose(target: { dispose(): void } | undefined | null): void {
   }
 }
 
+interface AttachedGpuRenderer extends GpuRendererHandle {
+  canvas?: HTMLCanvasElement
+  gl?: WebGL2RenderingContext | null
+}
+
 /**
  * 尝试把 GPU 渲染器挂载到终端。
  *
@@ -35,32 +40,63 @@ function safeDispose(target: { dispose(): void } | undefined | null): void {
  * - 任何一步失败都不会向上抛出，终端始终可用。
  */
 function attachGpuRenderer(
-  terminal: GpuRendererHost,
+  terminal: GpuRendererHost & Pick<Terminal, 'element'>,
   createAddon: () => GpuRendererAddon,
   onFallback: (reason: GpuRendererFallbackReason) => void
-): GpuRendererHandle | null {
+): AttachedGpuRenderer | null {
   let addon: GpuRendererAddon | undefined
   let contextLoss: GpuRendererHandle | undefined
+  let gl: WebGL2RenderingContext | null = null
   let disposed = false
+  const existingCanvases = new Set(
+    terminal.element?.querySelectorAll<HTMLCanvasElement>('.xterm-screen > canvas') ?? []
+  )
+  const findNewCanvases = (): HTMLCanvasElement[] =>
+    Array.from(
+      terminal.element?.querySelectorAll<HTMLCanvasElement>('.xterm-screen > canvas') ?? []
+    ).filter((node) => !existingCanvases.has(node))
+
+  function releaseContext(): void {
+    // WebglAddon.dispose 只移出画布，不调用 WEBGL_lose_context；频繁切标签或隐藏窗口时
+    // 旧上下文会滞留到 GC，容易撞上 Chromium 单进程 WebGL 上下文上限。
+    // 先等 addon 卸掉事件监听，再主动归还上下文槽位。
+    if (!gl) return
+    const target = gl
+    gl = null
+    try {
+      if (!target.isContextLost()) {
+        target.getExtension('WEBGL_lose_context')?.loseContext()
+      }
+    } catch {
+      // 忽略上下文已被回收的情况
+    }
+  }
+
   function dispose(): void {
     if (disposed) return
     disposed = true
     safeDispose(contextLoss)
     safeDispose(addon)
+    releaseContext()
   }
 
   try {
     // 构造和 activate 都可能失败；没有丢失通知则无法保证恢复，不能保留半挂载的插件。
     addon = createAddon()
     terminal.loadAddon(addon)
+    const canvas = findNewCanvases().find((node) => !node.classList.contains('xterm-link-layer'))
+    gl = canvas?.getContext('webgl2') ?? null
     contextLoss = addon.onContextLoss(() => {
       if (disposed) return
       dispose()
       onFallback('context-lost')
     })
-    return { dispose }
-  } catch {
+    return { dispose, canvas, gl }
+  } catch (error) {
+    console.warn('[MeSSH] 无法挂载 WebGL2 渲染器:', error)
     dispose()
+    // 若 WebglRenderer 在 appendChild 后、注册清理前抛错，清理残留画布避免污染后续挂载。
+    for (const orphan of findNewCanvases()) orphan.remove()
     onFallback('load-failed')
     return null
   }
@@ -113,6 +149,10 @@ const DISABLED_REASONS = {
   'compositing-disabled': '系统未启用 GPU 合成'
 }
 
+function isDisabledStatus(status: GpuStatus): status is keyof typeof DISABLED_REASONS {
+  return status in DISABLED_REASONS
+}
+
 /** 生命周期对应一次活跃且可见的终端展示，不接管 xterm 或 Shell 的生命周期。 */
 export function startGpuRenderer(
   terminal: RenderingTerminal,
@@ -127,11 +167,18 @@ export function startGpuRenderer(
   let status: GpuStatus = 'checking'
   let request = 0
   let backend: Backend | undefined
-  let renderer: GpuRendererHandle | null = null
+  let loadFailed = false
+  let renderer: AttachedGpuRenderer | null = null
   let stopFrameCheck: (() => void) | undefined
 
   function report(): void {
-    if (!backend || disposed) return
+    if (disposed) return
+    if (loadFailed && isDisabledStatus(status)) {
+      clearTimeout(retryTimer)
+      publish({ state: 'compatibility', reason: DISABLED_REASONS[status] })
+      return
+    }
+    if (!backend) return
     if (status === 'checking') {
       publish({ state: 'checking', reason: '正在获取系统硬件加速状态' })
     } else if (status === 'unknown' || backend === 'unknown') {
@@ -180,13 +227,13 @@ export function startGpuRenderer(
     renderer = null
   }
 
-  function fallback(reason: string): void {
+  function fallback(reason: string, allowAutoRetry = true): void {
     release()
-    const delay = RETRY_DELAYS[retries++]
+    const delay = allowAutoRetry ? RETRY_DELAYS[retries++] : undefined
     if (delay) {
       retryTimer = setTimeout(mount, delay)
       reason += `，${delay / 1000} 秒后自动重试`
-    } else {
+    } else if (allowAutoRetry) {
       reason += '，已停止自动重试'
     }
     publish({ state: 'compatibility', reason })
@@ -194,17 +241,27 @@ export function startGpuRenderer(
 
   function mount(): void {
     if (disposed) return
+    loadFailed = false
     publish({ state: 'checking', reason: '正在验证终端 WebGL2 首帧' })
     renderer = attachGpuRenderer(terminal, createAddon, (reason) => {
+      if (reason === 'load-failed') {
+        loadFailed = true
+        if (isDisabledStatus(status)) {
+          fallback(DISABLED_REASONS[status], false)
+          return
+        }
+      }
       fallback(reason === 'context-lost' ? 'WebGL2 上下文恢复失败' : '无法挂载 WebGL2 渲染器')
     })
     if (!renderer) return
 
-    // xterm 6 的链接层是独立 2D 画布；只复用 WebglAddon 创建的绘制上下文。
-    const canvas = terminal.element?.querySelector<HTMLCanvasElement>(
-      '.xterm-screen > canvas:not(.xterm-link-layer)'
-    )
-    const gl = canvas?.getContext('webgl2')
+    // 只复用本次 WebglAddon 新创建的绘制画布，避免命中历史残留节点。
+    const canvas =
+      renderer.canvas ??
+      terminal.element?.querySelector<HTMLCanvasElement>(
+        '.xterm-screen > canvas:not(.xterm-link-layer)'
+      )
+    const gl = renderer.gl ?? canvas?.getContext('webgl2') ?? null
     let frame: GpuRendererHandle | undefined
     let frameTimer: ReturnType<typeof setTimeout> | undefined
     const cancelFrame = (): void => {

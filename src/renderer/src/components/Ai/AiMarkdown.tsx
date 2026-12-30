@@ -1,4 +1,4 @@
-import { useState, type JSX, type ReactNode } from 'react'
+import { memo, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons'
 import { parseMarkdownBlocks, safeHttpUrl } from './ai-markdown'
 
@@ -90,8 +90,8 @@ function CodeBlock({ lang, content }: { lang: string; content: string }): JSX.El
   )
 }
 
-export function AiMarkdown({ text }: { text: string }): JSX.Element {
-  const blocks = parseMarkdownBlocks(text)
+export const AiMarkdown = memo(function AiMarkdown({ text }: { text: string }): JSX.Element {
+  const blocks = useMemo(() => parseMarkdownBlocks(text), [text])
   return (
     <div className="ai-md">
       {blocks.map((block, index) => {
@@ -155,4 +155,4 @@ export function AiMarkdown({ text }: { text: string }): JSX.Element {
       })}
     </div>
   )
-}
+})

@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { memo, useEffect, useState, type JSX } from 'react'
 import { BulbOutlined, RightOutlined } from '@ant-design/icons'
 import type { AiMessage } from '../../../../shared/ai'
 import { AiMarkdown } from './AiMarkdown'
@@ -13,7 +13,7 @@ function ThoughtClock({ start }: { start: number }): JSX.Element {
   return <small aria-hidden="true">{seconds} 秒</small>
 }
 
-export function AiThoughtLine({
+export const AiThoughtLine = memo(function AiThoughtLine({
   entry,
   active
 }: {
@@ -43,4 +43,4 @@ export function AiThoughtLine({
       )}
     </div>
   )
-}
+})

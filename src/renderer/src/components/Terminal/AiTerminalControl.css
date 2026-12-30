@@ -1,9 +1,3 @@
-@property --ai-terminal-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
 /* 不参与 xterm 的尺寸计算；只有接管按钮接收鼠标事件。 */
 .ai-terminal-overlay {
   position: absolute;
@@ -18,7 +12,7 @@
 }
 
 .ai-terminal-aura {
-  /* 保持蓝、紫、青三种色相，根据各主题的文字亮度调整流光明度。 */
+  /* 保持蓝、紫、青三种色相，根据各主题的文字亮度调整光晕明度。 */
   --ai-flow: oklch(from var(--text-primary) clamp(0.56, l, 0.74) 0.17 256);
   --ai-trail: oklch(from var(--text-primary) clamp(0.57, l, 0.76) 0.18 298);
   --ai-glint: oklch(from var(--text-primary) clamp(0.63, l, 0.83) 0.14 200);
@@ -26,19 +20,11 @@
   inset: 0;
   visibility: hidden;
   opacity: 0;
-  border: 2px solid transparent;
-  border-image: conic-gradient(
-      from var(--ai-terminal-angle),
-      var(--ai-glint),
-      var(--ai-flow) 12%,
-      color-mix(in srgb, var(--ai-trail) 52%, transparent) 34%,
-      color-mix(in srgb, var(--ai-flow) 36%, transparent) 56%,
-      var(--ai-trail) 78%,
-      var(--ai-flow) 92%,
-      var(--ai-glint)
-    )
-    1;
-  box-shadow: inset 0 0 6px color-mix(in srgb, var(--ai-flow) 16%, transparent);
+  /* 避免用 @property + border-image conic-gradient 触发全屏主线程逐帧重绘，仅用纯合成属性。 */
+  border: 2px solid color-mix(in srgb, var(--ai-flow) 84%, transparent);
+  box-shadow:
+    inset 0 0 10px color-mix(in srgb, var(--ai-flow) 24%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--ai-glint) 34%, transparent);
   transition:
     visibility var(--motion-base),
     opacity var(--motion-base);
@@ -57,22 +43,25 @@
 
 .ai-terminal-control[data-state='analyzing'] .ai-terminal-aura {
   opacity: 0.64;
-  animation-duration: 7s;
+  animation-duration: 4.8s;
 }
 
 .ai-terminal-control[data-state='paused'] .ai-terminal-aura {
   opacity: 0.52;
 }
 
-@keyframes ai-terminal-orbit {
+@keyframes ai-terminal-breathe {
+  from {
+    opacity: 0.52;
+  }
   to {
-    --ai-terminal-angle: 360deg;
+    opacity: 0.94;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .ai-terminal-aura {
-    animation: ai-terminal-orbit 4s linear infinite paused;
+    animation: ai-terminal-breathe 3.2s ease-in-out infinite alternate paused;
   }
 
   .ai-terminal-control:not([data-state='paused'], [data-state='stopping']) .ai-terminal-aura {
@@ -92,8 +81,8 @@
   max-width: min(280px, 100% - 16px);
   border: 1px solid color-mix(in srgb, var(--ai-indicator) 24%, transparent);
   border-radius: var(--radius-pill);
-  background: var(--glass-sheen) var(--glass-popup);
-  backdrop-filter: var(--glass-frost);
+  /* 胶囊悬在高频刷新的终端画布上方，省去 backdrop-filter 实时模糊回读。 */
+  background: var(--glass-sheen) color-mix(in srgb, var(--content-bg) 92%, transparent);
   box-shadow: var(--glass-polish), var(--shadow-md);
   color: var(--text-primary);
   font: 500 12px/18px var(--font-sans);

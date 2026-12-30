@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX, type ReactNode } from 'react'
+import { memo, useEffect, useState, type JSX, type ReactNode } from 'react'
 import {
   BulbOutlined,
   CheckCircleOutlined,
@@ -9,7 +9,7 @@ import {
   StopOutlined,
   WarningOutlined
 } from '@ant-design/icons'
-import type { AiMessage, AiRun, AiStep } from '../../../../shared/ai'
+import type { AiMessage, AiStep } from '../../../../shared/ai'
 import { AiMarkdown } from './AiMarkdown'
 import type { FeedProcessItem } from './feed-groups'
 
@@ -64,13 +64,13 @@ function stepDetail({ tool, action, detail }: AiStep): ReactNode {
   )
 }
 
-export function AiProcessGroup({
+export const AiProcessGroup = memo(function AiProcessGroup({
   items,
-  run,
+  waitingRunId,
   thinkingId
 }: {
   items: FeedProcessItem[]
-  run?: AiRun
+  waitingRunId?: string
   thinkingId?: string
 }): JSX.Element {
   const [expanded, setExpanded] = useState(false)
@@ -81,11 +81,7 @@ export function AiProcessGroup({
   )
   const activeThought = thinkingId ? thoughts.find((t) => t.id === thinkingId) : undefined
   const runningStep = [...steps].reverse().find((s) => s.status === 'running')
-  const waiting =
-    runningStep &&
-    run?.phase === 'working' &&
-    runningStep.runId === run.id &&
-    run.terminalInput?.stage === 'waiting'
+  const waiting = !!runningStep && !!waitingRunId && runningStep.runId === waitingRunId
   const failed = steps.filter((s) => s.status === 'failed').length
   const warned = steps.filter((s) => ['denied', 'partial', 'unknown'].includes(s.status)).length
   const cancelled = steps.filter((s) => s.status === 'cancelled').length
@@ -223,4 +219,4 @@ export function AiProcessGroup({
       )}
     </div>
   )
-}
+})

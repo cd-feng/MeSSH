@@ -348,6 +348,7 @@ export function AiModelPicker({
       trigger={['click']}
       placement="topLeft"
       arrow={false}
+      destroyOnHidden
       overlayClassName="ai-model-popover-overlay"
       content={content}
     >

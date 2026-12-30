@@ -44,7 +44,6 @@
     ),
     radial-gradient(ellipse 44% 55% at 92% 6%, var(--glass-reflection), transparent 90%);
   opacity: 0.52;
-  animation: ai-aurora-drift 16s ease-in-out infinite alternate;
 }
 .ai-aurora::after {
   background:
@@ -52,14 +51,6 @@
     linear-gradient(to bottom, var(--ai-edge) 1px, transparent 1px);
   background-size: 28px 28px;
   opacity: 0.24;
-}
-@keyframes ai-aurora-drift {
-  from {
-    transform: translate(-4%, -5%) rotate(-9deg);
-  }
-  to {
-    transform: translate(5%, 4%) rotate(7deg);
-  }
 }
 .ai-gradient-text {
   color: transparent;
@@ -154,14 +145,6 @@
     filter: blur(0);
   }
 }
-@keyframes ai-shine {
-  from {
-    background-position: 100% 50%;
-  }
-  to {
-    background-position: 0 50%;
-  }
-}
 @keyframes ai-rise {
   from {
     opacity: 0;
@@ -175,13 +158,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .ai-panel-header h3 {
     animation: ai-reveal 280ms ease-out;
-  }
-  .ai-gradient-text {
-    background-size: 190% 100%;
-    animation: ai-shine 3.8s ease-in-out infinite alternate;
-  }
-  .ai-panel:has(.ai-running) .ai-gradient-text {
-    animation-play-state: paused;
   }
   .ai-start-item {
     animation: ai-rise 280ms ease-out backwards;
@@ -753,10 +729,10 @@
 }
 @keyframes ai-thought-pulse {
   from {
-    opacity: 0.6;
+    opacity: 0.42;
   }
   to {
-    filter: drop-shadow(0 0 4px var(--accent-color));
+    opacity: 1;
   }
 }
 .ai-thought-body {

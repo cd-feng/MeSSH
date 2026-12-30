@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -35,11 +36,13 @@ import {
   MAX_AI_IMAGES,
   type AiApproval,
   type AiControl,
+  type AiMessage,
   type AiMode,
   type AiModelCapabilities,
   type AiQuickPatch,
   type AiReasoning,
-  type AiRun
+  type AiRun,
+  type AiStep
 } from '../../../../shared/ai'
 import { aiError, useAiStore } from '../../stores/aiStore'
 import { useConnectionStore } from '../../stores/connectionStore'
@@ -368,6 +371,74 @@ function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
+
+const EMPTY_ENTRIES: ReadonlyArray<AiMessage | AiStep> = []
+
+const AiFeedEntries = memo(function AiFeedEntries({
+  entries,
+  waitingRunId,
+  thinkingId
+}: {
+  entries: ReadonlyArray<AiMessage | AiStep>
+  waitingRunId?: string
+  thinkingId?: string
+}): JSX.Element {
+  const blocks = useMemo(() => groupFeedEntries(entries), [entries])
+  return (
+    <>
+      {blocks.map((block) => {
+        if (block.kind === 'process') {
+          return (
+            <AiProcessGroup
+              key={block.key}
+              items={block.items}
+              waitingRunId={waitingRunId}
+              thinkingId={thinkingId}
+            />
+          )
+        }
+        if (block.kind === 'thinking') {
+          return (
+            <AiThoughtLine
+              key={block.entry.id}
+              entry={block.entry}
+              active={block.entry.id === thinkingId}
+            />
+          )
+        }
+        return (
+          <div key={block.entry.id} className={'ai-message ai-message-' + block.entry.role}>
+            {block.entry.attachments?.length || block.entry.imageCount ? (
+              <div className="ai-message-files">
+                {block.entry.imageCount && (
+                  <span
+                    className="ai-file-badge"
+                    title="历史记录不保存图片，如需重新分析请再添加一次"
+                  >
+                    <PictureOutlined />
+                    {block.entry.imageCount} 张图片
+                  </span>
+                )}
+                {block.entry.attachments?.map((file) => (
+                  <span key={file.id} className="ai-file-badge" title={file.name}>
+                    <FileOutlined />
+                    <span className="ai-file-name">{file.name}</span>
+                    <small>{formatSize(file.size)}</small>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {block.entry.role === 'assistant' ? (
+              <AiMarkdown text={block.entry.text} />
+            ) : (
+              block.entry.text
+            )}
+          </div>
+        )
+      })}
+    </>
+  )
+})
 
 function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const {
@@ -874,56 +945,15 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                   </div>
                 </section>
               )}
-              {groupFeedEntries(current?.entries ?? []).map((block) => {
-                if (block.kind === 'process') {
-                  return (
-                    <AiProcessGroup
-                      key={block.key}
-                      items={block.items}
-                      run={currentRun}
-                      thinkingId={thinkingId}
-                    />
-                  )
+              <AiFeedEntries
+                entries={current?.entries ?? EMPTY_ENTRIES}
+                waitingRunId={
+                  currentRun?.phase === 'working' && currentRun.terminalInput?.stage === 'waiting'
+                    ? currentRun.id
+                    : undefined
                 }
-                if (block.kind === 'thinking') {
-                  return (
-                    <AiThoughtLine
-                      key={block.entry.id}
-                      entry={block.entry}
-                      active={block.entry.id === thinkingId}
-                    />
-                  )
-                }
-                return (
-                  <div key={block.entry.id} className={'ai-message ai-message-' + block.entry.role}>
-                    {block.entry.attachments?.length || block.entry.imageCount ? (
-                      <div className="ai-message-files">
-                        {block.entry.imageCount && (
-                          <span
-                            className="ai-file-badge"
-                            title="历史记录不保存图片，如需重新分析请再添加一次"
-                          >
-                            <PictureOutlined />
-                            {block.entry.imageCount} 张图片
-                          </span>
-                        )}
-                        {block.entry.attachments?.map((file) => (
-                          <span key={file.id} className="ai-file-badge" title={file.name}>
-                            <FileOutlined />
-                            <span className="ai-file-name">{file.name}</span>
-                            <small>{formatSize(file.size)}</small>
-                          </span>
-                        ))}
-                      </div>
-                    ) : null}
-                    {block.entry.role === 'assistant' ? (
-                      <AiMarkdown text={block.entry.text} />
-                    ) : (
-                      block.entry.text
-                    )}
-                  </div>
-                )
-              })}
+                thinkingId={thinkingId}
+              />
             </div>
             {run?.approval && (
               <Approval key={run.approval.id} runId={run.id} approval={run.approval} />

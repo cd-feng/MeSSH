@@ -44,7 +44,14 @@ export function registerGpuStatus(getWindow: () => BrowserWindow | null): () => 
     win.webContents.send('gpu:status', status)
   }
 
+  const onChildProcessGone = (_event: Electron.Event, details: Electron.Details): void => {
+    if (details.type !== 'GPU') return
+    console.warn('[MeSSH] GPU 进程异常退出:', details.reason, details.exitCode)
+    update()
+  }
+
   app.on('gpu-info-update', update)
+  app.on('child-process-gone', onChildProcessGone)
   ipcMain.handle('gpu:getStatus', (event): GpuStatus => {
     const win = getWindow()
     if (
@@ -62,6 +69,7 @@ export function registerGpuStatus(getWindow: () => BrowserWindow | null): () => 
 
   return () => {
     app.off('gpu-info-update', update)
+    app.off('child-process-gone', onChildProcessGone)
     ipcMain.removeHandler('gpu:getStatus')
   }
 }

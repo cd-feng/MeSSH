@@ -3,7 +3,7 @@
  * 封装 xterm.js，与主进程 SSH 数据流对接
  */
 import { MovableModal } from '../Layout/movable-modal'
-import { useEffect, useRef, useCallback, useState, type JSX } from 'react'
+import { memo, useEffect, useRef, useCallback, useState, type JSX } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
@@ -77,7 +77,7 @@ function toTerminalErrorText(error?: string): string {
   return error?.trim() || '连接已断开'
 }
 
-export function TerminalView({
+export const TerminalView = memo(function TerminalView({
   tabId,
   sessionId,
   connectionId,
@@ -1181,4 +1181,4 @@ export function TerminalView({
       )}
     </div>
   )
-}
+})

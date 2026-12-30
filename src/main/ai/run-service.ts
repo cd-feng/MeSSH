@@ -423,7 +423,7 @@ export class AiRunService {
 
   private publish(coalesce = false): void {
     if (coalesce) {
-      this.flush ??= setTimeout(() => this.publish(), 45)
+      this.flush ??= setTimeout(() => this.publish(), 90)
       return
     }
     if (this.flush) clearTimeout(this.flush)
