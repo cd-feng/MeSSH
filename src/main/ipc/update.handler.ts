@@ -22,6 +22,121 @@ function assertMainWindow(
   return win
 }
 
+/**
+ * Electron 的 `net.fetch(..., { redirect: 'manual' })` 遇到 302 会直接抛 "Redirect was cancelled"，
+ * 而不是像标准 Fetch 那样返回 302 + Location。下载跳转改用 `net.request` 拦截 `redirect` 事件，
+ * 既能跟随系统代理，又能在每一跳校验目标域名。
+ */
+function fetchForUpdate(url: string, init?: RequestInit): Promise<Response> {
+  if (init?.redirect !== 'manual') {
+    return net.fetch(url, init)
+  }
+  return new Promise<Response>((resolve, reject) => {
+    const signal = init.signal
+    if (signal?.aborted) {
+      const err = new Error('已取消下载')
+      err.name = 'AbortError'
+      reject(err)
+      return
+    }
+    const headers: Record<string, string> = {}
+    if (init.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key] = value
+      })
+    }
+    const req = net.request({
+      url,
+      method: init.method ?? 'GET',
+      redirect: 'manual',
+      headers
+    })
+
+    let settled = false
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
+    let streamClosed = false
+
+    const failStream = (err: Error): void => {
+      if (streamClosed) return
+      streamClosed = true
+      signal?.removeEventListener('abort', onAbort)
+      streamController?.error(err)
+    }
+
+    const onAbort = (): void => {
+      const err = new Error('已取消下载')
+      err.name = 'AbortError'
+      if (!settled) {
+        settled = true
+        reject(err)
+      } else if (streamController) {
+        failStream(err)
+      }
+      req.abort()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    req.once('redirect', (status, _method, redirectUrl) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      req.abort()
+      resolve(new Response(null, { status, headers: { location: redirectUrl } }))
+    })
+
+    req.once('response', (res) => {
+      if (settled) return
+      settled = true
+      const resHeaders = new Headers()
+      for (const [key, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) {
+          for (const item of value) resHeaders.append(key, item)
+        } else if (typeof value === 'string') {
+          resHeaders.set(key, value)
+        }
+      }
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamController = controller
+          res.on('data', (chunk: Buffer) => {
+            if (!streamClosed) controller.enqueue(new Uint8Array(chunk))
+          })
+          res.once('end', () => {
+            if (streamClosed) return
+            streamClosed = true
+            signal?.removeEventListener('abort', onAbort)
+            controller.close()
+          })
+          res.once('error', (err) => failStream(err))
+          res.once('aborted', () => {
+            const err = new Error(signal?.aborted ? '已取消下载' : '下载连接已中断')
+            if (signal?.aborted) err.name = 'AbortError'
+            failStream(err)
+          })
+        },
+        cancel() {
+          streamClosed = true
+          signal?.removeEventListener('abort', onAbort)
+          req.abort()
+        }
+      })
+      resolve(new Response(stream, { status: res.statusCode, headers: resHeaders }))
+    })
+
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true
+        signal?.removeEventListener('abort', onAbort)
+        reject(err)
+      } else if (streamController) {
+        failStream(err)
+      }
+    })
+
+    req.end()
+  })
+}
+
 /** 仅向主窗口主框架开放检查更新与安装包下载控制。 */
 export function registerUpdateHandlers(
   storeService: StoreService,
@@ -29,7 +144,7 @@ export function registerUpdateHandlers(
 ): () => void {
   const service = new UpdateService({
     currentVersion: app.getVersion(),
-    fetchImpl: net.fetch.bind(net),
+    fetchImpl: fetchForUpdate,
     getDownloadsDir: () => app.getPath('downloads'),
     isAutoCheckEnabled: () => storeService.getSettings()?.autoCheckUpdates !== false,
     getSkippedVersion: () => storeService.getSettings()?.skippedUpdateVersion,
