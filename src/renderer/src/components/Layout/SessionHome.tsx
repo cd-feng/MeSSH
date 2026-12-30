@@ -1,9 +1,11 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type JSX,
+  type MouseEvent,
   type PointerEvent
 } from 'react'
 import {
@@ -11,6 +13,7 @@ import {
   ClockCircleOutlined,
   CodeOutlined,
   FolderOpenOutlined,
+  LoadingOutlined,
   PlusOutlined,
   RightOutlined
 } from '@ant-design/icons'
@@ -21,7 +24,7 @@ import './SessionHome.css'
 interface HomeProps {
   onNew: () => void
   onOpen: () => void
-  onConnect: (id: string) => void
+  onConnect: (id: string) => void | Promise<void>
 }
 
 /** 光斑只更新鼠标所在卡片，避免整窗跟踪或触发 React 重绘。 */
@@ -108,11 +111,33 @@ export function SessionHome({ onNew, onOpen, onConnect }: HomeProps): JSX.Elemen
   const { connections, loadState } = useConnectionStore()
   const sessions = useMemo(() => recentSessions(connections), [connections])
   const [now, setNow] = useState(() => new Date())
+  const [connectingIds, setConnectingIds] = useState<string[]>([])
+  const connectingRef = useRef(new Set<string>())
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   useEffect(() => {
     if (!sessions.length) return
     const timer = window.setInterval(() => setNow(new Date()), 60000)
     return () => window.clearInterval(timer)
   }, [sessions.length])
+
+  // 习惯性双击最近会话卡片或连接尚未返回时再次点击，都只发起一次连接。
+  const handleCardClick = (event: MouseEvent<HTMLButtonElement>, id: string): void => {
+    if (event.detail > 1 || connectingRef.current.has(id)) return
+    connectingRef.current.add(id)
+    setConnectingIds([...connectingRef.current])
+    void Promise.resolve(onConnect(id)).finally(() => {
+      connectingRef.current.delete(id)
+      if (mountedRef.current) setConnectingIds([...connectingRef.current])
+    })
+  }
 
   if (loadState === 'error')
     return (
@@ -163,15 +188,17 @@ export function SessionHome({ onNew, onOpen, onConnect }: HomeProps): JSX.Elemen
         <div className="recent-grid">
           {sessions.map((session) => {
             const address = sessionAddress(session)
+            const connecting = connectingIds.includes(session.id)
             return (
               <button
                 key={session.id}
                 type="button"
                 className="recent-card"
+                aria-busy={connecting || undefined}
                 onPointerMove={lightCard}
                 aria-label={'连接 ' + session.name + '，' + address}
                 title={session.name + ' · ' + address}
-                onClick={() => onConnect(session.id)}
+                onClick={(event) => handleCardClick(event, session.id)}
               >
                 <span
                   className="session-emblem"
@@ -189,7 +216,11 @@ export function SessionHome({ onNew, onOpen, onConnect }: HomeProps): JSX.Elemen
                   <time dateTime={new Date(session.lastConnectedAt).toISOString()}>
                     {sessionTime(session.lastConnectedAt, now)}
                   </time>
-                  <ArrowRightOutlined className="recent-arrow" />
+                  {connecting ? (
+                    <LoadingOutlined className="recent-arrow recent-loading" />
+                  ) : (
+                    <ArrowRightOutlined className="recent-arrow" />
+                  )}
                 </span>
               </button>
             )

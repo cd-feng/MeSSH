@@ -18,7 +18,7 @@ import './MainContent.css'
 
 interface MainContentProps {
   onNewConnection: () => void
-  onConnect: (id: string) => void
+  onConnect: (id: string) => void | Promise<void>
   onOpenManager: () => void
 }
 

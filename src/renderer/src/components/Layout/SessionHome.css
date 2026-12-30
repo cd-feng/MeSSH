@@ -144,6 +144,14 @@
 .recent-grid .recent-card:hover {
   box-shadow: var(--glass-polish), var(--shadow-lg);
 }
+.recent-grid .recent-card[aria-busy='true'] {
+  opacity: 0.78;
+  cursor: progress;
+}
+.recent-loading {
+  opacity: 1;
+  color: var(--accent-color);
+}
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .recent-card,
   .home-welcome {
