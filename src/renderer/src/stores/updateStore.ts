@@ -36,10 +36,14 @@ export function listenForUpdates(): () => void {
   const apply = (next: UpdateState): void => {
     if (active) useUpdateStore.getState().setState(next)
   }
-  const unsubscribe = api.onState(apply)
+  const unsubscribeState = api.onState(apply)
+  const unsubscribeOpen = api.onOpenModal(() => {
+    if (active) useUpdateStore.getState().openModal()
+  })
   void api.getState().then(apply, () => {})
   return () => {
     active = false
-    unsubscribe()
+    unsubscribeState()
+    unsubscribeOpen()
   }
 }

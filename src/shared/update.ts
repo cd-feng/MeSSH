@@ -58,6 +58,7 @@ export interface UpdateApi {
   openReleasePage: () => Promise<void>
   skipVersion: (version: string) => Promise<void>
   onState: (callback: (state: UpdateState) => void) => () => void
+  onOpenModal: (callback: () => void) => () => void
 }
 
 export interface ReleaseAssetCandidate {

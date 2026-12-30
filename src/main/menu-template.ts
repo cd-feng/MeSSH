@@ -20,15 +20,26 @@ interface MacAppMenuOptions {
   appName: string
   /** 开发环境额外提供开发者工具入口；生产环境不显示 */
   isDev: boolean
+  onCheckUpdates?: () => void
+  onOpenSettings?: () => void
 }
 
 /** 构建 macOS 中文应用菜单模板 */
 export function buildMacAppMenuTemplate({
   appName,
-  isDev
+  isDev,
+  onCheckUpdates,
+  onOpenSettings
 }: MacAppMenuOptions): MenuItemConstructorOptions[] {
   const appSubmenu: MenuItemConstructorOptions[] = [
     { role: 'about', label: `关于 ${appName}` },
+    ...(onCheckUpdates ? [{ label: '检查更新…', click: () => onCheckUpdates() }] : []),
+    ...(onOpenSettings
+      ? [
+          { type: 'separator' as const },
+          { label: '设置…', accelerator: 'CmdOrCtrl+,', click: () => onOpenSettings() }
+        ]
+      : []),
     { type: 'separator' },
     { role: 'services', label: '服务', submenu: [] },
     { type: 'separator' },

@@ -208,9 +208,13 @@ function AppContent(): JSX.Element {
     if (role !== 'main' || !window.api) return
     const disposeConnect = window.api.window.onConnectSession(handleConnect)
     const disposeKeys = window.api.window.onOpenKeys(openKeys)
+    const disposeSettings = window.api.window.onOpenSettings(() =>
+      setSettingsSection((current) => current ?? 'appearance')
+    )
     return () => {
       disposeConnect()
       disposeKeys()
+      disposeSettings()
     }
   }, [handleConnect, role, openKeys])
 

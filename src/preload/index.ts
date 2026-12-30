@@ -90,6 +90,8 @@ const api = {
       subscribe('window:connectSession', callback),
     openKeys: (): void => ipcRenderer.send('window:openKeys'),
     onOpenKeys: (callback: () => void): (() => void) => subscribe('window:openKeys', callback),
+    onOpenSettings: (callback: () => void): (() => void) =>
+      subscribe('window:openSettings', callback),
     setKeysOpen: (open: boolean): void => ipcRenderer.send('window:setKeysOpen', open),
     minimize: (): void => ipcRenderer.send('window:minimize'),
     maximize: (): void => ipcRenderer.send('window:maximize'),
@@ -131,7 +133,8 @@ const api = {
     revealDownloaded: () => ipcRenderer.invoke('update:revealDownloaded'),
     openReleasePage: () => ipcRenderer.invoke('update:openReleasePage'),
     skipVersion: (version) => ipcRenderer.invoke('update:skipVersion', version),
-    onState: (cb) => subscribe('update:state', cb)
+    onState: (cb) => subscribe('update:state', cb),
+    onOpenModal: (cb) => subscribe('update:openModal', cb)
   } satisfies UpdateApi,
 
   // 剪贴板

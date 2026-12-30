@@ -7,6 +7,32 @@ import { loadWeb } from './load-web.mjs'
 
 const { compareVersions, isAllowedUpdateUrl, selectReleaseAsset } = loadWeb('src/shared/update.ts')
 const { UpdateService } = loadWeb('src/main/services/update.service.ts')
+const { buildMacAppMenuTemplate } = loadWeb('src/main/menu-template.ts')
+
+test('macOS 应用菜单在「关于」下方提供「检查更新…」与「设置…」并支持 Command+, 快捷键', () => {
+  let checkCalled = 0
+  let settingsCalled = 0
+  const template = buildMacAppMenuTemplate({
+    appName: 'MeSSH',
+    isDev: false,
+    onCheckUpdates: () => {
+      checkCalled++
+    },
+    onOpenSettings: () => {
+      settingsCalled++
+    }
+  })
+  const appSubmenu = template[0].submenu
+  assert.equal(appSubmenu[0].label, '关于 MeSSH')
+  assert.equal(appSubmenu[1].label, '检查更新…')
+  appSubmenu[1].click()
+  assert.equal(checkCalled, 1)
+  assert.equal(appSubmenu[2].type, 'separator')
+  assert.equal(appSubmenu[3].label, '设置…')
+  assert.equal(appSubmenu[3].accelerator, 'CmdOrCtrl+,')
+  appSubmenu[3].click()
+  assert.equal(settingsCalled, 1)
+})
 
 test('compareVersions 正确处理多位数补丁号与预发布版本', () => {
   assert.equal(compareVersions('v5.1.10', '5.1.9'), 1)

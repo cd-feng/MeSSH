@@ -405,8 +405,34 @@ if (!gotTheLock) {
     app.once('will-quit', () => storeService.close())
     exitConfirmation.registerApp()
 
+    const updateHandler = registerUpdateHandlers(storeService, () => mainWindow)
+    app.once('will-quit', updateHandler.dispose)
+
     // macOS 应用菜单：显式使用中文，不依赖系统语言（见 menu-template.ts）
-    installApplicationMenu()
+    installApplicationMenu({
+      onCheckUpdates: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+        updateHandler.checkFromMenu()
+      },
+      onOpenSettings: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+        const win = mainWindow
+        if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+        const notifyOpen = (): void => {
+          if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+            win.webContents.send('window:openSettings')
+          }
+        }
+        if (win.webContents.isLoading()) {
+          win.webContents.once('did-finish-load', notifyOpen)
+        } else {
+          notifyOpen()
+        }
+      }
+    })
 
     app.on('browser-window-created', (_, window) => {
       // 移除 optimizer.watchWindowShortcuts(window) 防止其在生产环境中拦截 Ctrl+R
@@ -437,8 +463,6 @@ if (!gotTheLock) {
     )
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
-    const disposeUpdate = registerUpdateHandlers(storeService, () => mainWindow)
-    app.once('will-quit', disposeUpdate)
     resetAssistant = registerAiHandlers(storeService, () => mainWindow, {
       notify: notifyChange,
       openManager: openSessionManager,

@@ -141,7 +141,7 @@ function fetchForUpdate(url: string, init?: RequestInit): Promise<Response> {
 export function registerUpdateHandlers(
   storeService: StoreService,
   getWindow: () => BrowserWindow | null
-): () => void {
+): { dispose: () => void; checkFromMenu: () => void } {
   const service = new UpdateService({
     currentVersion: app.getVersion(),
     fetchImpl: fetchForUpdate,
@@ -214,7 +214,26 @@ export function registerUpdateHandlers(
     service.skipVersion(version)
   })
 
-  return () => {
+  const checkFromMenu = (): void => {
+    const win = getWindow()
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    const notifyOpen = (): void => {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+        win.webContents.send('update:openModal')
+      }
+    }
+    if (win.webContents.isLoading()) {
+      win.webContents.once('did-finish-load', notifyOpen)
+    } else {
+      notifyOpen()
+    }
+    void service.check(true)
+  }
+
+  const dispose = (): void => {
     service.dispose()
     ipcMain.removeHandler('update:getState')
     ipcMain.removeHandler('update:check')
@@ -225,4 +244,6 @@ export function registerUpdateHandlers(
     ipcMain.removeHandler('update:openReleasePage')
     ipcMain.removeHandler('update:skipVersion')
   }
+
+  return { dispose, checkFromMenu }
 }
