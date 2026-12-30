@@ -549,7 +549,7 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
 
   return {
     description:
-      '操作可见 SSH 终端（省略 tabId 默认当前活动或已绑定终端）。run 执行单行命令；wait 继续等待运行中的长命令完成并获取增量输出；interrupt 发送 Ctrl+C 中断当前前台命令并等待回到提示符；select 在存在多个终端且不确定操作哪一个时弹出选择器请用户指定；read 读屏（source=tail 看输出末尾，screen 看 htop/vim 等全屏界面）；send 发按键(key)或文本(text)；open 按 connectionId 建连。',
+      '操作可见 SSH 终端（存在多个已连接终端且用户未明确指定目标时，必须先调用 select 弹出选择器由用户指定，严禁自行选定）。run 执行单行命令；wait 继续等待运行中的长命令完成并获取增量输出；interrupt 发送 Ctrl+C 中断当前前台命令并等待回到提示符；select 弹出终端选择器请用户指定目标；read 读屏（source=tail 看输出末尾，screen 看 htop/vim 等全屏界面）；send 发按键(key)或文本(text)；open 按 connectionId 建连。',
     actions: {
       list: {
         title: '查看终端标签',

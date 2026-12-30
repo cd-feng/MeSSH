@@ -594,14 +594,14 @@ export class AiRunService {
           ? `\n\n当前已打开的终端标签页（用户未用 @ 强制锁定）：\n` +
             request.openTabs
               .map(
-                (t) =>
-                  `- tabId=${t.id} | 「${t.title}」 | ${t.status}${t.active ? '（当前活动）' : ''}`
+                (t, index) =>
+                  `- 第 ${index + 1} 个标签 | tabId=${t.id} | 「${t.title}」 | ${t.status}${t.active ? '（当前活动）' : ''}`
               )
               .join('\n') +
-            '\n目标选择规则：\n' +
+            '\n目标选择规则（严格遵守）：\n' +
             '- 若仅有 1 个已连接终端，直接操作该终端。\n' +
-            '- 若存在多个已连接终端，优先根据用户的提问内容（如提及的服务器名称、服务/用途或上下文记忆）自动匹配最吻合的标签页并传入对应 tabId；若用户指代“当前/这个终端”，使用“当前活动”标签页。\n' +
-            '- 若存在多个已连接终端且仅凭用户内容仍无法确定该操作哪一个（特别是执行变更或跨环境易混淆时），请先调用 terminal.select 弹出选择器由用户指定目标，切勿盲猜误操作其他服务器。'
+            '- 若存在多个已连接终端，且用户在消息中明确指定了具体目标（例如指明第 2 / 第 3 个标签序号、明确说出标签/服务器名称，或明确说“当前/这个终端”），允许直接选择或切换到对应 tabId 读取或操作。\n' +
+            '- 若存在多个已连接终端，且用户未明确指定要读取或操作哪一个标签（即使其中一个处于“当前活动”状态），严禁擅自猜测或自行决定目标终端；必须先调用 terminal.select 弹出选择器由用户指定后再继续任何读取、查询或执行操作。'
           : ''
     const commandPolicy = task.confirmCommands.length
       ? `\n\n本次任务的受限命令清单：${task.confirmCommands.join('、')}。\n` +
@@ -619,7 +619,7 @@ export class AiRunService {
             : '- 只读命令列表为空，只能查询和读屏，不执行终端命令。\n') +
           '- 禁止建立连接、发送按键、提权、修改文件和设置。不要读取凭据。若终端停留在用户手动打开的全屏交互程序（如 htop/vim/less）或操作超出权限，说明限制（如请用户先按 q 退出）并停止。'
         : '\n\n当前模式：完全控制（命令在用户可见终端实时执行）。\n' +
-          '- 操作终端时，若已知目标直接调用 `terminal.run` / `terminal.wait` / `terminal.interrupt` / `terminal.read` / `sftp.list` / `sftp.upload`（存在多个终端且不确定应操作哪一个时，先调用 `terminal.select` 让用户选择；不确定状态时可查 `terminal.list`）。未连接时先查 `sessions.list` 再 `terminal.open`。\n' +
+          '- 操作终端时，若已明确目标直接调用 `terminal.run` / `terminal.wait` / `terminal.interrupt` / `terminal.read` / `sftp.list` / `sftp.upload`；若存在多个已连接终端且用户未明确指定具体标签，必须先调用 `terminal.select` 让用户选择，严禁自行选定（不确定状态时可查 `terminal.list`）。未连接时先查 `sessions.list` 再 `terminal.open`。\n' +
           '- 仅合并不涉及受限命令且不包含解释器/输入重定向的简单单行查询。需要用户确认的受限操作必须单独提交。\n' +
           '- 命令未结束返回 `state=running` 时，用 `terminal.wait` 等待完成；确认卡死或需中止时用 `terminal.interrupt` 发送 `Ctrl+C`。\n' +
           '- `state=interactive` 或 `ALTERNATE_SCREEN`：若是 `htop`/`top`/`less`/`man` 等监控或只读浏览程序且当前任务需要继续执行命令，直接调用 `terminal.send` 发送 `q`（必要时 `Ctrl+C`）退出后再继续，无需让用户手动按 `q`；若是 `vim`/`nano` 等编辑器，先 `terminal.read` 查看并提醒用户确认是否存在未保存修改。\n' +
