@@ -219,3 +219,109 @@ test('UpdateService 拒绝下载重定向到非 GitHub 域名', async (t) => {
   assert.equal(result.status, 'available')
   assert.match(result.error ?? '', /不受信任/)
 })
+
+test('UpdateService 优先读取 latest.json 静态清单（支持 302 跳转，零 API 调用）', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'messh-update-manifest-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const requested = []
+  const service = new UpdateService({
+    currentVersion: '5.1.14',
+    platform: 'darwin',
+    arch: 'arm64',
+    fetchImpl: async (url) => {
+      const target = String(url)
+      requested.push(target)
+      if (target.endsWith('/releases/latest/download/latest.json')) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: 'https://release-assets.githubusercontent.com/assets/latest.json'
+          }
+        })
+      }
+      if (target.includes('release-assets.githubusercontent.com')) {
+        return new Response(
+          JSON.stringify({
+            tag_name: 'v5.1.16',
+            name: 'MeSSH v5.1.16',
+            body: '## 更新内容\n- 免限流清单检查',
+            html_url: 'https://github.com/cd-feng/MeSSH/releases/tag/v5.1.16',
+            published_at: '2026-12-31T02:00:00Z',
+            assets: [
+              {
+                name: 'messh-5.1.16-arm64.dmg',
+                browser_download_url:
+                  'https://github.com/cd-feng/MeSSH/releases/download/v5.1.16/messh-5.1.16-arm64.dmg',
+                size: 145_000_000
+              }
+            ]
+          }),
+          { status: 200 }
+        )
+      }
+      assert.fail(`不应回退请求: ${target}`)
+    },
+    getDownloadsDir: () => dir,
+    isAutoCheckEnabled: () => true,
+    getSkippedVersion: () => undefined,
+    saveSkippedVersion: () => {}
+  })
+
+  const state = await service.check(true)
+  assert.equal(state.status, 'available')
+  assert.equal(state.release?.version, '5.1.16')
+  assert.equal(state.release?.asset?.name, 'messh-5.1.16-arm64.dmg')
+  assert.equal(
+    requested.some((u) => u.includes('api.github.com')),
+    false
+  )
+})
+
+test('UpdateService 在 latest.json 404 且 GitHub API 403 限流时自动降级到 Releases 网页跳转', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'messh-update-fallback-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const service = new UpdateService({
+    currentVersion: '5.1.14',
+    platform: 'darwin',
+    arch: 'arm64',
+    fetchImpl: async (url) => {
+      const target = String(url)
+      if (target.endsWith('/releases/latest/download/latest.json')) {
+        return new Response(null, { status: 404 })
+      }
+      if (target.includes('api.github.com/repos/')) {
+        return new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+          status: 403
+        })
+      }
+      if (target.endsWith('/releases/latest')) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://github.com/cd-feng/MeSSH/releases/tag/v5.1.15' }
+        })
+      }
+      if (target.endsWith('/releases/expanded_assets/v5.1.15')) {
+        return new Response(
+          `<ul>
+            <li><a href="/cd-feng/MeSSH/releases/download/v5.1.15/messh-5.1.15-arm64.dmg">arm64</a></li>
+            <li><a href="/cd-feng/MeSSH/releases/download/v5.1.15/messh-5.1.15-x64.dmg">x64</a></li>
+          </ul>`,
+          { status: 200, headers: { 'content-type': 'text/html' } }
+        )
+      }
+      assert.fail(`意外请求: ${target}`)
+    },
+    getDownloadsDir: () => dir,
+    isAutoCheckEnabled: () => true,
+    getSkippedVersion: () => undefined,
+    saveSkippedVersion: () => {}
+  })
+
+  const state = await service.check(true)
+  assert.equal(state.status, 'available')
+  assert.equal(state.release?.version, '5.1.15')
+  assert.equal(
+    state.release?.asset?.url,
+    'https://github.com/cd-feng/MeSSH/releases/download/v5.1.15/messh-5.1.15-arm64.dmg'
+  )
+})

@@ -2,7 +2,11 @@
 
 const UPDATE_REPO_OWNER = 'cd-feng'
 const UPDATE_REPO_NAME = 'MeSSH'
-export const UPDATE_RELEASES_URL = `https://github.com/${UPDATE_REPO_OWNER}/${UPDATE_REPO_NAME}/releases`
+export const UPDATE_REPO_URL = `https://github.com/${UPDATE_REPO_OWNER}/${UPDATE_REPO_NAME}`
+export const UPDATE_RELEASES_URL = `${UPDATE_REPO_URL}/releases`
+export const UPDATE_LATEST_PAGE_URL = `${UPDATE_RELEASES_URL}/latest`
+export const UPDATE_LATEST_MANIFEST_URL = `${UPDATE_RELEASES_URL}/latest/download/latest.json`
+export const UPDATE_EXPANDED_ASSETS_BASE_URL = `${UPDATE_RELEASES_URL}/expanded_assets`
 export const UPDATE_LATEST_API_URL = `https://api.github.com/repos/${UPDATE_REPO_OWNER}/${UPDATE_REPO_NAME}/releases/latest`
 
 export type UpdateStatus =

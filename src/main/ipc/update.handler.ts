@@ -95,6 +95,13 @@ function fetchForUpdate(url: string, init?: RequestInit): Promise<Response> {
           resHeaders.set(key, value)
         }
       }
+      const isNullBody = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304
+      if (isNullBody) {
+        signal?.removeEventListener('abort', onAbort)
+        req.abort()
+        resolve(new Response(null, { status: res.statusCode, headers: resHeaders }))
+        return
+      }
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           streamController = controller

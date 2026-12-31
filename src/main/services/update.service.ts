@@ -2,7 +2,10 @@ import { createWriteStream, existsSync, mkdirSync, renameSync, unlinkSync } from
 import { basename, extname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import {
+  UPDATE_EXPANDED_ASSETS_BASE_URL,
   UPDATE_LATEST_API_URL,
+  UPDATE_LATEST_MANIFEST_URL,
+  UPDATE_LATEST_PAGE_URL,
   UPDATE_RELEASES_URL,
   compareVersions,
   isAllowedUpdateUrl,
@@ -160,18 +163,147 @@ export class UpdateService {
     return task
   }
 
+  private parseReleasePayload(payload: GitHubReleasePayload): UpdateRelease | null {
+    if (payload.draft === true || payload.prerelease === true) return null
+    const tag = typeof payload.tag_name === 'string' ? payload.tag_name.trim() : ''
+    const version = normalizeVersion(tag)
+    if (!version) throw new Error('未能解析最新版本号')
+
+    const rawUrl = typeof payload.html_url === 'string' ? payload.html_url : UPDATE_RELEASES_URL
+    const releaseUrl = isAllowedUpdateUrl(rawUrl) ? rawUrl : UPDATE_RELEASES_URL
+    const rawAssets = Array.isArray(payload.assets)
+      ? (payload.assets as ReleaseAssetCandidate[])
+      : []
+    const asset = selectReleaseAsset(
+      rawAssets,
+      this.deps.platform ?? process.platform,
+      this.deps.arch ?? process.arch
+    )
+    return {
+      version,
+      tag,
+      title:
+        typeof payload.name === 'string' && payload.name.trim()
+          ? payload.name.trim()
+          : `MeSSH ${tag}`,
+      notes: typeof payload.body === 'string' ? payload.body.trim() : '',
+      ...(typeof payload.published_at === 'string' ? { publishedAt: payload.published_at } : {}),
+      releaseUrl,
+      ...(asset ? { asset } : {})
+    }
+  }
+
+  /**
+   * 绕过 api.github.com 60 次/小时未认证限流：
+   * 通过 github.com/releases/latest 的 302 跳转获取最新 tag，再从 expanded_assets 页面解析安装包链接。
+   */
+  private async fetchReleaseViaWeb(signal: AbortSignal): Promise<UpdateRelease | null> {
+    const headers = { 'User-Agent': `MeSSH/${this.state.currentVersion}` }
+    const redirectRes = await this.deps.fetchImpl(UPDATE_LATEST_PAGE_URL, {
+      headers,
+      redirect: 'manual',
+      signal
+    })
+    if (redirectRes.status === 404) return null
+    if (redirectRes.status < 300 || redirectRes.status >= 400) {
+      throw new Error(`检查更新失败（HTTP ${redirectRes.status}）`)
+    }
+    const location = redirectRes.headers.get('location')
+    if (!location) throw new Error('未能获取最新版本跳转地址')
+    const targetUrl = new URL(location, UPDATE_LATEST_PAGE_URL).href
+    if (!isAllowedUpdateUrl(targetUrl)) throw new Error('更新页面地址不受信任')
+
+    const tagMatch = /\/releases\/tag\/([^/?#]+)/.exec(targetUrl)
+    if (!tagMatch) return null
+    const tag = decodeURIComponent(tagMatch[1])
+    const version = normalizeVersion(tag)
+    if (!version) throw new Error('未能解析最新版本号')
+
+    const assets: ReleaseAssetCandidate[] = []
+    try {
+      const assetsUrl = `${UPDATE_EXPANDED_ASSETS_BASE_URL}/${encodeURIComponent(tag)}`
+      const assetsRes = await this.fetchWithSafeRedirects(assetsUrl, signal)
+      if (assetsRes.ok) {
+        const html = await assetsRes.text()
+        const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        const linkRe = new RegExp(
+          `href="(/[^"]+/releases/download/(?:${escapedTag}|${encodeURIComponent(tag)})/([^"?#]+))"`,
+          'g'
+        )
+        const seen = new Set<string>()
+        for (const match of html.matchAll(linkRe)) {
+          const fullUrl = new URL(match[1], 'https://github.com').href
+          if (!isAllowedUpdateUrl(fullUrl) || seen.has(fullUrl)) continue
+          seen.add(fullUrl)
+          const name = decodeURIComponent(match[2])
+          assets.push({ name, browser_download_url: fullUrl })
+        }
+      }
+    } catch {
+      // 附件列表获取失败时仍保留版本提示与 Releases 页面跳转入口
+    }
+
+    const asset = selectReleaseAsset(
+      assets,
+      this.deps.platform ?? process.platform,
+      this.deps.arch ?? process.arch
+    )
+    return {
+      version,
+      tag,
+      title: `MeSSH ${tag}`,
+      notes: '已通过 GitHub Releases 页面检测到新版本，可点击「前往 Releases」查看完整更新日志。',
+      releaseUrl: targetUrl,
+      ...(asset ? { asset } : {})
+    }
+  }
+
   private async runCheck(skippedVersion?: string): Promise<UpdateState> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), METADATA_TIMEOUT_MS)
     try {
-      const headers: Record<string, string> = {
+      // 1. 优先读取随 Release 发布的 latest.json（走 GitHub 静态下载链路，无 60 次/小时 API 限流）
+      const manifestHeaders: Record<string, string> = {
+        Accept: 'application/json',
+        'User-Agent': `MeSSH/${this.state.currentVersion}`
+      }
+      if (this.lastEtag) manifestHeaders['If-None-Match'] = this.lastEtag
+
+      const manifestRes = await this.fetchWithSafeRedirects(
+        UPDATE_LATEST_MANIFEST_URL,
+        controller.signal,
+        manifestHeaders
+      )
+      if (manifestRes.status === 304 && this.lastRelease) {
+        return this.applyRelease(this.lastRelease, this.checkManual, skippedVersion)
+      }
+      if (manifestRes.ok) {
+        const etag = manifestRes.headers.get('etag')
+        if (etag) this.lastEtag = etag
+        const payload = (await manifestRes.json()) as GitHubReleasePayload
+        const release = this.parseReleasePayload(payload)
+        if (!release) {
+          return this.setState({
+            status: 'up-to-date',
+            currentVersion: this.state.currentVersion,
+            checkedAt: Date.now(),
+            skippedVersion,
+            manual: this.checkManual
+          })
+        }
+        this.lastRelease = release
+        return this.applyRelease(release, this.checkManual, skippedVersion)
+      }
+
+      // 2. 兼容尚未包含 latest.json 的旧版本：先尝试 GitHub API，遇 403/429 限流时自动降级到 Releases 网页跳转
+      const apiHeaders: Record<string, string> = {
         Accept: 'application/vnd.github+json',
         'User-Agent': `MeSSH/${this.state.currentVersion}`
       }
-      if (this.lastEtag) headers['If-None-Match'] = this.lastEtag
+      if (this.lastEtag) apiHeaders['If-None-Match'] = this.lastEtag
 
       const response = await this.deps.fetchImpl(UPDATE_LATEST_API_URL, {
-        headers,
+        headers: apiHeaders,
         signal: controller.signal
       })
 
@@ -187,8 +319,19 @@ export class UpdateService {
           manual: this.checkManual
         })
       }
-      if (response.status === 403) {
-        throw new Error('GitHub API 请求达到频率上限，请稍后再试或直接打开 Releases 页面')
+      if (response.status === 403 || response.status === 429) {
+        const webRelease = await this.fetchReleaseViaWeb(controller.signal)
+        if (!webRelease) {
+          return this.setState({
+            status: 'up-to-date',
+            currentVersion: this.state.currentVersion,
+            checkedAt: Date.now(),
+            skippedVersion,
+            manual: this.checkManual
+          })
+        }
+        this.lastRelease = webRelease
+        return this.applyRelease(webRelease, this.checkManual, skippedVersion)
       }
       if (!response.ok) {
         throw new Error(`检查更新失败（HTTP ${response.status}）`)
@@ -198,7 +341,8 @@ export class UpdateService {
       if (etag) this.lastEtag = etag
 
       const payload = (await response.json()) as GitHubReleasePayload
-      if (payload.draft === true || payload.prerelease === true) {
+      const release = this.parseReleasePayload(payload)
+      if (!release) {
         return this.setState({
           status: 'up-to-date',
           currentVersion: this.state.currentVersion,
@@ -206,33 +350,6 @@ export class UpdateService {
           skippedVersion,
           manual: this.checkManual
         })
-      }
-
-      const tag = typeof payload.tag_name === 'string' ? payload.tag_name.trim() : ''
-      const version = normalizeVersion(tag)
-      if (!version) throw new Error('未能解析最新版本号')
-
-      const rawUrl = typeof payload.html_url === 'string' ? payload.html_url : UPDATE_RELEASES_URL
-      const releaseUrl = isAllowedUpdateUrl(rawUrl) ? rawUrl : UPDATE_RELEASES_URL
-      const rawAssets = Array.isArray(payload.assets)
-        ? (payload.assets as ReleaseAssetCandidate[])
-        : []
-      const asset = selectReleaseAsset(
-        rawAssets,
-        this.deps.platform ?? process.platform,
-        this.deps.arch ?? process.arch
-      )
-      const release: UpdateRelease = {
-        version,
-        tag,
-        title:
-          typeof payload.name === 'string' && payload.name.trim()
-            ? payload.name.trim()
-            : `MeSSH ${tag}`,
-        notes: typeof payload.body === 'string' ? payload.body.trim() : '',
-        ...(typeof payload.published_at === 'string' ? { publishedAt: payload.published_at } : {}),
-        releaseUrl,
-        ...(asset ? { asset } : {})
       }
       this.lastRelease = release
       return this.applyRelease(release, this.checkManual, skippedVersion)
@@ -296,14 +413,18 @@ export class UpdateService {
     })
   }
 
-  private async fetchWithSafeRedirects(startUrl: string, signal: AbortSignal): Promise<Response> {
+  private async fetchWithSafeRedirects(
+    startUrl: string,
+    signal: AbortSignal,
+    extraHeaders?: Record<string, string>
+  ): Promise<Response> {
     let current = startUrl
     for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
       if (!isAllowedUpdateUrl(current)) {
         throw new Error('更新下载地址不受信任，已拒绝下载')
       }
       const response = await this.deps.fetchImpl(current, {
-        headers: { 'User-Agent': `MeSSH/${this.state.currentVersion}` },
+        headers: { 'User-Agent': `MeSSH/${this.state.currentVersion}`, ...extraHeaders },
         redirect: 'manual',
         signal
       })

@@ -128,6 +128,37 @@ jobs:
           pattern: messh-*
           merge-multiple: true
           path: release-assets
+      - name: Generate latest.json manifest for rate-limit-free update checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TARGET_SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          TAG="v${VERSION}"
+          NOTES="$(gh api "repos/${GH_REPO}/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$TARGET_SHA" --jq '.body' 2>/dev/null || true)"
+          RELEASE_NOTES="$NOTES" node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const repo = process.env.GH_REPO;
+            const version = process.env.VERSION;
+            const tag = "v" + version;
+            const dir = "release-assets";
+            const files = fs.readdirSync(dir).filter((f) => f !== "latest.json").sort();
+            const manifest = {
+              tag_name: tag,
+              name: "MeSSH " + tag,
+              body: (process.env.RELEASE_NOTES || "").trim(),
+              html_url: `https://github.com/${repo}/releases/tag/${tag}`,
+              published_at: new Date().toISOString(),
+              assets: files.map((name) => ({
+                name,
+                browser_download_url: `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`,
+                size: fs.statSync(path.join(dir, name)).size
+              }))
+            };
+            fs.writeFileSync(path.join(dir, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
+          '
       - name: List release assets
         run: ls -lh release-assets
       - name: Create or update GitHub Release
