@@ -17,6 +17,8 @@ import {
   CheckOutlined,
   CloudDownloadOutlined,
   CodeOutlined,
+  ExportOutlined,
+  GithubOutlined,
   HeartOutlined,
   InfoCircleOutlined,
   MoonOutlined,
@@ -30,6 +32,7 @@ import type { AiSection } from '../../../../shared/ai'
 import { AiSettingsSection } from './AiSettingsSection'
 import { aiChange, aiChanged, aiFailure, aiIssue, startAiDraft, type AiDraft } from './ai-settings'
 import type { ServerMonitorInterval } from '../../../../shared/server-metrics'
+import { UPDATE_RELEASES_URL, UPDATE_REPO_URL } from '../../../../shared/update'
 import { THEME_CYCLE, THEME_LABELS, useThemeStore, type ThemeMode } from '../../stores/themeStore'
 import { THEME_PALETTES } from '../../styles/theme-palettes'
 import { useSettingsStore, type AppSettings } from '../../stores/settingsStore'
@@ -567,6 +570,28 @@ export function SettingsModal({
                   </div>
                 </div>
                 <p className="about-desc">跨平台 SSH 客户端 · Electron + React + xterm.js</p>
+                <div className="about-links">
+                  <a
+                    href={UPDATE_REPO_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="about-repo-link"
+                    title="在浏览器中打开 GitHub 仓库"
+                  >
+                    <GithubOutlined />
+                    <span>GitHub 仓库</span>
+                  </a>
+                  <a
+                    href={UPDATE_RELEASES_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="about-repo-link"
+                    title="在浏览器中打开 Releases 发布页"
+                  >
+                    <ExportOutlined />
+                    <span>Releases 发布页</span>
+                  </a>
+                </div>
                 {updateState.status === 'up-to-date' && updateState.checkedAt && (
                   <p className="about-update-status">当前已是最新版本</p>
                 )}
