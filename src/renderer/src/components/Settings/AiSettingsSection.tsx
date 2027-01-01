@@ -11,9 +11,12 @@ import {
 import {
   AI_REASONING,
   DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_MAX_TOOL_CALLS,
   MAX_MAX_CONTEXT_TOKENS,
+  MAX_MAX_TOOL_CALLS,
   MAX_STREAM_RETRIES,
   MIN_MAX_CONTEXT_TOKENS,
+  MIN_MAX_TOOL_CALLS,
   type AiConfigChange,
   type AiReasoning
 } from '../../../../shared/ai'
@@ -183,7 +186,8 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
         'confirmCommands' in patch ||
         'readOnlyCommands' in patch ||
         'streamRetries' in patch ||
-        'maxContextTokens' in patch
+        'maxContextTokens' in patch ||
+        'maxToolCalls' in patch
       )
     )
       setNotice(undefined)
@@ -580,7 +584,7 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
         </div>
         <p className="ai-settings-hint" id="settings-ai-context-hint">
           每个会话发送给模型的最大上下文长度（默认 1M
-          tokens），超出时自动压缩较早工具输出并按轮次裁剪历史。
+          tokens；内置目录已登记模型按设置与模型窗口较小值计算），达到 95% 时自动压缩会话上下文。
         </p>
         <div className="ai-settings-line ai-settings-retries">
           <label htmlFor="settings-ai-retries">自动重试</label>
@@ -596,6 +600,23 @@ export function AiSettingsSection({ draft, onChange, onBusy }: Props): JSX.Eleme
           />
           <span>
             次。断流或工具调用无效时自动重试，可设为 0–{MAX_STREAM_RETRIES} 次，0 表示关闭。
+          </span>
+        </div>
+        <div className="ai-settings-line ai-settings-retries">
+          <label htmlFor="settings-ai-tool-calls">工具调用</label>
+          <InputNumber
+            id="settings-ai-tool-calls"
+            aria-label="最大工具调用次数"
+            min={MIN_MAX_TOOL_CALLS}
+            max={MAX_MAX_TOOL_CALLS}
+            precision={0}
+            value={value.maxToolCalls}
+            onChange={(count) => update({ maxToolCalls: count ?? DEFAULT_MAX_TOOL_CALLS })}
+            disabled={!!pending}
+          />
+          <span>
+            次。单次任务允许调用工具的最大次数（默认 {DEFAULT_MAX_TOOL_CALLS} 次），可设为{' '}
+            {MIN_MAX_TOOL_CALLS}–{MAX_MAX_TOOL_CALLS} 次。
           </span>
         </div>
         <div className="ai-settings-line">

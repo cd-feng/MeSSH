@@ -14,6 +14,7 @@ import {
   ArrowUpOutlined,
   CheckOutlined,
   CodeOutlined,
+  CompressOutlined,
   CloseOutlined,
   DeleteOutlined,
   DesktopOutlined,
@@ -33,8 +34,10 @@ import {
 import {
   AI_IMAGE_TYPES,
   AI_REASONING,
+  AUTO_COMPACT_RATIO,
   MAX_AI_IMAGES,
   type AiApproval,
+  type AiContextUsage,
   type AiControl,
   type AiMessage,
   type AiMode,
@@ -372,6 +375,125 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
+function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    const m = tokens / 1_000_000
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`
+  }
+  if (tokens >= 10_000) return `${Math.round(tokens / 1000)}K`
+  if (tokens >= 1_000) return `${(tokens / 1000).toFixed(1)}K`
+  return String(Math.max(0, Math.round(tokens)))
+}
+
+const CONTEXT_RING_R = 7.5
+const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_R
+
+function AiContextRing({
+  usage,
+  compacting
+}: {
+  usage: AiContextUsage
+  compacting?: boolean
+}): JSX.Element {
+  const clamped = Math.max(0, Math.min(1, usage.ratio))
+  const percent = Math.min(100, Math.round(usage.ratio * 100))
+  const percentLabel = usage.usedTokens > 0 && percent === 0 ? '<1%' : `${percent}%`
+  const visualRatio = usage.usedTokens > 0 ? Math.max(0.04, clamped) : 0
+  const level =
+    usage.ratio >= 0.9
+      ? 'critical'
+      : usage.ratio >= 0.75
+        ? 'warning'
+        : usage.usedTokens > 0
+          ? 'active'
+          : 'idle'
+  const offset = CONTEXT_RING_CIRCUMFERENCE * (1 - visualRatio)
+  const autoPercent = Math.round(AUTO_COMPACT_RATIO * 100)
+  const tooltip = (
+    <div className="ai-context-tooltip">
+      <div className="ai-context-tooltip-title">
+        上下文占用 {percentLabel}
+        {compacting ? '（压缩中…）' : ''}
+      </div>
+      <div className="ai-context-tooltip-row">
+        已用{usage.estimated ? '约 ' : ''}
+        {formatTokens(usage.usedTokens)} / {formatTokens(usage.maxTokens)} tokens
+      </div>
+      {usage.modelWindow && usage.modelWindow === usage.maxTokens && (
+        <div className="ai-context-tooltip-sub">
+          按当前模型窗口上限（{formatTokens(usage.modelWindow)}）计算
+        </div>
+      )}
+      <div className="ai-context-tooltip-sub">
+        达到 {autoPercent}% 自动压缩，也可在左侧「+」手动压缩
+      </div>
+    </div>
+  )
+  return (
+    <Tooltip title={tooltip} placement="top">
+      <span
+        className="ai-context-ring"
+        data-level={level}
+        data-compacting={compacting || undefined}
+        aria-label={`上下文占用 ${percentLabel}`}
+        role="img"
+      >
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+          <circle
+            className="ai-context-ring-track"
+            cx="10"
+            cy="10"
+            r={CONTEXT_RING_R}
+            fill="none"
+            strokeWidth="2.1"
+          />
+          <circle
+            className="ai-context-ring-fill"
+            cx="10"
+            cy="10"
+            r={CONTEXT_RING_R}
+            fill="none"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeDasharray={CONTEXT_RING_CIRCUMFERENCE}
+            strokeDashoffset={offset}
+          />
+        </svg>
+      </span>
+    </Tooltip>
+  )
+}
+
+function AiCompactDivider({ entry }: { entry: AiMessage }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const meta = entry.compact
+  const title = meta?.automatic ? '已自动压缩会话上下文' : '已压缩会话上下文'
+  const range =
+    meta && meta.beforeTokens > 0
+      ? `${formatTokens(meta.beforeTokens)} → ${formatTokens(meta.afterTokens)}`
+      : undefined
+  return (
+    <div className="ai-compact-card" data-open={open || undefined}>
+      <button
+        type="button"
+        className="ai-compact-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <CompressOutlined className="ai-compact-icon" />
+        <span className="ai-compact-title">{title}</span>
+        {range && <span className="ai-compact-stats">{range}</span>}
+        <RightOutlined className="ai-compact-chevron" />
+      </button>
+      {open && (
+        <div className="ai-compact-body">
+          <AiMarkdown text={entry.text} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 const EMPTY_ENTRIES: ReadonlyArray<AiMessage | AiStep> = []
 
 const AiFeedEntries = memo(function AiFeedEntries({
@@ -405,6 +527,9 @@ const AiFeedEntries = memo(function AiFeedEntries({
               active={block.entry.id === thinkingId}
             />
           )
+        }
+        if (block.entry.role === 'compact') {
+          return <AiCompactDivider key={block.entry.id} entry={block.entry} />
         }
         return (
           <div key={block.entry.id} className={'ai-message ai-message-' + block.entry.role}>
@@ -638,6 +763,39 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
     addImages(files)
   }
 
+  const lastMeaningfulEntry = current
+    ? [...current.entries]
+        .reverse()
+        .find((item) => item.kind !== 'message' || item.role !== 'notice')
+    : undefined
+  const justCompacted =
+    lastMeaningfulEntry?.kind === 'message' && lastMeaningfulEntry.role === 'compact'
+  const canCompact =
+    enabled &&
+    !run &&
+    !sending &&
+    !!current &&
+    !justCompacted &&
+    current.entries.some((item) => item.kind === 'message' && item.role === 'assistant')
+  const compactConversation = async (): Promise<void> => {
+    if (!canCompact || !current) return
+    try {
+      await window.api.ai.compact(current.id)
+    } catch (error) {
+      message.error(aiError(error))
+    }
+  }
+  const fallbackMaxTokens = capabilities?.contextWindow
+    ? Math.min(config.maxContextTokens, capabilities.contextWindow)
+    : config.maxContextTokens
+  const contextUsage: AiContextUsage = current?.contextUsage ?? {
+    usedTokens: 0,
+    maxTokens: fallbackMaxTokens,
+    ratio: 0,
+    estimated: true,
+    ...(capabilities?.contextWindow ? { modelWindow: capabilities.contextWindow } : {})
+  }
+
   const attachmentMenu: MenuProps = {
     items: [
       {
@@ -653,6 +811,19 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
         label: '上传图片',
         title: `添加图片给 AI 分析，也可直接粘贴（最多 ${MAX_AI_IMAGES} 张）`,
         onClick: () => imagePicker.current?.click()
+      },
+      { type: 'divider' },
+      {
+        key: 'compact',
+        icon: <CompressOutlined />,
+        label: '压缩会话',
+        disabled: !canCompact,
+        title: justCompacted
+          ? '当前会话刚刚完成压缩，暂无新内容需要压缩'
+          : canCompact
+            ? '将较早的对话记录压缩为精炼摘要，释放上下文空间'
+            : '当前对话内容较少，暂无需压缩',
+        onClick: () => void compactConversation()
       }
     ]
   }
@@ -971,13 +1142,15 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             {run && (
               <div className="ai-running">
                 <span role="status">
-                  {run.phase === 'thinking' && run.retry
-                    ? `连接中断，正在重试 ${run.retry.attempt}/${run.retry.limit}`
-                    : run.phase === 'working' && run.terminalInput
-                      ? null
-                      : run.phase === 'thinking' && run.thinkingId
-                        ? '正在思考'
-                        : phases[run.phase]}
+                  {run.compacting
+                    ? (run.activity ?? '正在压缩会话上下文')
+                    : run.phase === 'thinking' && run.retry
+                      ? `连接中断，正在重试 ${run.retry.attempt}/${run.retry.limit}`
+                      : run.phase === 'working' && run.terminalInput
+                        ? null
+                        : run.phase === 'thinking' && run.thinkingId
+                          ? '正在思考'
+                          : phases[run.phase]}
                 </span>
                 {run.tabId && (
                   <button
@@ -1000,7 +1173,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                 {terminalControl && run.phase !== 'stopping' && (
                   <AiTerminalActions runId={run.id} control={terminalControl} panel />
                 )}
-                {run.phase !== 'waiting' && run.phase !== 'stopping' && (
+                {run.phase !== 'waiting' && run.phase !== 'stopping' && !run.compacting && (
                   <AiIconButton
                     label={run.phase === 'paused' ? '继续' : '暂停'}
                     icon={run.phase === 'paused' ? <PlayCircleOutlined /> : <PauseOutlined />}
@@ -1196,6 +1369,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                       <ChevronDownIcon />
                     </button>
                   </Dropdown>
+                  <AiContextRing usage={contextUsage} compacting={currentRun?.compacting} />
                   <button
                     type="button"
                     aria-label="发送"

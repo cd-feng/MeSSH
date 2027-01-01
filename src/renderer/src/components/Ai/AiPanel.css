@@ -1459,6 +1459,117 @@
   flex-shrink: 0;
   gap: 6px;
 }
+.ai-context-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  cursor: default;
+  transition: opacity var(--motion-fast);
+}
+.ai-context-ring svg {
+  transform: rotate(-90deg);
+}
+.ai-context-ring-track {
+  stroke: color-mix(in srgb, var(--text-secondary) 22%, transparent);
+}
+.ai-context-ring-fill {
+  stroke: var(--accent-color);
+  transition:
+    stroke-dashoffset var(--motion-base),
+    stroke var(--motion-base);
+}
+.ai-context-ring[data-level='idle'] .ai-context-ring-fill {
+  stroke: color-mix(in srgb, var(--text-secondary) 36%, transparent);
+}
+.ai-context-ring[data-level='warning'] .ai-context-ring-fill {
+  stroke: var(--warning-color);
+}
+.ai-context-ring[data-level='critical'] .ai-context-ring-fill {
+  stroke: var(--danger-color);
+}
+.ai-context-ring[data-compacting] {
+  animation: ai-thought-pulse 1.2s ease-in-out infinite alternate;
+}
+.ai-context-tooltip {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ai-context-tooltip-title {
+  font-weight: 600;
+}
+.ai-context-tooltip-row {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+}
+.ai-context-tooltip-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.78;
+}
+.ai-compact-card {
+  margin: 10px 0;
+  border: 1px solid var(--glass-seam);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--content-bg) 56%, transparent);
+  overflow: hidden;
+}
+.ai-compact-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+.ai-compact-toggle:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+.ai-compact-icon {
+  color: var(--accent-color);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.ai-compact-title {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ai-compact-stats {
+  margin-left: auto;
+  font-family: var(--ai-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+.ai-compact-chevron {
+  font-size: 10px;
+  opacity: 0.72;
+  transition: transform var(--motion-fast);
+}
+.ai-compact-card[data-open] .ai-compact-chevron {
+  transform: rotate(90deg);
+}
+.ai-compact-body {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--glass-seam);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.ai-compact-body .ai-md {
+  font-size: 12px;
+  line-height: 1.65;
+}
 .ai-panel button.ai-select-pill {
   position: relative;
   display: inline-flex;

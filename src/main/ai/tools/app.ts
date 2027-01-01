@@ -39,7 +39,8 @@ export function appTool(access: AppToolAccess): ToolGroup {
             confirmCommands: cfg.confirmCommands,
             readOnlyCommands: cfg.readOnlyCommands,
             streamRetries: cfg.streamRetries,
-            maxContextTokens: cfg.maxContextTokens
+            maxContextTokens: cfg.maxContextTokens,
+            maxToolCalls: cfg.maxToolCalls
           })
         }
       },

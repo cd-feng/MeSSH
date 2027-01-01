@@ -8,10 +8,13 @@ import {
 } from '../../shared/ai-commands'
 import {
   DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_MAX_TOOL_CALLS,
   DEFAULT_STREAM_RETRIES,
   MAX_MAX_CONTEXT_TOKENS,
+  MAX_MAX_TOOL_CALLS,
   MAX_STREAM_RETRIES,
-  MIN_MAX_CONTEXT_TOKENS
+  MIN_MAX_CONTEXT_TOKENS,
+  MIN_MAX_TOOL_CALLS
 } from '../../shared/ai'
 
 const DATABASE_FILENAME = 'messh.sqlite3'
@@ -21,6 +24,8 @@ const retriesColumn = `stream_retries INTEGER NOT NULL DEFAULT ${DEFAULT_STREAM_
   CHECK (stream_retries BETWEEN 0 AND ${MAX_STREAM_RETRIES})`
 const maxContextColumn = `max_context_tokens INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_CONTEXT_TOKENS}
   CHECK (max_context_tokens BETWEEN ${MIN_MAX_CONTEXT_TOKENS} AND ${MAX_MAX_CONTEXT_TOKENS})`
+const maxToolCallsColumn = `max_tool_calls INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_TOOL_CALLS}
+  CHECK (max_tool_calls BETWEEN ${MIN_MAX_TOOL_CALLS} AND ${MAX_MAX_TOOL_CALLS})`
 
 // 只在空库中初始化，建表、默认分组和版本号一起提交。
 const schema = `
@@ -115,6 +120,7 @@ const aiSchema = `
     ${readOnlyColumn},
     ${retriesColumn},
     ${maxContextColumn},
+    ${maxToolCallsColumn},
     auth TEXT NOT NULL CHECK (auth IN ('none', 'key')),
     allow_insecure_http INTEGER NOT NULL CHECK (allow_insecure_http IN (0, 1)),
     api_key BLOB,
@@ -202,7 +208,8 @@ export function openStoreDatabase(userData: string): DatabaseSync {
       if (
         !columns.has('read_only_commands') ||
         !columns.has('stream_retries') ||
-        !columns.has('max_context_tokens')
+        !columns.has('max_context_tokens') ||
+        !columns.has('max_tool_calls')
       ) {
         transaction(db, () => {
           if (!columns.has('read_only_commands'))
@@ -211,6 +218,8 @@ export function openStoreDatabase(userData: string): DatabaseSync {
             db.exec(`ALTER TABLE ai_config ADD COLUMN ${retriesColumn}`)
           if (!columns.has('max_context_tokens'))
             db.exec(`ALTER TABLE ai_config ADD COLUMN ${maxContextColumn}`)
+          if (!columns.has('max_tool_calls'))
+            db.exec(`ALTER TABLE ai_config ADD COLUMN ${maxToolCallsColumn}`)
         })
       }
       // 早期助手预览库仅有 Chat Completions。新增列有默认值，不修改密文或现有偏好。

@@ -4,11 +4,14 @@ import {
   AI_REASONING,
   DEFAULT_AI_CONFIG,
   DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_MAX_TOOL_CALLS,
   MAX_AI_IMAGES,
   isMaxContextTokens,
+  isMaxToolCalls,
   isStreamRetryCount,
   type AiAttachmentView,
   type AiAuditEntry,
+  type AiCompactMeta,
   type AiConfig,
   type AiConfigChange,
   type AiConfigView,
@@ -33,7 +36,13 @@ const MAX_CONVERSATIONS = 50
 const VALID_KEY = /^[\x21-\x7e]{1,4096}$/
 const REF = /^[a-zA-Z0-9:_-]{1,192}$/
 const ACTION = /^[a-z][a-z0-9_]{0,63}$/
-const MESSAGE_ROLES = new Set<AiMessage['role']>(['user', 'assistant', 'notice', 'thinking'])
+const MESSAGE_ROLES = new Set<AiMessage['role']>([
+  'user',
+  'assistant',
+  'notice',
+  'thinking',
+  'compact'
+])
 const STEP_STATUSES = new Set<AiStep['status']>([
   'running',
   'ok',
@@ -65,6 +74,27 @@ function sanitizeAttachments(raw: unknown): AiAttachmentView[] | undefined {
   return items.length ? items : undefined
 }
 
+function sanitizeCompactMeta(raw: unknown): AiCompactMeta | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const rec = raw as Record<string, unknown>
+  if (
+    typeof rec.beforeTokens === 'number' &&
+    Number.isFinite(rec.beforeTokens) &&
+    rec.beforeTokens >= 0 &&
+    typeof rec.afterTokens === 'number' &&
+    Number.isFinite(rec.afterTokens) &&
+    rec.afterTokens >= 0 &&
+    typeof rec.automatic === 'boolean'
+  ) {
+    return {
+      beforeTokens: Math.round(rec.beforeTokens),
+      afterTokens: Math.round(rec.afterTokens),
+      automatic: rec.automatic
+    }
+  }
+  return undefined
+}
+
 function sanitizeConversationEntries(
   raw: unknown,
   settleRunning: boolean
@@ -84,6 +114,7 @@ function sanitizeConversationEntries(
         continue
       }
       const attachments = sanitizeAttachments(rec.attachments)
+      const compact = rec.role === 'compact' ? sanitizeCompactMeta(rec.compact) : undefined
       const count = rec.imageCount
       const validImageCount =
         rec.role === 'user' &&
@@ -98,6 +129,7 @@ function sanitizeConversationEntries(
         text: rec.text,
         ...(attachments ? { attachments } : {}),
         ...(validImageCount ? { imageCount: count } : {}),
+        ...(compact ? { compact } : {}),
         at: rec.at
       })
       continue
@@ -198,6 +230,8 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
   const maxContextTokens =
     input.maxContextTokens === undefined ? saved.maxContextTokens : input.maxContextTokens
   if (!isMaxContextTokens(maxContextTokens)) throw new Error('最大上下文长度无效')
+  const maxToolCalls = input.maxToolCalls === undefined ? saved.maxToolCalls : input.maxToolCalls
+  if (!isMaxToolCalls(maxToolCalls)) throw new Error('最大工具调用次数无效')
   const { webEnabled = saved.webEnabled, webSearchEngine = saved.webSearchEngine } = input
   if (typeof webEnabled !== 'boolean' || !isWebSearchEngine(webSearchEngine))
     throw new Error('联网设置无效')
@@ -260,6 +294,7 @@ function validateConfig(input: AiConfigChange, saved: AiConfigView, testing: boo
     readOnlyCommands,
     streamRetries,
     maxContextTokens,
+    maxToolCalls,
     webEnabled,
     webSearchEngine,
     auth,
@@ -284,7 +319,7 @@ export class AiStore {
       .prepare(
         `
       SELECT enabled, protocol, base_url, model, reasoning, mode, confirm_commands, read_only_commands,
-        stream_retries, max_context_tokens, web_enabled, web_search_engine, auth, allow_insecure_http,
+        stream_retries, max_context_tokens, max_tool_calls, web_enabled, web_search_engine, auth, allow_insecure_http,
         api_key IS NOT NULL AS has_key, revision
       FROM ai_config LEFT JOIN ai_web_config USING (id) WHERE id=1
     `
@@ -311,6 +346,9 @@ export class AiStore {
       maxContextTokens: isMaxContextTokens(row.max_context_tokens)
         ? row.max_context_tokens
         : DEFAULT_MAX_CONTEXT_TOKENS,
+      maxToolCalls: isMaxToolCalls(row.max_tool_calls)
+        ? row.max_tool_calls
+        : DEFAULT_MAX_TOOL_CALLS,
       webEnabled: row.web_enabled === 1 && engine !== undefined,
       webSearchEngine: engine ?? DEFAULT_AI_CONFIG.webSearchEngine,
       auth: row.auth as AiConfig['auth'],
@@ -369,13 +407,13 @@ export class AiStore {
           `
         INSERT INTO ai_config
           (id,enabled,protocol,base_url,model,reasoning,mode,confirm_commands,read_only_commands,
-           stream_retries,max_context_tokens,auth,allow_insecure_http,api_key,revision)
-        VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           stream_retries,max_context_tokens,max_tool_calls,auth,allow_insecure_http,api_key,revision)
+        VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
           enabled=excluded.enabled,protocol=excluded.protocol,base_url=excluded.base_url,model=excluded.model,
           reasoning=excluded.reasoning,mode=excluded.mode,confirm_commands=excluded.confirm_commands,auth=excluded.auth,
           read_only_commands=excluded.read_only_commands,stream_retries=excluded.stream_retries,
-          max_context_tokens=excluded.max_context_tokens,
+          max_context_tokens=excluded.max_context_tokens,max_tool_calls=excluded.max_tool_calls,
           allow_insecure_http=excluded.allow_insecure_http,
           api_key=CASE WHEN ? THEN ai_config.api_key ELSE excluded.api_key END,
           revision=excluded.revision
@@ -392,6 +430,7 @@ export class AiStore {
           JSON.stringify(config.readOnlyCommands),
           config.streamRetries,
           config.maxContextTokens,
+          config.maxToolCalls,
           config.auth,
           Number(config.allowInsecureHttp),
           encrypted,

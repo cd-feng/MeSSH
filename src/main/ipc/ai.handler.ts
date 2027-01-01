@@ -16,7 +16,7 @@ import type {
   AiSelectedFile,
   AiTerminalControl
 } from '../../shared/ai'
-import { isAiProtocol } from '../../shared/ai-protocol'
+import { isAiProtocol, type AiProtocol } from '../../shared/ai-protocol'
 import type { StoreService } from '../services/store.service'
 import { listPiModels, testPi } from '../ai/pi-adapter'
 import { AiRunService } from '../ai/run-service'
@@ -54,9 +54,33 @@ export function registerAiHandlers(
   }
   const registry = desktopTools(store, owner, desktop)
   let prompted: string | undefined
+  const modelWindows = new Map<string, number | undefined>()
+  const modelWindowKey = (protocol: AiProtocol, model: string): string =>
+    `${protocol}\0${model.trim()}`
+  const warmModelWindow = (protocol: AiProtocol, model: string): void => {
+    const trimmed = model.trim()
+    if (!trimmed) return
+    const key = modelWindowKey(protocol, trimmed)
+    if (modelWindows.has(key)) return
+    void import('../ai/pi-capabilities')
+      .then(({ getModelLimits }) => {
+        const limits = getModelLimits(protocol, trimmed)
+        const next = limits?.contextWindow
+        const had = modelWindows.has(key)
+        const prev = modelWindows.get(key)
+        modelWindows.set(key, next)
+        if (!had || prev !== next) runs.refreshState()
+      })
+      .catch(() => {})
+  }
   const runs = new AiRunService({
     terminals: sshService,
     config: () => store.resolveAiConfig(),
+    modelWindow: (protocol, model) => {
+      const key = modelWindowKey(protocol, model)
+      if (!modelWindows.has(key)) warmModelWindow(protocol, model)
+      return modelWindows.get(key)
+    },
     tools: registry,
     publish: (state) => {
       const approval = state.run?.approval?.id
@@ -103,13 +127,23 @@ export function registerAiHandlers(
     router.clear()
   }
 
-  handle('getConfig', () => store.getAiConfig())
+  handle('getConfig', () => {
+    const cfg = store.getAiConfig()
+    warmModelWindow(cfg.protocol, cfg.model)
+    return cfg
+  })
   handle('modelCapabilities', async (protocol: unknown, model: unknown) => {
     if (!isAiProtocol(protocol) || typeof model !== 'string' || !model.trim() || model.length > 256)
       return undefined
     const { getModelCapabilities } = await import('../ai/pi-capabilities')
     const caps = getModelCapabilities(protocol, model)
-    return caps && { levels: caps.levels, supportsImages: caps.supportsImages }
+    return (
+      caps && {
+        levels: caps.levels,
+        supportsImages: caps.supportsImages,
+        contextWindow: caps.contextWindow
+      }
+    )
   })
   handle('saveConfig', (input: AiConfigChange) => {
     const before = store.getAiConfig()
@@ -127,6 +161,8 @@ export function registerAiHandlers(
       if (run) runs.control(run.id, 'cancel')
     }
     send('ai:configChanged', saved)
+    warmModelWindow(saved.protocol, saved.model)
+    runs.refreshState()
     return saved
   })
   handle('updateQuick', async (patch: AiQuickPatch) => {
@@ -141,6 +177,8 @@ export function registerAiHandlers(
     }
     const saved = store.saveAiQuick(nextPatch)
     send('ai:configChanged', saved)
+    warmModelWindow(saved.protocol, saved.model)
+    runs.refreshState()
     return saved
   })
   handle('selectFiles', async (): Promise<AiSelectedFile[]> => {
@@ -168,6 +206,7 @@ export function registerAiHandlers(
   handle('cancelTest', () => test?.abort())
   handle('getState', () => runs.state())
   handle('start', (input: AiPrompt) => runs.start(input))
+  handle('compact', (conversationId: string) => runs.compact(conversationId))
   handle('control', (id: string, command: AiControl, target?: AiTerminalControl) =>
     runs.control(id, command, target)
   )

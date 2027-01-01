@@ -3,15 +3,20 @@ import { realpathSync, statSync } from 'node:fs'
 import {
   AI_IMAGE_TYPES,
   AI_MODES,
+  AUTO_COMPACT_RATIO,
   DEFAULT_MAX_CONTEXT_TOKENS,
+  DEFAULT_MAX_TOOL_CALLS,
   MAX_AI_IMAGE_BYTES,
   MAX_AI_IMAGES,
   isMaxContextTokens,
+  isMaxToolCalls,
   type AiApproval,
   type AiAttachmentInput,
   type AiAttachmentView,
   type AiAuditEntry,
+  type AiCompactMeta,
   type AiConfig,
+  type AiContextUsage,
   type AiControl,
   type AiConversation,
   type AiDecision,
@@ -26,13 +31,21 @@ import {
   type AiTerminalControl,
   type AiUiCommand
 } from '../../shared/ai'
+import type { AiProtocol } from '../../shared/ai-protocol'
 import type { SSHService } from '../services/ssh.service'
 import {
+  BASE_CONTEXT_OVERHEAD_TOKENS,
+  COMPACT_SYSTEM_PROMPT,
+  buildCompactedContext,
+  estimateContextTokens,
+  estimateTokens,
   fallbackContextFromEntries,
   fitContextMessages,
+  formatContextForCompaction,
   parseContextMessages,
   sanitizeContextMessages,
   serializeContextMessages,
+  splitContextForCompaction,
   type AiContextMessage
 } from './context-manager'
 import { PiError, runPi } from './pi-adapter'
@@ -57,8 +70,6 @@ import {
   type ToolRegistry
 } from './tools/registry'
 
-const MAX_TURNS = 100
-const MAX_CALLS = 200
 const MAX_PROMPT = 100_000
 const MAX_RESPONSE = 1_000_000
 const MAX_ENTRIES = 2_000
@@ -133,6 +144,8 @@ interface RunDependencies {
   clearConversations?: () => void
   invoke?: typeof runPi
   fetchWeb?: typeof fetchPublic
+  /** 方案 A：查询内置模型目录的真实窗口上限，未登记时返回 undefined。 */
+  modelWindow?: (protocol: AiProtocol, model: string) => number | undefined
   terminals: Pick<SSHService, 'claimTerminal' | 'releaseTerminal' | 'interruptTerminal'>
 }
 
@@ -146,6 +159,7 @@ interface ActiveRun {
   modelPrompt: string
   stop: AbortController
   toolCallCount: number
+  maxToolCalls: number
   resume?: () => void
   answer?: (input?: AiDecision) => void
   buffer?: AiMessage
@@ -362,7 +376,8 @@ function validatePrompt(input: AiPrompt): AiPrompt {
 function makeMessage(
   role: AiMessage['role'],
   text: string,
-  attachments?: AiAttachmentView[]
+  attachments?: AiAttachmentView[],
+  compact?: AiCompactMeta
 ): AiMessage {
   return {
     kind: 'message',
@@ -370,6 +385,7 @@ function makeMessage(
     id: randomUUID(),
     text,
     ...(attachments?.length ? { attachments } : {}),
+    ...(compact ? { compact } : {}),
     at: Date.now()
   }
 }
@@ -378,6 +394,7 @@ export class AiRunService {
   private active?: ActiveRun
   private conversations: AiConversation[] = []
   private contexts = new Map<string, AiContextMessage[]>()
+  private usageByThread = new Map<string, { inputTokens: number; messageCount: number }>()
   private attachments = new Map<string, Map<string, AiAttachmentRecord>>()
   private seq = 0
   private flush?: NodeJS.Timeout
@@ -398,15 +415,77 @@ export class AiRunService {
     }
   }
 
-  private maxContextTokens(config?: Pick<AiConfig, 'maxContextTokens'>): number {
-    const configured = config?.maxContextTokens
-    return isMaxContextTokens(configured) ? configured : DEFAULT_MAX_CONTEXT_TOKENS
+  private safeConfig(): (AiConfig & { apiKey?: string }) | undefined {
+    try {
+      return this.deps.config()
+    } catch {
+      return undefined
+    }
   }
 
-  private loadHistory(thread: AiConversation, maxTokens: number): AiContextMessage[] {
+  private effectiveContextBudget(
+    config?: Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
+  ): { maxTokens: number; modelWindow?: number } {
+    const configured = config?.maxContextTokens
+    const limit = isMaxContextTokens(configured) ? configured : DEFAULT_MAX_CONTEXT_TOKENS
+    const modelWindow =
+      config?.protocol && config?.model
+        ? this.deps.modelWindow?.(config.protocol, config.model)
+        : undefined
+    return {
+      maxTokens: modelWindow ? Math.min(limit, modelWindow) : limit,
+      ...(modelWindow ? { modelWindow } : {})
+    }
+  }
+
+  private maxContextTokens(
+    config?: Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
+  ): number {
+    return this.effectiveContextBudget(config).maxTokens
+  }
+
+  private maxToolCalls(config?: Pick<AiConfig, 'maxToolCalls'>): number {
+    const configured = config?.maxToolCalls
+    return isMaxToolCalls(configured) ? configured : DEFAULT_MAX_TOOL_CALLS
+  }
+
+  private rawContext(thread: AiConversation): AiContextMessage[] {
     const existing = this.contexts.get(thread.id)
-    const source = existing ?? fallbackContextFromEntries(thread.entries, attachmentPromptSuffix)
-    if (!existing && source.length) this.contexts.set(thread.id, source)
+    if (existing !== undefined) return existing
+    const fallback = fallbackContextFromEntries(thread.entries, attachmentPromptSuffix)
+    if (fallback.length) this.contexts.set(thread.id, fallback)
+    return fallback
+  }
+
+  private computeContextUsage(
+    thread: AiConversation,
+    config?: Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
+  ): AiContextUsage {
+    const { maxTokens, modelWindow } = this.effectiveContextBudget(config ?? this.safeConfig())
+    const ctx = this.rawContext(thread)
+    if (!ctx.length) {
+      return {
+        usedTokens: 0,
+        maxTokens,
+        ratio: 0,
+        estimated: true,
+        ...(modelWindow ? { modelWindow } : {})
+      }
+    }
+    const localEstimate = estimateContextTokens(ctx) + BASE_CONTEXT_OVERHEAD_TOKENS
+    const reported = this.usageByThread.get(thread.id)
+    const hasExact = !!reported && reported.messageCount === ctx.length && reported.inputTokens > 0
+    const usedTokens = hasExact ? Math.max(reported.inputTokens, localEstimate) : localEstimate
+    return {
+      usedTokens,
+      maxTokens,
+      ratio: maxTokens > 0 ? usedTokens / maxTokens : 0,
+      estimated: !hasExact,
+      ...(modelWindow ? { modelWindow } : {})
+    }
+  }
+
+  private fitHistory(source: readonly AiContextMessage[], maxTokens: number): AiContextMessage[] {
     // 预留系统提示词、工具声明与当前回复的 token 空间。
     const historyBudget = Math.max(2048, Math.floor(maxTokens * 0.75))
     return fitContextMessages(source, historyBudget)
@@ -417,7 +496,7 @@ export class AiRunService {
       const ctx = this.contexts.get(thread.id)
       const serialized =
         ctx !== undefined
-          ? serializeContextMessages(ctx, maxTokens ?? this.maxContextTokens(this.deps.config()))
+          ? serializeContextMessages(ctx, maxTokens ?? this.maxContextTokens(this.safeConfig()))
           : undefined
       this.deps.saveConversation?.(thread, serialized)
     } catch (error) {
@@ -426,7 +505,20 @@ export class AiRunService {
   }
 
   state(): AiState {
-    return { seq: this.seq, conversations: this.conversations, run: this.active?.view }
+    const cfg = this.safeConfig()
+    return {
+      seq: this.seq,
+      conversations: this.conversations.map((thread) => ({
+        ...thread,
+        contextUsage: this.computeContextUsage(thread, cfg)
+      })),
+      run: this.active?.view
+    }
+  }
+
+  /** 配置或模型窗口变化后主动重算并广播各会话上下文占比。 */
+  refreshState(): void {
+    this.publish()
   }
 
   private publish(coalesce = false): void {
@@ -471,7 +563,7 @@ export class AiRunService {
     }
 
     const maxTokens = this.maxContextTokens(config)
-    const prior = this.loadHistory(thread, maxTokens)
+    const rawPrior = [...this.rawContext(thread)]
     if (thread.entries.length > MAX_ENTRIES) thread.entries = thread.entries.slice(-MAX_ENTRIES)
     let retained = 0
     for (let i = thread.entries.length - 1; i >= 0; i--) {
@@ -537,7 +629,10 @@ export class AiRunService {
       if (!this.conversations.some((c) => c.id === key)) this.attachments.delete(key)
     }
     for (const key of this.contexts.keys()) {
-      if (!this.conversations.some((c) => c.id === key)) this.contexts.delete(key)
+      if (!this.conversations.some((c) => c.id === key)) {
+        this.contexts.delete(key)
+        this.usageByThread.delete(key)
+      }
     }
     this.persist(thread, maxTokens)
 
@@ -553,10 +648,12 @@ export class AiRunService {
       request,
       web,
       webOnly: onlyWebLinks(request.text) && !request.images && !request.attachments,
-      webContext: (config.webEnabled && /https?:\/\//i.test(request.text)) || hasWebContext(prior),
+      webContext:
+        (config.webEnabled && /https?:\/\//i.test(request.text)) || hasWebContext(rawPrior),
       modelPrompt: (web?.prompt ?? request.text) + attachmentPromptSuffix(attachedViews ?? []),
       stop: new AbortController(),
       toolCallCount: 0,
+      maxToolCalls: this.maxToolCalls(config),
       thoughts: new Map(),
       confirmCommands: [...config.confirmCommands],
       readOnlyCommands: [...config.readOnlyCommands],
@@ -573,24 +670,161 @@ export class AiRunService {
     )
     this.active = task
     this.publish()
-    void this.run(task, config, prior)
+    void this.run(task, config, rawPrior, message.id)
     return id
+  }
+
+  private async summarizeContext(
+    source: readonly AiContextMessage[],
+    config: AiConfig & { apiKey?: string },
+    options: {
+      maxTokens: number
+      midRun: boolean
+      overflow?: boolean
+      signal: AbortSignal
+      beforeTokens?: number
+    }
+  ): Promise<{
+    summary: string
+    nextContext: AiContextMessage[]
+    beforeTokens: number
+    afterTokens: number
+  }> {
+    const beforeTokens =
+      options.beforeTokens ?? estimateContextTokens(source) + BASE_CONTEXT_OVERHEAD_TOKENS
+    const { toSummarize, recent } = splitContextForCompaction(source, options.maxTokens, {
+      midRun: options.midRun
+    })
+    if (!toSummarize.length) throw new Error('当前对话内容较少，暂无需压缩')
+    // 溢出应急压缩时，beforeTokens 已超服务端真实窗口，必须把摘要输入强压至其一半以内防止二次超限。
+    const maxInputTokens = options.overflow
+      ? Math.max(
+          4096,
+          Math.min(Math.floor(beforeTokens * 0.5), Math.floor(options.maxTokens * 0.5), 48_000)
+        )
+      : Math.min(Math.max(4096, Math.floor(options.maxTokens * 0.65)), 120_000)
+    const prompt = formatContextForCompaction(toSummarize, maxInputTokens)
+    // 使用 'default' 而非 'off'：所有模型目录均接受 'default'，且 Pi Adapter 在 'default' 下默认不开启思考预算。
+    const result = await (this.deps.invoke ?? runPi)({
+      config: { ...config, reasoning: 'default', maxContextTokens: options.maxTokens },
+      systemPrompt: COMPACT_SYSTEM_PROMPT,
+      prompt,
+      history: [],
+      tools: [],
+      signal: options.signal,
+      maxTurns: 1,
+      maxToolCalls: 0
+    })
+    const summary = redactSecrets(result.text).trim()
+    if (!summary) throw new Error('未能生成有效的会话摘要')
+    const nextContext = buildCompactedContext(summary, recent, options.midRun, config.apiKey)
+    const afterTokens = estimateContextTokens(nextContext) + BASE_CONTEXT_OVERHEAD_TOKENS
+    return { summary, nextContext, beforeTokens, afterTokens }
+  }
+
+  async compact(conversationId: string): Promise<void> {
+    if (this.active) throw new Error('请先等待当前任务完成，或停止后再压缩会话')
+    if (typeof conversationId !== 'string' || !conversationId) throw new Error('找不到该对话')
+    const config = this.deps.config()
+    if (!config.enabled) throw new Error('请在设置中启用 AI 助手')
+    const thread = this.conversations.find((c) => c.id === conversationId)
+    if (!thread) throw new Error('找不到该对话')
+    const source = [...this.rawContext(thread)]
+    if (source.length < 2) throw new Error('当前对话内容较少，暂无需压缩')
+    const lastMeaningful = [...thread.entries]
+      .reverse()
+      .find((entry) => entry.kind !== 'message' || entry.role !== 'notice')
+    if (lastMeaningful?.kind === 'message' && lastMeaningful.role === 'compact') {
+      throw new Error('当前会话刚刚完成压缩，暂无新内容需要压缩')
+    }
+
+    const maxTokens = this.maxContextTokens(config)
+    const beforeTokens = this.computeContextUsage(thread, config).usedTokens
+    const task: ActiveRun = {
+      view: {
+        id: randomUUID(),
+        conversationId: thread.id,
+        mode: config.mode,
+        phase: 'thinking',
+        compacting: true,
+        activity: '正在压缩会话上下文'
+      },
+      thread,
+      request: { conversationId: thread.id, text: '' },
+      webOnly: false,
+      webContext: false,
+      modelPrompt: '',
+      stop: new AbortController(),
+      toolCallCount: 0,
+      maxToolCalls: 0,
+      thoughts: new Map(),
+      confirmCommands: [],
+      readOnlyCommands: [],
+      textLength: 0
+    }
+    this.active = task
+    this.publish()
+    try {
+      const { summary, nextContext, afterTokens } = await this.summarizeContext(source, config, {
+        maxTokens,
+        midRun: false,
+        signal: task.stop.signal,
+        beforeTokens
+      })
+      if (task.stop.signal.aborted || this.active !== task) return
+      this.contexts.set(thread.id, nextContext)
+      this.usageByThread.delete(thread.id)
+      thread.entries.push(
+        makeMessage('compact', summary, undefined, {
+          beforeTokens,
+          afterTokens,
+          automatic: false
+        })
+      )
+      thread.updatedAt = Date.now()
+      this.persist(thread, maxTokens)
+    } catch (error) {
+      if (task.stop.signal.aborted) return
+      throw error instanceof PiError ? error : new Error('压缩会话失败，请稍后重试')
+    } finally {
+      if (this.active === task) {
+        this.active = undefined
+        this.publish()
+      }
+    }
   }
 
   private async run(
     task: ActiveRun,
     config: AiConfig & { apiKey?: string },
-    prior: AiContextMessage[]
+    rawPrior: AiContextMessage[],
+    userMessageId: string
   ): Promise<void> {
     const { view, thread, stop, request, thoughts } = task
     const maxTokens = this.maxContextTokens(config)
+    const maxCalls = task.maxToolCalls
     let contextUpdated = false
+    let autoCompactedInRun = false
+    let lastTurnInputTokens: number | undefined
+    let activePrior = rawPrior
     // 展示用的摘要不占用正文预算，也不能因为摘要过长而中断工具调用。
     let remainingThoughtChars = MAX_RESPONSE
     let turnStart = {
       entries: thread.entries.length,
       textLength: task.textLength,
       remainingThoughtChars
+    }
+    const insertCompactEntry = (entry: AiMessage, beforeUserMessage: boolean): void => {
+      if (beforeUserMessage) {
+        const idx = thread.entries.findIndex(
+          (item) => item.kind === 'message' && item.id === userMessageId
+        )
+        if (idx >= 0) {
+          thread.entries.splice(idx, 0, entry)
+          return
+        }
+      }
+      thread.entries.push(entry)
     }
     const scopeHint = request.tabId
       ? `\n\n指定目标：用户已通过 @ 显式指定终端 tabId=${request.tabId}，请直接围绕该终端操作。`
@@ -634,6 +868,52 @@ export class AiRunService {
           '- 用户附带本地文件要求上传时，直接调用 `sftp.upload` 传入 `attachmentId` 与 `remotePath`（注意字段名是 `remotePath`，不是 `path`）。'
 
     try {
+      // 发新消息前检测：若已有上下文加上本轮输入已达 95%，先自动语义压缩历史再发请求。
+      if (rawPrior.length >= 2) {
+        const beforeUsage = this.computeContextUsage(thread, config).usedTokens
+        const incomingTokens =
+          estimateTokens(task.modelPrompt) + (request.images?.length ?? 0) * 1600
+        if ((beforeUsage + incomingTokens) / maxTokens >= AUTO_COMPACT_RATIO) {
+          autoCompactedInRun = true
+          view.compacting = true
+          view.activity = '上下文接近上限，正在自动压缩会话'
+          this.publish()
+          try {
+            const { summary, nextContext, afterTokens } = await this.summarizeContext(
+              rawPrior,
+              config,
+              {
+                maxTokens,
+                midRun: false,
+                signal: stop.signal,
+                beforeTokens: beforeUsage
+              }
+            )
+            if (!stop.signal.aborted && this.active === task) {
+              activePrior = nextContext
+              this.contexts.set(thread.id, nextContext)
+              this.usageByThread.delete(thread.id)
+              insertCompactEntry(
+                makeMessage('compact', summary, undefined, {
+                  beforeTokens: beforeUsage,
+                  afterTokens,
+                  automatic: true
+                }),
+                true
+              )
+              this.persist(thread, maxTokens)
+            }
+          } catch (compactError) {
+            if (stop.signal.aborted) throw compactError
+            console.warn('[AI] auto-compact before turn failed, falling back to fit:', compactError)
+          } finally {
+            view.compacting = undefined
+            view.activity = undefined
+            if (this.active === task && !stop.signal.aborted) this.publish()
+          }
+        }
+      }
+      const historyForRun = this.fitHistory(activePrior, maxTokens)
       const result = await (this.deps.invoke ?? runPi)({
         config,
         systemPrompt:
@@ -644,15 +924,75 @@ export class AiRunService {
           (task.web
             ? WEB_POLICY
             : '\n\n未启用联网工具。不能假装已访问网页或用终端代替联网阅读；如需阅读网址，请用户在 AI 设置中启用联网。'),
-        history: prior,
+        history: historyForRun,
         prompt: task.modelPrompt,
         images: request.images,
         signal: stop.signal,
-        maxTurns: MAX_TURNS,
-        maxToolCalls: MAX_CALLS,
+        maxTurns: Math.max(maxCalls + 4, 10),
+        maxToolCalls: maxCalls,
         tools: this.deps.tools
           .tools(view.mode, (name, args) => this.execute(task, name, args), task.readOnlyCommands)
           .filter(({ name }) => toolEnabled(task, name)),
+        onUsage: ({ inputTokens }) => {
+          if (this.active !== task || stop.signal.aborted) return
+          lastTurnInputTokens = inputTokens
+          const currentCtx = this.contexts.get(thread.id)
+          this.usageByThread.set(thread.id, {
+            inputTokens,
+            messageCount: currentCtx?.length ?? 0
+          })
+          this.publish(true)
+        },
+        onCompactNeeded: async (snapshot, reason, modelWindow) => {
+          if (autoCompactedInRun || stop.signal.aborted || this.active !== task) return undefined
+          autoCompactedInRun = true
+          const effectiveLimit = Math.min(maxTokens, modelWindow)
+          const beforeTokens = Math.max(
+            estimateContextTokens(snapshot) + BASE_CONTEXT_OVERHEAD_TOKENS,
+            this.usageByThread.get(thread.id)?.inputTokens ?? 0
+          )
+          view.compacting = true
+          view.activity =
+            reason === 'overflow'
+              ? '上下文超出模型上限，正在自动压缩并重试'
+              : '上下文接近上限，正在自动压缩会话'
+          this.publish()
+          try {
+            const { summary, nextContext, afterTokens } = await this.summarizeContext(
+              snapshot,
+              config,
+              {
+                maxTokens: effectiveLimit,
+                midRun: true,
+                overflow: reason === 'overflow',
+                signal: stop.signal,
+                beforeTokens
+              }
+            )
+            if (stop.signal.aborted || this.active !== task) return undefined
+            lastTurnInputTokens = undefined
+            this.contexts.set(thread.id, nextContext)
+            this.usageByThread.delete(thread.id)
+            insertCompactEntry(
+              makeMessage('compact', summary, undefined, {
+                beforeTokens,
+                afterTokens,
+                automatic: true
+              }),
+              false
+            )
+            this.persist(thread, effectiveLimit)
+            return nextContext
+          } catch (compactError) {
+            if (stop.signal.aborted) throw compactError
+            console.warn('[AI] mid-run auto-compact failed:', compactError)
+            return undefined
+          } finally {
+            view.compacting = undefined
+            view.activity = undefined
+            if (this.active === task && !stop.signal.aborted) this.publish()
+          }
+        },
         beforeTurn: async () => {
           await this.checkpoint(task)
           // Pi 的 contentIndex 只在单次模型请求内唯一。
@@ -684,6 +1024,13 @@ export class AiRunService {
         onContextUpdate: (messages) => {
           contextUpdated = true
           this.contexts.set(thread.id, messages)
+          if (lastTurnInputTokens !== undefined) {
+            this.usageByThread.set(thread.id, {
+              inputTokens: lastTurnInputTokens,
+              messageCount: messages.length
+            })
+            lastTurnInputTokens = undefined
+          }
         },
         onThinking: (update) => {
           if (this.active !== task || stop.signal.aborted) return
@@ -736,6 +1083,13 @@ export class AiRunService {
       if (result.contextMessages) {
         contextUpdated = true
         this.contexts.set(thread.id, result.contextMessages)
+        if (lastTurnInputTokens !== undefined) {
+          this.usageByThread.set(thread.id, {
+            inputTokens: lastTurnInputTokens,
+            messageCount: result.contextMessages.length
+          })
+          lastTurnInputTokens = undefined
+        }
       } else if (!contextUpdated && !stop.signal.aborted) {
         const userText =
           task.modelPrompt +
@@ -743,7 +1097,7 @@ export class AiRunService {
             ? `\n[此消息附有 ${request.images.length} 张图片，历史中未保留原图]`
             : '')
         const fallbackNext: AiContextMessage[] = [
-          ...prior,
+          ...historyForRun,
           { role: 'user', text: userText, timestamp: Date.now() },
           ...(result.text
             ? [{ role: 'assistant' as const, text: result.text, timestamp: Date.now() }]
@@ -867,7 +1221,7 @@ export class AiRunService {
 
   private async execute(task: ActiveRun, tool: string, args: Args): Promise<string> {
     await this.checkpoint(task)
-    if (task.toolCallCount >= MAX_CALLS) {
+    if (task.toolCallCount >= task.maxToolCalls) {
       return JSON.stringify(
         fail('本次任务已达到工具调用次数上限，请汇总当前结果回复用户。', 'LIMIT')
       )
@@ -1141,7 +1495,7 @@ export class AiRunService {
         return
       }
       if (!sent) throw new Error('当前命令已变化或未能发送 Ctrl+C')
-    } else if (command === 'pause' && !task.answer) {
+    } else if (command === 'pause' && !task.answer && !task.view.compacting) {
       task.view.phase = 'paused'
       if (task.view.terminalInput) task.view.terminalInput.inputId = undefined
     } else if (command === 'resume' && task.view.phase === 'paused') {
@@ -1160,6 +1514,7 @@ export class AiRunService {
     if (this.active?.thread.id === id) throw new Error('请先停止当前任务')
     this.conversations = this.conversations.filter((c) => c.id !== id)
     this.contexts.delete(id)
+    this.usageByThread.delete(id)
     this.attachments.delete(id)
     try {
       this.deps.deleteConversation?.(id)
@@ -1173,6 +1528,7 @@ export class AiRunService {
     if (this.active) throw new Error('请先停止当前任务')
     this.conversations = []
     this.contexts.clear()
+    this.usageByThread.clear()
     this.attachments.clear()
     try {
       this.deps.clearConversations?.()
@@ -1199,6 +1555,7 @@ export class AiRunService {
       task.thread.updatedAt = Date.now()
       this.persist(task.thread)
     }
+    this.usageByThread.clear()
     this.attachments.clear()
     this.publish()
   }

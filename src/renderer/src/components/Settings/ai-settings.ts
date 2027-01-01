@@ -8,10 +8,13 @@ import type {
 import { aiEndpoint, sameApiKeyScope } from '../../../../shared/ai-protocol'
 import {
   isMaxContextTokens,
+  isMaxToolCalls,
   isStreamRetryCount,
   MAX_MAX_CONTEXT_TOKENS,
+  MAX_MAX_TOOL_CALLS,
   MAX_STREAM_RETRIES,
-  MIN_MAX_CONTEXT_TOKENS
+  MIN_MAX_CONTEXT_TOKENS,
+  MIN_MAX_TOOL_CALLS
 } from '../../../../shared/ai'
 import {
   isValidConfirmCommand,
@@ -40,6 +43,7 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
     readOnlyCommands,
     streamRetries,
     maxContextTokens,
+    maxToolCalls,
     webEnabled,
     webSearchEngine,
     allowInsecureHttp,
@@ -59,6 +63,7 @@ export function startAiDraft(saved: AiConfigView): AiDraft {
       readOnlyCommands: [...readOnlyCommands],
       streamRetries,
       maxContextTokens,
+      maxToolCalls,
       webEnabled,
       webSearchEngine,
       allowInsecureHttp,
@@ -112,6 +117,7 @@ export function aiChanged({ saved, value }: AiDraft): boolean {
     'mode',
     'streamRetries',
     'maxContextTokens',
+    'maxToolCalls',
     'webEnabled',
     'webSearchEngine',
     'auth',
@@ -182,6 +188,8 @@ export function aiIssue(draft: AiDraft, purpose: 'save' | 'test' | 'list'): stri
     return `自动重试次数应为 0 到 ${MAX_STREAM_RETRIES} 之间的整数`
   if (!isMaxContextTokens(change.maxContextTokens))
     return `最大上下文应为 ${MIN_MAX_CONTEXT_TOKENS.toLocaleString()} 到 ${MAX_MAX_CONTEXT_TOKENS.toLocaleString()} 之间的整数`
+  if (!isMaxToolCalls(change.maxToolCalls))
+    return `最大工具调用次数应为 ${MIN_MAX_TOOL_CALLS} 到 ${MAX_MAX_TOOL_CALLS} 之间的整数`
   if (!normalizeReadOnlyCommands(change.readOnlyCommands)) return '请选择支持的只读命令'
   if (
     draft.value.confirmCommands.length > MAX_CONFIRM_COMMANDS ||

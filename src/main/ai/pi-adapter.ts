@@ -8,6 +8,7 @@ import type {
   Model
 } from '@earendil-works/pi-ai'
 import {
+  AUTO_COMPACT_RATIO,
   DEFAULT_MAX_CONTEXT_TOKENS,
   DEFAULT_STREAM_RETRIES,
   isMaxContextTokens,
@@ -16,6 +17,8 @@ import {
 } from '../../shared/ai'
 import { aiEndpoint, DEFAULT_PROTOCOL, type AiProtocol } from '../../shared/ai-protocol'
 import {
+  estimatePiMessagesTokens,
+  estimateTokens,
   extractContextFromPiMessages,
   fitPiMessages,
   sanitizeContextMessages,
@@ -65,6 +68,12 @@ interface PiRunOptions {
   onText?: (delta: string) => void
   onThinking?: (update: ThinkingUpdate) => void
   onContextUpdate?: (messages: AiContextMessage[]) => void
+  onUsage?: (usage: { inputTokens: number; contextWindow: number }) => void
+  onCompactNeeded?: (
+    messages: AiContextMessage[],
+    reason: 'threshold' | 'overflow',
+    contextWindow: number
+  ) => Promise<AiContextMessage[] | undefined>
   onRetry?: (attempt: number, limit: number) => void
   beforeTurn?: (signal: AbortSignal) => Promise<void>
   signal?: AbortSignal
@@ -352,9 +361,13 @@ async function makeModel(config: PiConfig, withImages: boolean): Promise<Model<A
   const limits = getModelLimits(api, id)
   if (withImages && known?.supportsImages === false) throw new PiError('VISION')
   if (known && !known.levels.includes(level)) throw new PiError('REASONING')
-  const contextWindow = isMaxContextTokens(config.maxContextTokens)
+  const configured = isMaxContextTokens(config.maxContextTokens)
     ? config.maxContextTokens
-    : (limits?.contextWindow ?? DEFAULT_MAX_CONTEXT_TOKENS)
+    : DEFAULT_MAX_CONTEXT_TOKENS
+  // 方案 A：若内置模型目录已登记真实窗口，自动取「设置上限」与「模型窗口」的较小值，避免设成 1M 时静默撞窗。
+  const contextWindow = limits?.contextWindow
+    ? Math.min(configured, limits.contextWindow)
+    : configured
   return {
     id,
     name: id,
@@ -635,8 +648,22 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
   let consecutiveToolErrors = 0
   let callIdSeq = 0
   let failure: PiError | undefined
+  let compactedInRun = false
   const seenIds = new Set<string>()
   const toolNames = tools.map((t) => t.name)
+  const toolSchemaTokens = tools.length
+    ? estimateTokens(
+        JSON.stringify(
+          tools.map((t) => ({
+            name: t.name,
+            description: t.description,
+            parameters: t.parameters
+          }))
+        )
+      )
+    : 0
+  const toPiMessages = (entries: AiContextMessage[]): Message[] =>
+    transcript({ ...options, history: entries }, model)
   const agentTools: AgentTool[] = tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
@@ -686,18 +713,43 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
     missingToolError: (toolCall) =>
       `未找到名为 "${toolCall.name}" 的工具。当前可用工具仅包括：${toolNames.join(', ') || '无'}。请使用正确的工具名并传 action 参数重试（例如终端操作请调 tool="terminal"）。`,
     transformContext: async (messages) => {
+      const typed = messages as Message[]
+      const estimatedTotal = estimatePiMessagesTokens(typed) + toolSchemaTokens
+      if (
+        !compactedInRun &&
+        options.onCompactNeeded &&
+        model.contextWindow > 0 &&
+        estimatedTotal / model.contextWindow >= AUTO_COMPACT_RATIO
+      ) {
+        const snapshot = extractContextFromPiMessages(typed, config.apiKey)
+        if (snapshot.length >= 2) {
+          compactedInRun = true
+          const compacted = await options.onCompactNeeded(
+            snapshot,
+            'threshold',
+            model.contextWindow
+          )
+          if (compacted?.length) {
+            const systems = typed.filter((m) => m.role === 'system')
+            const rebuilt = [...systems, ...toPiMessages(compacted)]
+            agent.state.messages = rebuilt
+            return fitPiMessages(rebuilt, model.contextWindow)
+          }
+        }
+      }
       const outputReserve = Math.min(
         model.maxTokens,
         Math.max(2048, Math.floor(model.contextWindow * 0.2))
       )
       const budget = Math.max(2048, model.contextWindow - outputReserve)
-      return fitPiMessages(messages as Message[], budget)
+      return fitPiMessages(typed, budget)
     },
     streamFn: async (current, context, opts) => {
       if (++turns > maxTurns) throw (failure = new PiError('LIMIT'))
       const signal = opts?.signal ?? new AbortController().signal
+      let activeContext = context
       const start: StartStream = (requestSignal, send) =>
-        models.streamSimple(current, context, {
+        models.streamSimple(current, activeContext, {
           ...opts,
           signal: requestSignal,
           maxRetries: 0,
@@ -719,6 +771,12 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
         signal.throwIfAborted()
         try {
           const done = await readAttempt({ ...options, config }, model, signal, start)
+          const usage = done.message.usage
+          const inputTokens =
+            (usage?.input ?? 0) + (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0)
+          if (inputTokens > 0) {
+            options.onUsage?.({ inputTokens, contextWindow: model.contextWindow })
+          }
           // 部分兼容网关跨轮复用 call_0 / call_1 等重复 ID 或省略 ID，在此统一归一化为本次运行唯一 ID。
           for (const block of done.message.content) {
             if (block.type !== 'toolCall') continue
@@ -737,6 +795,28 @@ export async function runPi(options: PiRunOptions): Promise<PiRunResult> {
         } catch (error) {
           if (signal.aborted || options.signal?.aborted) throw new PiError('ABORTED')
           const issue = error instanceof PiError ? error : new PiError('RESPONSE')
+          // 若仍撞到模型真实窗口上限，自动触发一次应急压缩并立即重试本轮。
+          if (issue.code === 'CONTEXT_LIMIT' && !compactedInRun && options.onCompactNeeded) {
+            const snapshot = extractContextFromPiMessages(
+              agent.state.messages as Message[],
+              config.apiKey
+            )
+            if (snapshot.length >= 2) {
+              compactedInRun = true
+              const compacted = await options.onCompactNeeded(
+                snapshot,
+                'overflow',
+                model.contextWindow
+              )
+              if (compacted?.length) {
+                const systems = activeContext.messages.filter((m) => m.role === 'system')
+                const rebuilt = [...systems, ...toPiMessages(compacted)]
+                agent.state.messages = rebuilt
+                activeContext = { ...activeContext, messages: rebuilt }
+                continue
+              }
+            }
+          }
           if (
             !['NETWORK', 'INTERRUPTED', 'TIMEOUT', 'RATE_LIMIT', 'EMPTY_RESPONSE'].includes(
               issue.code

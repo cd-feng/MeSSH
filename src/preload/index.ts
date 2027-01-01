@@ -60,6 +60,7 @@ const ai: AiApi = {
   onConfigChanged: (cb) => subscribe('ai:configChanged', cb),
   getState: () => ipcRenderer.invoke('ai:getState'),
   start: (input) => ipcRenderer.invoke('ai:start', input),
+  compact: (conversationId) => ipcRenderer.invoke('ai:compact', conversationId),
   control: (id, command, target) => ipcRenderer.invoke('ai:control', id, command, target),
   decide: (input) => ipcRenderer.invoke('ai:decide', input),
   forget: (id) => ipcRenderer.invoke('ai:forget', id),

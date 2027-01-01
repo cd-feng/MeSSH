@@ -356,3 +356,171 @@ test('AiRunService 完整持久化思考内容、工具源输出与跨轮模型�
   const serialized = serializeContextMessages(parsedCtx, 1_000_000)
   assert.ok(parseContextMessages(serialized).length === 4)
 })
+
+test('最大工具调用次数默认 100，可校验、持久化并在运行时生效', (t) => {
+  const home = temporaryHome(t)
+  const saved = withStore(home, (store) => {
+    const initial = startAiDraft(store.config())
+    assert.equal(initial.value.maxToolCalls, 100)
+    assert.equal(aiChanged(initial), false)
+    assert.equal(aiIssue(initial, 'save'), undefined)
+
+    const tooLow = editAiDraft(initial, { maxToolCalls: 0 })
+    assert.match(aiIssue(tooLow, 'save'), /最大工具调用次数/)
+    const tooHigh = editAiDraft(initial, { maxToolCalls: 999 })
+    assert.match(aiIssue(tooHigh, 'save'), /最大工具调用次数/)
+
+    const updated = editAiDraft(initial, { maxToolCalls: 180 })
+    assert.equal(aiChanged(updated), true)
+    assert.equal(aiIssue(updated, 'save'), undefined)
+    return store.save(aiChange(updated))
+  })
+  assert.equal(saved.maxToolCalls, 180)
+
+  withStore(home, (store) => {
+    assert.equal(store.config().maxToolCalls, 180)
+    assert.equal(store.resolve().maxToolCalls, 180)
+    const legacy = aiChange(startAiDraft(store.config()))
+    delete legacy.maxToolCalls
+    const afterLegacy = store.save(legacy)
+    assert.equal(afterLegacy.maxToolCalls, 180)
+    assert.throws(() => store.save({ ...afterLegacy, maxToolCalls: 0 }), /最大工具调用次数无效/)
+  })
+})
+
+test('方案 A 有效窗口、手动压缩与 95% 自动压缩完整闭环', async (t) => {
+  const home = temporaryHome(t)
+  const db = openStoreDatabase(home)
+  t.after(() => db.close())
+  const store = new AiStore(db, {
+    encrypt: () => assert.fail('不应写入密钥'),
+    decrypt: () => assert.fail('不应读取密钥')
+  })
+
+  const invoked = []
+  const baseConfig = () => ({
+    enabled: true,
+    protocol: 'openai-responses',
+    baseUrl: 'https://model.example/v1',
+    model: 'gpt-4o',
+    reasoning: 'high',
+    mode: 'full',
+    confirmCommands: [],
+    readOnlyCommands: [],
+    streamRetries: 0,
+    maxContextTokens: 1_000_000,
+    maxToolCalls: 150,
+    webEnabled: false,
+    webSearchEngine: 'bing',
+    auth: 'none',
+    allowInsecureHttp: false
+  })
+
+  const service = new AiRunService({
+    config: baseConfig,
+    // 方案 A：虽然设置里是 1M，但模拟模型真实窗口只有 10000，应按 min(1M, 10000) = 10000 计算。
+    modelWindow: () => 10_000,
+    terminals: {
+      claimTerminal: () => true,
+      releaseTerminal: () => {},
+      interruptTerminal: () => false
+    },
+    tools: new ToolRegistry({}),
+    publish: () => {},
+    ui: async () => [],
+    audit: () => {},
+    loadConversations: () => store.listConversations(),
+    loadConversationContexts: () => store.listConversationContexts(),
+    saveConversation: (conv, ctx) => store.saveConversation(conv, ctx),
+    deleteConversation: (id) => store.deleteConversation(id),
+    clearConversations: () => store.clearConversations(),
+    invoke: async (options) => {
+      invoked.push({
+        isCompact: options.tools?.length === 0 && options.maxToolCalls === 0,
+        reasoning: options.config.reasoning,
+        maxToolCalls: options.maxToolCalls,
+        maxTurns: options.maxTurns,
+        historyLen: options.history?.length ?? 0,
+        prompt: options.prompt
+      })
+      if (options.tools?.length === 0 && options.maxToolCalls === 0) {
+        return {
+          text: '- 目标主机：prod-01\n- 已确认目录：/opt/app\n- 待办：重启 nginx',
+          turns: 1,
+          toolCalls: 0
+        }
+      }
+      const reply = '排查完成：' + '详细日志输出内容。'.repeat(120)
+      options.onText?.(reply)
+      return {
+        text: reply,
+        turns: 1,
+        toolCalls: 0,
+        contextMessages: [
+          ...(options.history ?? []),
+          { role: 'user', text: options.prompt, timestamp: Date.now() },
+          { role: 'assistant', text: reply, timestamp: Date.now() + 1 }
+        ]
+      }
+    }
+  })
+
+  // 第 1 轮对话：验证 maxToolCalls 配置传递与方案 A 有效窗口计算
+  const convId = service.start({ text: '检查 prod-01 上的 /opt/app 配置' })
+  await nextTurn()
+  await nextTurn()
+  assert.equal(invoked.length, 1)
+  assert.equal(invoked[0].maxToolCalls, 150)
+  assert.ok(invoked[0].maxTurns >= 150)
+
+  const stateAfterTurn1 = service.state()
+  const usage1 = stateAfterTurn1.conversations[0].contextUsage
+  assert.equal(usage1.maxTokens, 10_000)
+  assert.equal(usage1.modelWindow, 10_000)
+  assert.ok(usage1.usedTokens > 0 && usage1.ratio > 0)
+
+  // 手动压缩会话：无工具、采用所有模型兼容的 default 推理档位、保留原 UI 记录并插入 compact 折叠项、降低上下文占用
+  await service.compact(convId)
+  assert.equal(invoked.length, 2)
+  assert.equal(invoked[1].isCompact, true)
+  assert.equal(invoked[1].reasoning, 'default')
+  // 刚刚压缩完且无新消息时，拒绝重复压缩
+  await assert.rejects(() => service.compact(convId), /刚刚完成压缩/)
+
+  const stateAfterManualCompact = service.state()
+  const convAfterManual = stateAfterManualCompact.conversations[0]
+  const compactEntry = convAfterManual.entries.find(
+    (e) => e.kind === 'message' && e.role === 'compact'
+  )
+  assert.ok(compactEntry)
+  assert.equal(compactEntry.compact.automatic, false)
+  assert.match(compactEntry.text, /prod-01/)
+  assert.ok(convAfterManual.contextUsage.usedTokens < usage1.usedTokens)
+
+  // 验证 compact 条目持久化到 SQLite 后可正常重载
+  const persisted = store.listConversations()
+  const persistedCompact = persisted[0].entries.find(
+    (e) => e.kind === 'message' && e.role === 'compact'
+  )
+  assert.ok(persistedCompact && persistedCompact.compact?.automatic === false)
+
+  // 触发 95% 自动压缩：发一条较长的新消息使 (当前已用 + 本轮输入) / 10000 >= 0.95
+  service.start({ conversationId: convId, text: '继续分析以下大段日志：' + 'ERROR '.repeat(4500) })
+  await nextTurn()
+  await nextTurn()
+  await nextTurn()
+
+  // 应当先自动触发一次压缩调用（tools=[]），再执行本轮正式问答
+  assert.equal(invoked.length, 4)
+  assert.equal(invoked[2].isCompact, true)
+  assert.equal(invoked[3].isCompact, false)
+  const finalEntries = service.state().conversations[0].entries
+  const autoCompacts = finalEntries.filter(
+    (e) => e.kind === 'message' && e.role === 'compact' && e.compact?.automatic === true
+  )
+  assert.equal(autoCompacts.length, 1)
+  // 自动压缩分割条应插入在本轮新用户消息之前
+  const autoIdx = finalEntries.indexOf(autoCompacts[0])
+  assert.equal(finalEntries[autoIdx + 1]?.kind, 'message')
+  assert.equal(finalEntries[autoIdx + 1]?.role, 'user')
+})

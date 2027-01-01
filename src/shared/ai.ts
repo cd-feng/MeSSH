@@ -27,6 +27,10 @@ export const MAX_STREAM_RETRIES = 20
 export const DEFAULT_MAX_CONTEXT_TOKENS = 1_000_000
 export const MIN_MAX_CONTEXT_TOKENS = 8_192
 export const MAX_MAX_CONTEXT_TOKENS = 10_000_000
+export const DEFAULT_MAX_TOOL_CALLS = 100
+export const MIN_MAX_TOOL_CALLS = 1
+export const MAX_MAX_TOOL_CALLS = 500
+export const AUTO_COMPACT_RATIO = 0.95
 export function isStreamRetryCount(value: unknown): value is number {
   return (
     typeof value === 'number' &&
@@ -43,6 +47,14 @@ export function isMaxContextTokens(value: unknown): value is number {
     value <= MAX_MAX_CONTEXT_TOKENS
   )
 }
+export function isMaxToolCalls(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_MAX_TOOL_CALLS &&
+    value <= MAX_MAX_TOOL_CALLS
+  )
+}
 
 export interface AiConfig {
   enabled: boolean
@@ -55,6 +67,7 @@ export interface AiConfig {
   readOnlyCommands: ReadOnlyCommand[]
   streamRetries: number
   maxContextTokens: number
+  maxToolCalls: number
   webEnabled: boolean
   webSearchEngine: 'bing' | 'duckduckgo'
   auth: 'none' | 'key'
@@ -84,6 +97,7 @@ export const DEFAULT_AI_CONFIG: AiConfigView = {
   readOnlyCommands: [...DEFAULT_AI_READ_ONLY_COMMANDS],
   streamRetries: DEFAULT_STREAM_RETRIES,
   maxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
+  maxToolCalls: DEFAULT_MAX_TOOL_CALLS,
   webEnabled: false,
   webSearchEngine: 'bing',
   allowInsecureHttp: false,
@@ -121,6 +135,7 @@ export interface AiQuickPatch {
 export interface AiModelCapabilities {
   levels: AiReasoning[]
   supportsImages: boolean
+  contextWindow?: number
 }
 
 interface AiSettingsAPI {
@@ -172,13 +187,30 @@ export interface AiImageInput {
   data: string
 }
 
+export interface AiCompactMeta {
+  beforeTokens: number
+  afterTokens: number
+  automatic: boolean
+}
+
+export interface AiContextUsage {
+  usedTokens: number
+  maxTokens: number
+  /** 0..1 区间外的超限值保留实际比例，便于界面展示与 95% 自动压缩判定。 */
+  ratio: number
+  estimated: boolean
+  /** 若当前模型在内置目录中有明确窗口，附带其真实窗口便于提示。 */
+  modelWindow?: number
+}
+
 export interface AiMessage {
   kind: 'message'
   id: string
-  role: 'user' | 'assistant' | 'notice' | 'thinking'
+  role: 'user' | 'assistant' | 'notice' | 'thinking' | 'compact'
   text: string
   attachments?: AiAttachmentView[]
   imageCount?: number
+  compact?: AiCompactMeta
   at: number
 }
 
@@ -196,6 +228,8 @@ export interface AiConversation {
   title: string
   entries: Array<AiMessage | AiStep>
   updatedAt: number
+  /** 运行时根据当前模型有效窗口计算的轻量上下文占用快照，不持久化到对话记录。 */
+  contextUsage?: AiContextUsage
 }
 
 export interface AiApproval {
@@ -235,6 +269,8 @@ export interface AiRun {
   terminalInput?: { sessionId: string; stage: TerminalInputStage; inputId?: string }
   target?: string
   approval?: AiApproval
+  /** 标记当前正在执行会话上下文压缩。 */
+  compacting?: boolean
   activity?: string
   tabId?: string
 }
@@ -330,6 +366,7 @@ export interface AiApi extends AiSettingsAPI {
   selectFiles: () => Promise<AiSelectedFile[]>
   getState: () => Promise<AiState>
   start: (input: AiPrompt) => Promise<string>
+  compact: (conversationId: string) => Promise<void>
   control: (runId: string, command: AiControl, target?: AiTerminalControl) => Promise<void>
   decide: (input: AiDecision) => Promise<void>
   forget: (id: string) => Promise<void>

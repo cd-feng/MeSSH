@@ -53,7 +53,8 @@ export function getModelCapabilities(
   const model = catalog[key]
   if (model.api !== protocol) return
   const supportsImages = model.input.includes('image')
-  if (!model.reasoning) return { levels: ['default'], supportsImages }
+  if (!model.reasoning)
+    return { levels: ['default'], supportsImages, contextWindow: model.contextWindow }
 
   const map = model.thinkingLevelMap
   const compat = model.compat
@@ -71,7 +72,11 @@ export function getModelCapabilities(
     if (level === 'xhigh' || level === 'max') return typeof value === 'string'
     return value !== null
   })
-  const result: PiModelCapabilities = { levels, supportsImages }
+  const result: PiModelCapabilities = {
+    levels,
+    supportsImages,
+    contextWindow: model.contextWindow
+  }
   if (map) result.thinkingLevelMap = { ...map }
   if (adaptive) result.compat = { forceAdaptiveThinking: true }
   if (thinkingConfig) result.compat = { thinkingConfig }

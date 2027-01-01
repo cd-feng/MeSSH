@@ -30,6 +30,23 @@ const COMPRESS_THRESHOLD_CHARS = 2400
 const COMPRESS_HEAD_CHARS = 900
 const COMPRESS_TAIL_CHARS = 900
 const MAX_PERSISTED_CONTEXT_BYTES = 12 * 1024 * 1024
+/** 系统提示词与工具声明的估算基线，用于空运行前后计算较贴近实际的上下文占比。 */
+export const BASE_CONTEXT_OVERHEAD_TOKENS = 2_400
+
+export const COMPACT_SYSTEM_PROMPT = `你是会话上下文压缩助手。请将给定的运维对话历史压缩为一份结构清晰、信息高密度的中文续接摘要，供后续 AI 助手无缝继续协作。
+
+要求：
+1. 必须保留：
+   - 用户的核心目标、明确约束与偏好；
+   - 涉及的主机/终端名称、关键目录路径、服务/容器/进程名、已修改的文件或配置；
+   - 已确认的排查结论、关键报错信息与重要指标；
+   - 尚未完成的待办事项与下一步计划。
+2. 必须省略：
+   - 冗长原始日志刷屏、重复尝试的无关输出与寒暄客套。
+3. 严守准确性与安全边界：
+   - 严禁编造对话中未出现过的命令、路径或结论；
+   - 严禁输出、还原或猜测任何密码、私钥、Token 或 API Key。
+4. 直接输出紧凑的 Markdown 要点，总长度控制在 1200 字以内。`
 
 function stripTransientWebLinks(text: string): string {
   return text.replace(TEMP_WEB_LINK_RE, '')
@@ -123,6 +140,16 @@ function estimateContextMessageTokens(msg: AiContextMessage): number {
     }
   }
   return total
+}
+
+export function estimateContextTokens(messages: readonly AiContextMessage[]): number {
+  if (!messages.length) return 0
+  return messages.reduce((sum, msg) => sum + estimateContextMessageTokens(msg), 0)
+}
+
+export function estimatePiMessagesTokens(messages: readonly Message[]): number {
+  if (!messages.length) return 0
+  return messages.reduce((sum, msg) => sum + estimatePiMessageTokens(msg), 0)
 }
 
 function estimatePiMessageTokens(msg: Message): number {
@@ -587,6 +614,99 @@ export function extractContextFromPiMessages(
   return sanitizeContextMessages(extracted, secret)
 }
 
+export function splitContextForCompaction(
+  messages: readonly AiContextMessage[],
+  maxTokens: number,
+  options?: { midRun?: boolean; keepRecentTurns?: number }
+): { toSummarize: AiContextMessage[]; recent: AiContextMessage[] } {
+  const sanitized = sanitizeContextMessages(messages)
+  if (!sanitized.length) return { toSummarize: [], recent: [] }
+  if (options?.midRun) {
+    return { toSummarize: sanitized, recent: [] }
+  }
+  const units = splitContextUnits(sanitized)
+  const userIndices: number[] = []
+  for (let i = 0; i < units.length; i++) {
+    if (units[i].role === 'user') userIndices.push(i)
+  }
+  const keepTurns = options?.keepRecentTurns ?? 1
+  if (keepTurns > 0 && userIndices.length >= keepTurns + 2) {
+    const splitUnitIdx = userIndices[userIndices.length - keepTurns]
+    const toSummarize = units.slice(0, splitUnitIdx).flatMap((unit) => unit.items)
+    const recent = units.slice(splitUnitIdx).flatMap((unit) => unit.items)
+    const recentBudget = Math.max(2048, Math.floor(maxTokens * 0.3))
+    if (toSummarize.length >= 2 && estimateContextTokens(recent) <= recentBudget) {
+      return { toSummarize, recent }
+    }
+  }
+  return { toSummarize: sanitized, recent: [] }
+}
+
+/** 将待压缩上下文格式化为紧凑纯文本，并提前按预算裁剪，确保压缩请求自身绝不超限。 */
+export function formatContextForCompaction(
+  messages: readonly AiContextMessage[],
+  maxInputTokens: number
+): string {
+  const fitted = fitContextMessages(messages, Math.max(4096, maxInputTokens))
+  const lines: string[] = []
+  for (const msg of fitted) {
+    if (msg.role === 'user') {
+      lines.push(`[用户]\n${msg.text}`)
+    } else if (msg.role === 'assistant') {
+      const parts: string[] = []
+      if (msg.text) parts.push(msg.text)
+      if (msg.toolCalls?.length) {
+        for (const call of msg.toolCalls) {
+          parts.push(`调用工具 ${call.name}: ${JSON.stringify(call.arguments).slice(0, 600)}`)
+        }
+      }
+      if (parts.length) lines.push(`[助手]\n${parts.join('\n')}`)
+    } else if (msg.role === 'toolResult') {
+      const body = msg.text.length > 2400 ? compressLongText(msg.text).text : msg.text
+      lines.push(`[工具输出 ${msg.toolName}${msg.isError ? ' (失败)' : ''}]\n${body}`)
+    }
+  }
+  return `请将以下会话历史压缩为精炼的续接摘要：\n\n${lines.join('\n\n')}`
+}
+
+export function buildCompactedContext(
+  summary: string,
+  recent: readonly AiContextMessage[],
+  midRun: boolean,
+  secret?: string
+): AiContextMessage[] {
+  const cleanSummary = cleanContextText(summary, secret).trim()
+  const now = Date.now()
+  if (midRun) {
+    return sanitizeContextMessages(
+      [
+        {
+          role: 'user',
+          text: `[历史会话已自动压缩，以下是此前对话与已执行步骤的精炼摘要，请基于此继续完成当前任务]\n\n${cleanSummary}`,
+          timestamp: now
+        }
+      ],
+      secret
+    )
+  }
+  return sanitizeContextMessages(
+    [
+      {
+        role: 'user',
+        text: `[历史会话已压缩，以下是此前对话的关键摘要，请以此为上下文继续协作]\n\n${cleanSummary}`,
+        timestamp: now
+      },
+      {
+        role: 'assistant',
+        text: '已了解此前会话摘要，请继续。',
+        timestamp: now + 1
+      },
+      ...recent
+    ],
+    secret
+  )
+}
+
 /** 兼容升级前无独立 context 列的旧对话，保留命令和输出摘要，不伪造残缺 toolCall。 */
 export function fallbackContextFromEntries(
   entries: ReadonlyArray<AiMessage | AiStep>,
@@ -619,6 +739,23 @@ export function fallbackContextFromEntries(
       continue
     }
     if (entry.role === 'notice' || entry.role === 'thinking') continue
+    if (entry.role === 'compact') {
+      stepNotes = []
+      result.length = 0
+      result.push(
+        {
+          role: 'user',
+          text: `[历史会话已压缩，以下是此前对话的关键摘要，请以此为上下文继续协作]\n\n${entry.text}`,
+          timestamp: entry.at
+        },
+        {
+          role: 'assistant',
+          text: '已了解此前会话摘要，请继续。',
+          timestamp: entry.at + 1
+        }
+      )
+      continue
+    }
     if (entry.role === 'user') {
       flushStepNotes()
       let text = entry.text
