@@ -343,10 +343,21 @@ function agent({
   }
 }
 
-test('关闭时不声明 web；非网址凭据仍拦截；仅发 URL 时只有联网工具', async () => {
+test('关闭时不声明 web；高危凭据仍拦截并放行常规讨论词；仅发 URL 时只有联网工具', async () => {
   const disabled = agent({ enabled: false })
-  assert.throws(() => disabled.run({ text: 'password=example' }, []), /凭据/)
+  assert.throws(() => disabled.run({ text: 'sk-1234567890abcdef' }, []), /凭据/)
+  assert.throws(() => disabled.run({ text: '-----BEGIN OPENSSH PRIVATE KEY-----' }, []), /凭据/)
+  assert.throws(() => disabled.run({ text: 'ghp_1234567890abcdef' }, []), /凭据/)
+  assert.throws(() => disabled.run({ text: 'AKIAIOSFODNN7EXAMPLE' }, []), /凭据/)
+  assert.throws(
+    () => disabled.run({ text: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature123' }, []),
+    /凭据/
+  )
   assert.equal(disabled.state().conversations.length, 0)
+  assert.deepEqual(
+    (await disabled.run({ text: '帮我检查配置里的 password=example 和 密码：test' }, [])).names,
+    ['terminal', 'sftp']
+  )
   assert.deepEqual((await disabled.run({ text: '查询主机' }, [])).names, ['terminal', 'sftp'])
   assert.deepEqual((await agent().run({ text: `[手册](${guide})` }, [])).names, ['web'])
   const result = await agent().run({ text: guide }, [

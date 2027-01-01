@@ -36,7 +36,13 @@ import {
   type AiContextMessage
 } from './context-manager'
 import { PiError, runPi } from './pi-adapter'
-import { cleanText, isCredentialPath, MAX_SHARED_BYTES, redactSecrets } from './privacy'
+import {
+  cleanText,
+  hasPromptSecret,
+  isCredentialPath,
+  MAX_SHARED_BYTES,
+  redactSecrets
+} from './privacy'
 import { displayUrl, maskPrivateLinks, onlyWebLinks } from './web/links'
 import type { fetchPublic } from './web/network'
 import { WebSession } from './web/session'
@@ -449,8 +455,8 @@ export class AiRunService {
       ? new WebSession(config.webSearchEngine, request.text, this.deps.fetchWeb)
       : undefined
     request.text = maskPrivateLinks(request.text, displayUrl)
-    if (redactSecrets(request.text) !== request.text) {
-      throw new Error('消息中可能含有凭据，请移除后发送')
+    if (hasPromptSecret(request.text)) {
+      throw new Error('消息中含有私钥或密钥凭据，请移除后发送')
     }
 
     const id = request.conversationId ?? randomUUID()
