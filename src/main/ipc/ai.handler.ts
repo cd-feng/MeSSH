@@ -76,6 +76,7 @@ export function registerAiHandlers(
   const runs = new AiRunService({
     terminals: sshService,
     config: () => store.resolveAiConfig(),
+    publicConfig: () => store.getAiConfig(),
     modelWindow: (protocol, model) => {
       const key = modelWindowKey(protocol, model)
       if (!modelWindows.has(key)) warmModelWindow(protocol, model)
@@ -92,6 +93,9 @@ export function registerAiHandlers(
       }
       prompted = approval
       send('ai:state', state)
+    },
+    publishDelta: (delta) => {
+      send('ai:state', delta)
     },
     ui: router.request.bind(router),
     audit: (item) => store.saveAiOperation(item),

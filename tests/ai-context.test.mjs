@@ -524,3 +524,75 @@ test('方案 A 有效窗口、手动压缩与 95% 自动压缩完整闭环', asy
   assert.equal(finalEntries[autoIdx + 1]?.kind, 'message')
   assert.equal(finalEntries[autoIdx + 1]?.role, 'user')
 })
+
+test('流式推送走轻量 entryPatch 增量且不重复触发敏感配置解密', async () => {
+  let resolveConfigCalls = 0
+  let publicConfigCalls = 0
+  const fullPublishes = []
+  const deltas = []
+
+  const cfg = {
+    enabled: true,
+    protocol: 'openai-completions',
+    baseUrl: 'https://model.example/v1',
+    model: 'test-model',
+    reasoning: 'default',
+    mode: 'readonly',
+    confirmCommands: [],
+    readOnlyCommands: [],
+    streamRetries: 0,
+    maxContextTokens: 200_000,
+    maxToolCalls: 100,
+    webEnabled: false,
+    webSearchEngine: 'bing',
+    auth: 'none',
+    allowInsecureHttp: false
+  }
+
+  let releaseTurn
+  const service = new AiRunService({
+    config: () => {
+      resolveConfigCalls++
+      return cfg
+    },
+    publicConfig: () => {
+      publicConfigCalls++
+      return cfg
+    },
+    terminals: {
+      claimTerminal: () => true,
+      releaseTerminal: () => {},
+      interruptTerminal: () => false
+    },
+    tools: new ToolRegistry({}),
+    publish: (state) => fullPublishes.push(state),
+    publishDelta: (delta) => deltas.push(delta),
+    ui: async () => [],
+    audit: () => {},
+    invoke: async (options) => {
+      options.onText?.('第一段输出')
+      options.onText?.('第二段输出')
+      await new Promise((resolve) => {
+        releaseTurn = resolve
+      })
+      return { text: '第一段输出第二段输出', turns: 1, toolCalls: 0 }
+    }
+  })
+
+  service.start({ text: '流式测试' })
+  // start() 仅调用一次 config() 解析，流式 120ms 增量期间绝不再次调用 config() 或 publicConfig()
+  await new Promise((resolve) => setTimeout(resolve, 180))
+  assert.equal(resolveConfigCalls, 1)
+  assert.equal(publicConfigCalls, 0)
+  assert.ok(deltas.length >= 1)
+  assert.equal(deltas[0].kind, 'delta')
+  assert.equal(deltas[0].entryPatch?.entry.kind, 'message')
+  assert.equal(deltas[0].entryPatch?.entry.text, '第一段输出第二段输出')
+  assert.equal(deltas[0].conversation, undefined)
+
+  releaseTurn()
+  await nextTurn()
+  await nextTurn()
+  assert.equal(resolveConfigCalls, 1)
+  assert.ok(fullPublishes.length >= 2)
+})

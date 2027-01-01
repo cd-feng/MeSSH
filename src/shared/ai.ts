@@ -281,6 +281,26 @@ export interface AiState {
   run?: AiRun
 }
 
+/** 流式输出期间的轻量增量事件，避免每百毫秒跨进程全量拷贝 50 条历史会话。 */
+export interface AiStateDelta {
+  seq: number
+  kind: 'delta'
+  conversation?: AiConversation
+  entryPatch?: {
+    conversationId: string
+    entry: AiMessage | AiStep
+    updatedAt: number
+    contextUsage?: AiContextUsage
+  }
+  usagePatch?: {
+    conversationId: string
+    contextUsage: AiContextUsage
+  }
+  run?: AiRun
+}
+
+export type AiStateEvent = AiState | AiStateDelta
+
 export interface AiPromptTabHint {
   id: string
   title: string
@@ -371,5 +391,5 @@ export interface AiApi extends AiSettingsAPI {
   decide: (input: AiDecision) => Promise<void>
   forget: (id: string) => Promise<void>
   forgetAll: () => Promise<void>
-  onState: (callback: (state: AiState) => void) => () => void
+  onState: (callback: (state: AiStateEvent) => void) => () => void
 }

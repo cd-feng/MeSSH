@@ -2,8 +2,12 @@ import { create } from 'zustand'
 import {
   DEFAULT_AI_CONFIG,
   type AiConfigView,
+  type AiConversation,
   type AiImageInput,
-  type AiState
+  type AiMessage,
+  type AiState,
+  type AiStateEvent,
+  type AiStep
 } from '../../../shared/ai'
 
 interface AssistantState {
@@ -20,7 +24,33 @@ interface AssistantState {
   show: (open: boolean) => void
   setHistory: (history: boolean) => void
   select: (thread?: string) => void
-  update: (state: AiState) => void
+  update: (event: AiStateEvent) => boolean
+}
+
+function entryKey(item: AiMessage | AiStep): string {
+  return item.kind === 'step' ? `step:${item.operationId}` : `msg:${item.id}`
+}
+
+function applyEntryPatch(
+  conversations: AiConversation[],
+  patch: NonNullable<Extract<AiStateEvent, { kind: 'delta' }>['entryPatch']>
+): AiConversation[] | null {
+  const index = conversations.findIndex((c) => c.id === patch.conversationId)
+  if (index < 0) return null
+  const target = conversations[index]
+  const key = entryKey(patch.entry)
+  const existingIdx = target.entries.findIndex((item) => entryKey(item) === key)
+  const nextEntries =
+    existingIdx >= 0
+      ? target.entries.map((item, i) => (i === existingIdx ? patch.entry : item))
+      : [...target.entries, patch.entry]
+  const nextConv: AiConversation = {
+    ...target,
+    entries: nextEntries,
+    updatedAt: patch.updatedAt,
+    ...(patch.contextUsage ? { contextUsage: patch.contextUsage } : {})
+  }
+  return conversations.map((c, i) => (i === index ? nextConv : c))
 }
 
 export const useAiStore = create<AssistantState>((set) => ({
@@ -35,26 +65,68 @@ export const useAiStore = create<AssistantState>((set) => ({
   show: (open) => set({ open, history: false }),
   setHistory: (history) => set({ history }),
   select: (thread) => set({ thread, draft: '', draftImages: [], target: undefined }),
-  update: (state) =>
+  update: (event) => {
+    let missingBase = false
     set((old) => {
-      if (state.seq <= old.state.seq) return old
-      const threadStillExists = state.conversations.some((c) => c.id === old.thread)
+      if (event.seq <= old.state.seq) return old
+      let nextState: AiState
+      if ('kind' in event) {
+        // 尚未拿到首份全量快照前不接收增量，避免增量拉高 seq 导致首份 getState() 被丢弃。
+        if (old.state.seq < 0) {
+          missingBase = true
+          return old
+        }
+        let conversations = old.state.conversations
+        if (event.conversation) {
+          const idx = conversations.findIndex((c) => c.id === event.conversation!.id)
+          conversations =
+            idx >= 0
+              ? conversations.map((c, i) => (i === idx ? event.conversation! : c))
+              : [event.conversation, ...conversations]
+        } else if (event.entryPatch) {
+          const patched = applyEntryPatch(conversations, event.entryPatch)
+          if (!patched) {
+            missingBase = true
+            return old
+          }
+          conversations = patched
+        } else if (event.usagePatch) {
+          const idx = conversations.findIndex((c) => c.id === event.usagePatch!.conversationId)
+          if (idx < 0) {
+            missingBase = true
+            return old
+          }
+          conversations = conversations.map((c, i) =>
+            i === idx ? { ...c, contextUsage: event.usagePatch!.contextUsage } : c
+          )
+        }
+        nextState = {
+          seq: event.seq,
+          conversations,
+          run: event.run
+        }
+      } else {
+        nextState = event
+      }
+      const threadStillExists = nextState.conversations.some((c) => c.id === old.thread)
       const newApproval =
-        state.run?.approval && state.run.approval.id !== old.state.run?.approval?.id
-      const newRun = state.run && state.run.id !== old.state.run?.id
+        nextState.run?.approval && nextState.run.approval.id !== old.state.run?.approval?.id
+      const newRun = nextState.run && nextState.run.id !== old.state.run?.id
       const thread =
         newApproval || newRun
-          ? state.run?.conversationId
+          ? nextState.run?.conversationId
           : threadStillExists
             ? old.thread
             : undefined
       return {
-        state,
+        state: nextState,
         open: newApproval ? true : old.open,
         thread,
         draftImages: thread === old.thread ? old.draftImages : []
       }
     })
+    return !missingBase
+  }
 }))
 
 export function listenForAssistant(): () => void {
@@ -79,8 +151,17 @@ export function listenForAssistant(): () => void {
         : {})
     }))
   }
-  const state = (value: AiState): void => {
-    if (active) useAiStore.getState().update(value)
+  const state = (value: AiStateEvent): void => {
+    if (!active) return
+    const applied = useAiStore.getState().update(value)
+    if (!applied) {
+      void api
+        .getState()
+        .then((full) => {
+          if (active) useAiStore.getState().update(full)
+        })
+        .catch(() => {})
+    }
   }
   const clean = [api.onState(state), api.onConfigChanged(config)]
   void api

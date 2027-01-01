@@ -27,7 +27,7 @@ function openTabHints(): AiPromptTabHint[] | undefined {
   }))
 }
 
-/** 发送时优先使用用户通过 @ 明确指定的目标；未指定时透传已打开标签页列表交由 AI 智能选择。 */
+/** 发送时优先使用顶部选择器或 @ 明确指定的目标；未指定时透传已打开标签页列表交由 AI 识别或询问。 */
 export function promptTarget(text: string): {
   tabId?: string
   connectionId?: string
@@ -48,7 +48,9 @@ export function promptTarget(text: string): {
   const key = target.key.slice(target.key.indexOf(':') + 1)
   if (target.key.startsWith('tab:')) {
     const tab = useTerminalStore.getState().tabs.find((t) => t.id === key)
-    if (tab && tab.sessionId === target.binding) return { tabId: key, tabSessionId: tab.sessionId }
+    // 标签页在同一服务器上重连后 connectionId 不变，发送时动态绑定最新的 sessionId 供本轮锁定。
+    if (tab && tab.connectionId === target.binding)
+      return { tabId: key, tabSessionId: tab.sessionId }
   } else {
     const conn = useConnectionStore.getState().connections.find((t) => t.id === key)
     if (conn && identity(conn) === target.binding) return { connectionId: key }

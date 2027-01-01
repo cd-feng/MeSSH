@@ -26,6 +26,7 @@ import {
   type AiPromptTabHint,
   type AiRun,
   type AiState,
+  type AiStateDelta,
   type AiStep,
   type AiTab,
   type AiTerminalControl,
@@ -119,7 +120,8 @@ const SYSTEM_BASE = `你是 MeSSH 桌面 SSH 客户端内置的运维助手，�
 - 若连续等待发现 noNewOutput=true、进度长期停滞、速度过慢或明显卡死，应主动调用 terminal.interrupt 发送 Ctrl+C 中断当前命令，确认回到提示符（atShellPrompt=true）后分析原因并尝试替代方案（如检查网络/切换镜像源/加诊断或超时参数）或向用户说明阻塞点。
 - 每次调用工具时严格按当前 \`action\` 只传该动作声明的字段（切勿混传其他动作的参数，如 \`sftp.upload\` 使用 \`remotePath\` 而非 \`path\`）。若返回 \`INVALID_ARGUMENT\`，按返回中的 \`missingFields\` / \`unexpectedFields\` / \`invalidFields\` 立即纠正后重试，不要误判为接口故障而中止。
 - 若返回 \`CREDENTIAL_BLOCKED\`，说明命令涉及受保护的凭据路径（如 \`.env\` / 私钥）或敏感字样；改用不触碰凭据的方案或说明由用户本机处理，不要当作参数格式错误反复重试。
-- 若工具返回其他 \`failed\` 或 \`denied\`，先阅读返回的 \`summary\` 与 \`errorCode\`，按约束改写或拆分命令后再执行，不要原样重复失败调用。`
+- 若工具返回其他 \`failed\` 或 \`denied\`，先阅读返回的 \`summary\` 与 \`errorCode\`，按约束改写或拆分命令后再执行，不要原样重复失败调用。
+- 若工具返回 \`CONNECTION_CLOSED\`，说明目标终端连接已断开（如执行 \`reboot\`/\`shutdown\`/\`exit\` 或重启 \`sshd\` 属预期断连）；该终端控制权已自动释放，可正常总结说明或继续操作其他未断线的终端，不要把断连当成故障盲目重试。`
 
 const WEB_POLICY = `
 
@@ -133,8 +135,12 @@ const WEB_POLICY = `
 
 interface RunDependencies {
   config: () => AiConfig & { apiKey?: string }
+  /** 仅读取公开配置（不解密系统密钥库），供高频状态计算使用。 */
+  publicConfig?: () => Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
   tools: ToolRegistry
   publish: (state: AiState) => void
+  /** 可选轻量增量通道：流式输出期间仅推送单条变更，避免跨进程拷贝全部历史会话。 */
+  publishDelta?: (delta: AiStateDelta) => void
   ui: (command: AiUiCommand, signal: AbortSignal, timeoutMs?: number) => Promise<unknown>
   audit: (entry: AiAuditEntry) => void
   loadConversations?: () => AiConversation[]
@@ -189,8 +195,6 @@ function stopNotice(reason: unknown): string {
       return '已交还终端控制权，远端命令可能仍在运行'
     case 'interruptAndTakeOver':
       return '已发送 Ctrl+C 并交还终端控制权，远端命令可能仍在运行'
-    case 'disconnected':
-      return '目标终端连接已断开，已停止后续操作'
     default:
       return '已停止当前任务'
   }
@@ -394,10 +398,17 @@ export class AiRunService {
   private active?: ActiveRun
   private conversations: AiConversation[] = []
   private contexts = new Map<string, AiContextMessage[]>()
+  /** 缓存每条会话的上下文估算 Token，仅在上下文真正变更时 O(1) 更新，避免广播时全量扫描。 */
+  private contextTokens = new Map<string, number>()
   private usageByThread = new Map<string, { inputTokens: number; messageCount: number }>()
+  private cachedBudgetConfig?: Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
   private attachments = new Map<string, Map<string, AiAttachmentRecord>>()
   private seq = 0
   private flush?: NodeJS.Timeout
+  private pendingDelta?: {
+    kind: 'run' | 'usage' | 'conversation' | 'entry'
+    entry?: AiMessage | AiStep
+  }
 
   constructor(private readonly deps: RunDependencies) {
     try {
@@ -406,31 +417,56 @@ export class AiRunService {
       const storedContexts = this.deps.loadConversationContexts?.()
       for (const thread of this.conversations) {
         const parsed = parseContextMessages(storedContexts?.get(thread.id))
-        if (parsed) this.contexts.set(thread.id, parsed)
+        if (parsed) this.setContext(thread.id, parsed)
       }
     } catch (error) {
       console.error('[AI] load conversations failed:', error)
       this.conversations = []
       this.contexts.clear()
+      this.contextTokens.clear()
     }
   }
 
-  private safeConfig(): (AiConfig & { apiKey?: string }) | undefined {
+  private setContext(threadId: string, messages: AiContextMessage[]): void {
+    this.contexts.set(threadId, messages)
+    this.contextTokens.set(threadId, estimateContextTokens(messages))
+  }
+
+  private deleteContext(threadId: string): void {
+    this.contexts.delete(threadId)
+    this.contextTokens.delete(threadId)
+    this.usageByThread.delete(threadId)
+  }
+
+  private refreshBudgetConfig():
+    | Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
+    | undefined {
     try {
-      return this.deps.config()
+      const cfg = this.deps.publicConfig ? this.deps.publicConfig() : this.deps.config()
+      this.cachedBudgetConfig = {
+        protocol: cfg.protocol,
+        model: cfg.model,
+        maxContextTokens: cfg.maxContextTokens
+      }
+      return this.cachedBudgetConfig
     } catch {
-      return undefined
+      return this.cachedBudgetConfig
     }
+  }
+
+  private budgetConfig(): Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'> | undefined {
+    return this.cachedBudgetConfig ?? this.refreshBudgetConfig()
   }
 
   private effectiveContextBudget(
     config?: Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
   ): { maxTokens: number; modelWindow?: number } {
-    const configured = config?.maxContextTokens
+    const resolved = config ?? this.budgetConfig()
+    const configured = resolved?.maxContextTokens
     const limit = isMaxContextTokens(configured) ? configured : DEFAULT_MAX_CONTEXT_TOKENS
     const modelWindow =
-      config?.protocol && config?.model
-        ? this.deps.modelWindow?.(config.protocol, config.model)
+      resolved?.protocol && resolved?.model
+        ? this.deps.modelWindow?.(resolved.protocol, resolved.model)
         : undefined
     return {
       maxTokens: modelWindow ? Math.min(limit, modelWindow) : limit,
@@ -453,7 +489,7 @@ export class AiRunService {
     const existing = this.contexts.get(thread.id)
     if (existing !== undefined) return existing
     const fallback = fallbackContextFromEntries(thread.entries, attachmentPromptSuffix)
-    if (fallback.length) this.contexts.set(thread.id, fallback)
+    if (fallback.length) this.setContext(thread.id, fallback)
     return fallback
   }
 
@@ -461,7 +497,7 @@ export class AiRunService {
     thread: AiConversation,
     config?: Pick<AiConfig, 'protocol' | 'model' | 'maxContextTokens'>
   ): AiContextUsage {
-    const { maxTokens, modelWindow } = this.effectiveContextBudget(config ?? this.safeConfig())
+    const { maxTokens, modelWindow } = this.effectiveContextBudget(config)
     const ctx = this.rawContext(thread)
     if (!ctx.length) {
       return {
@@ -472,7 +508,10 @@ export class AiRunService {
         ...(modelWindow ? { modelWindow } : {})
       }
     }
-    const localEstimate = estimateContextTokens(ctx) + BASE_CONTEXT_OVERHEAD_TOKENS
+    const cached = this.contextTokens.get(thread.id)
+    const baseTokens = cached ?? estimateContextTokens(ctx)
+    if (cached === undefined) this.contextTokens.set(thread.id, baseTokens)
+    const localEstimate = baseTokens + BASE_CONTEXT_OVERHEAD_TOKENS
     const reported = this.usageByThread.get(thread.id)
     const hasExact = !!reported && reported.messageCount === ctx.length && reported.inputTokens > 0
     const usedTokens = hasExact ? Math.max(reported.inputTokens, localEstimate) : localEstimate
@@ -491,12 +530,12 @@ export class AiRunService {
     return fitContextMessages(source, historyBudget)
   }
 
-  private persist(thread: AiConversation, maxTokens?: number): void {
+  private persist(thread: AiConversation, maxTokens?: number, includeContext = true): void {
     try {
-      const ctx = this.contexts.get(thread.id)
+      const ctx = includeContext ? this.contexts.get(thread.id) : undefined
       const serialized =
         ctx !== undefined
-          ? serializeContextMessages(ctx, maxTokens ?? this.maxContextTokens(this.safeConfig()))
+          ? serializeContextMessages(ctx, maxTokens ?? this.maxContextTokens())
           : undefined
       this.deps.saveConversation?.(thread, serialized)
     } catch (error) {
@@ -505,7 +544,7 @@ export class AiRunService {
   }
 
   state(): AiState {
-    const cfg = this.safeConfig()
+    const cfg = this.budgetConfig()
     return {
       seq: this.seq,
       conversations: this.conversations.map((thread) => ({
@@ -518,16 +557,129 @@ export class AiRunService {
 
   /** 配置或模型窗口变化后主动重算并广播各会话上下文占比。 */
   refreshState(): void {
+    this.refreshBudgetConfig()
     this.publish()
   }
 
-  private publish(coalesce = false): void {
-    if (coalesce) {
-      this.flush ??= setTimeout(() => this.publish(), 90)
+  private flushDelta(): void {
+    this.flush = undefined
+    const pending = this.pendingDelta
+    this.pendingDelta = undefined
+    if (this.active) flushThoughts(this.active)
+    this.seq++
+    if (!this.deps.publishDelta || !this.active || !pending) {
+      this.deps.publish(this.state())
+      return
+    }
+    const thread = this.active.thread
+    if (pending.kind === 'entry' && pending.entry) {
+      this.deps.publishDelta({
+        seq: this.seq,
+        kind: 'delta',
+        entryPatch: {
+          conversationId: thread.id,
+          entry: { ...pending.entry },
+          updatedAt: thread.updatedAt,
+          contextUsage: this.computeContextUsage(thread)
+        },
+        run: { ...this.active.view }
+      })
+      return
+    }
+    if (pending.kind === 'conversation') {
+      this.deps.publishDelta({
+        seq: this.seq,
+        kind: 'delta',
+        conversation: {
+          ...thread,
+          entries: [...thread.entries],
+          contextUsage: this.computeContextUsage(thread)
+        },
+        run: { ...this.active.view }
+      })
+      return
+    }
+    if (pending.kind === 'usage') {
+      this.deps.publishDelta({
+        seq: this.seq,
+        kind: 'delta',
+        usagePatch: {
+          conversationId: thread.id,
+          contextUsage: this.computeContextUsage(thread)
+        },
+        run: { ...this.active.view }
+      })
+      return
+    }
+    this.deps.publishDelta({
+      seq: this.seq,
+      kind: 'delta',
+      run: { ...this.active.view }
+    })
+  }
+
+  private scheduleDelta(
+    kind: 'run' | 'usage' | 'conversation' | 'entry',
+    entry?: AiMessage | AiStep
+  ): void {
+    const prev = this.pendingDelta
+    if (!prev || prev.kind === 'run' || (prev.kind === 'usage' && kind !== 'run')) {
+      this.pendingDelta = { kind, entry }
+    } else if (kind === 'conversation') {
+      this.pendingDelta = { kind: 'conversation' }
+    } else if (kind === 'entry' && prev.kind === 'entry' && prev.entry !== entry) {
+      this.pendingDelta = { kind: 'conversation' }
+    }
+    this.flush ??= setTimeout(() => this.flushDelta(), 120)
+  }
+
+  private publishEntryNow(entry: AiMessage | AiStep): void {
+    if (!this.deps.publishDelta || !this.active) {
+      this.publish()
       return
     }
     if (this.flush) clearTimeout(this.flush)
     this.flush = undefined
+    const prev = this.pendingDelta
+    this.pendingDelta = undefined
+    flushThoughts(this.active)
+    this.seq++
+    const thread = this.active.thread
+    // 若此前有其他待发送的同会话变动，合并为单会话增量，确保不丢条目。
+    if (prev && (prev.kind === 'conversation' || (prev.kind === 'entry' && prev.entry !== entry))) {
+      this.deps.publishDelta({
+        seq: this.seq,
+        kind: 'delta',
+        conversation: {
+          ...thread,
+          entries: [...thread.entries],
+          contextUsage: this.computeContextUsage(thread)
+        },
+        run: { ...this.active.view }
+      })
+      return
+    }
+    this.deps.publishDelta({
+      seq: this.seq,
+      kind: 'delta',
+      entryPatch: {
+        conversationId: thread.id,
+        entry: { ...entry },
+        updatedAt: thread.updatedAt,
+        contextUsage: this.computeContextUsage(thread)
+      },
+      run: { ...this.active.view }
+    })
+  }
+
+  private publish(coalesce = false): void {
+    if (coalesce) {
+      this.scheduleDelta('run')
+      return
+    }
+    if (this.flush) clearTimeout(this.flush)
+    this.flush = undefined
+    this.pendingDelta = undefined
     if (this.active) flushThoughts(this.active)
     this.seq++
     this.deps.publish(this.state())
@@ -537,6 +689,11 @@ export class AiRunService {
     if (this.active) throw new Error('请先等待当前任务完成，或停止后再发送')
     const request = validatePrompt(input)
     const config = this.deps.config()
+    this.cachedBudgetConfig = {
+      protocol: config.protocol,
+      model: config.model,
+      maxContextTokens: config.maxContextTokens
+    }
     if (!config.enabled) throw new Error('请在设置中启用 AI 助手')
     if (config.apiKey && request.text.includes(config.apiKey)) {
       throw new Error('请先移除消息中的 API Key')
@@ -630,11 +787,10 @@ export class AiRunService {
     }
     for (const key of this.contexts.keys()) {
       if (!this.conversations.some((c) => c.id === key)) {
-        this.contexts.delete(key)
-        this.usageByThread.delete(key)
+        this.deleteContext(key)
       }
     }
-    this.persist(thread, maxTokens)
+    this.persist(thread, maxTokens, false)
 
     const mode = config.mode === 'readonly' ? 'readonly' : (request.mode ?? config.mode)
     const task: ActiveRun = {
@@ -726,6 +882,11 @@ export class AiRunService {
     if (this.active) throw new Error('请先等待当前任务完成，或停止后再压缩会话')
     if (typeof conversationId !== 'string' || !conversationId) throw new Error('找不到该对话')
     const config = this.deps.config()
+    this.cachedBudgetConfig = {
+      protocol: config.protocol,
+      model: config.model,
+      maxContextTokens: config.maxContextTokens
+    }
     if (!config.enabled) throw new Error('请在设置中启用 AI 助手')
     const thread = this.conversations.find((c) => c.id === conversationId)
     if (!thread) throw new Error('找不到该对话')
@@ -772,7 +933,7 @@ export class AiRunService {
         beforeTokens
       })
       if (task.stop.signal.aborted || this.active !== task) return
-      this.contexts.set(thread.id, nextContext)
+      this.setContext(thread.id, nextContext)
       this.usageByThread.delete(thread.id)
       thread.entries.push(
         makeMessage('compact', summary, undefined, {
@@ -827,9 +988,9 @@ export class AiRunService {
       thread.entries.push(entry)
     }
     const scopeHint = request.tabId
-      ? `\n\n指定目标：用户已通过 @ 显式指定终端 tabId=${request.tabId}，请直接围绕该终端操作。`
+      ? `\n\n指定目标：用户已选定目标终端 tabId=${request.tabId}，请直接围绕该终端执行操作，无需再次询问或调用 terminal.select。`
       : request.connectionId
-        ? `\n\n指定目标：用户已通过 @ 显式指定保存会话 connectionId=${request.connectionId}。`
+        ? `\n\n指定目标：用户已选定保存会话 connectionId=${request.connectionId}，如需连接请直接围绕该会话操作。`
         : request.openTabs?.length && !task.webOnly
           ? `\n\n当前已打开的终端标签页（用户未用 @ 强制锁定）：\n` +
             request.openTabs
@@ -891,7 +1052,7 @@ export class AiRunService {
             )
             if (!stop.signal.aborted && this.active === task) {
               activePrior = nextContext
-              this.contexts.set(thread.id, nextContext)
+              this.setContext(thread.id, nextContext)
               this.usageByThread.delete(thread.id)
               insertCompactEntry(
                 makeMessage('compact', summary, undefined, {
@@ -941,7 +1102,7 @@ export class AiRunService {
             inputTokens,
             messageCount: currentCtx?.length ?? 0
           })
-          this.publish(true)
+          this.scheduleDelta('usage')
         },
         onCompactNeeded: async (snapshot, reason, modelWindow) => {
           if (autoCompactedInRun || stop.signal.aborted || this.active !== task) return undefined
@@ -971,7 +1132,7 @@ export class AiRunService {
             )
             if (stop.signal.aborted || this.active !== task) return undefined
             lastTurnInputTokens = undefined
-            this.contexts.set(thread.id, nextContext)
+            this.setContext(thread.id, nextContext)
             this.usageByThread.delete(thread.id)
             insertCompactEntry(
               makeMessage('compact', summary, undefined, {
@@ -1023,7 +1184,7 @@ export class AiRunService {
         },
         onContextUpdate: (messages) => {
           contextUpdated = true
-          this.contexts.set(thread.id, messages)
+          this.setContext(thread.id, messages)
           if (lastTurnInputTokens !== undefined) {
             this.usageByThread.set(thread.id, {
               inputTokens: lastTurnInputTokens,
@@ -1048,6 +1209,7 @@ export class AiRunService {
           remainingThoughtChars = available - text.length
           const entry = previous?.entry ?? makeMessage('thinking', '')
           if (!previous) thread.entries.push(entry)
+          let removedEmpty = false
           if (!done) {
             thoughts.set(update.index, { entry, text, dirty: true })
             view.thinkingId = entry.id
@@ -1055,9 +1217,13 @@ export class AiRunService {
             entry.text = redactSecrets(text).trim()
             thoughts.delete(update.index)
             if (view.thinkingId === entry.id) view.thinkingId = undefined
-            if (!entry.text) thread.entries = thread.entries.filter((item) => item !== entry)
+            if (!entry.text) {
+              thread.entries = thread.entries.filter((item) => item !== entry)
+              removedEmpty = true
+            }
           }
-          this.publish(true)
+          if (removedEmpty) this.scheduleDelta('conversation')
+          else this.scheduleDelta('entry', entry)
         },
         onText: (delta) => {
           if (!delta || this.active !== task || stop.signal.aborted) return
@@ -1074,7 +1240,7 @@ export class AiRunService {
             thread.entries.push(task.buffer)
           }
           task.buffer.text += delta
-          this.publish(true)
+          this.scheduleDelta('entry', task.buffer)
         }
       })
       if (!stop.signal.aborted && !task.buffer && result.text) {
@@ -1082,7 +1248,7 @@ export class AiRunService {
       }
       if (result.contextMessages) {
         contextUpdated = true
-        this.contexts.set(thread.id, result.contextMessages)
+        this.setContext(thread.id, result.contextMessages)
         if (lastTurnInputTokens !== undefined) {
           this.usageByThread.set(thread.id, {
             inputTokens: lastTurnInputTokens,
@@ -1103,7 +1269,7 @@ export class AiRunService {
             ? [{ role: 'assistant' as const, text: result.text, timestamp: Date.now() }]
             : [])
         ]
-        this.contexts.set(thread.id, sanitizeContextMessages(fallbackNext, config.apiKey))
+        this.setContext(thread.id, sanitizeContextMessages(fallbackNext, config.apiKey))
       }
     } catch (error) {
       if (!stop.signal.aborted) {
@@ -1178,7 +1344,9 @@ export class AiRunService {
             this.publish(true)
           },
           onDisconnect: () => {
-            if (this.active === task && !stop.signal.aborted) this.stopTask(task, 'disconnected')
+            // 仅释放断线终端的控制权与输入等待态，不强制中断整个 AI 任务，
+            // 让 reboot/shutdown 等预期断连由工具返回 CONNECTION_CLOSED 交模型继续总结或操作其他终端。
+            this.releaseDisconnectedTerminal(task, tabId, sessionId)
           }
         },
         waiting
@@ -1206,6 +1374,21 @@ export class AiRunService {
       this.publish()
     }
     return sent
+  }
+
+  private releaseDisconnectedTerminal(task: ActiveRun, tabId: string, sessionId: string): void {
+    const { view, stop } = task
+    if (this.active !== task || stop.signal.aborted) return
+    const nextControls = view.terminalControls?.filter((item) => item.sessionId !== sessionId)
+    view.terminalControls = nextControls?.length ? nextControls : undefined
+    if (view.terminalInput?.sessionId === sessionId) view.terminalInput = undefined
+    if (task.terminal === sessionId) task.terminal = undefined
+    if (task.inputTarget?.sessionId === sessionId) task.inputTarget = undefined
+    if (view.tabId === tabId) {
+      view.tabId = view.terminalControls?.at(-1)?.tabId
+      view.target = undefined
+    }
+    this.publish()
   }
 
   private releaseTerminals(task: ActiveRun): void {
@@ -1281,7 +1464,7 @@ export class AiRunService {
     task.thread.entries.push(step)
     task.view.phase = 'working'
     task.view.activity = step.title
-    this.publish()
+    this.publishEntryNow(step)
 
     const signal = task.stop.signal
     const ctx: ActionContext = {
@@ -1310,7 +1493,7 @@ export class AiRunService {
         if (this.active !== task || signal.aborted) return
         step.summary = summary.slice(0, 512)
         if (target) task.view.target = target
-        this.publish(true)
+        this.scheduleDelta('entry', step)
       },
       trackTerminal: (sessionId, tabId, label) => {
         if (this.active !== task || signal.aborted) return
@@ -1391,8 +1574,9 @@ export class AiRunService {
     step.output = tool === 'web' ? undefined : formatStepOutput(result.data)
     task.thread.updatedAt = Date.now()
     saveAudit()
-    this.persist(task.thread)
-    if (this.active === task) this.publish()
+    // 中途步骤仅更新 entries，无需重复对整段 contexts 做脱敏与 JSON 序列化；contexts 在轮次结束/压缩时统一落盘。
+    this.persist(task.thread, undefined, false)
+    if (this.active === task) this.publishEntryNow(step)
 
     // 逐字段过滤，避免把会话名、远端路径或异常信息中的凭据带进模型请求。
     const { status, summary, data, errorCode, exitCode } = result
@@ -1513,8 +1697,7 @@ export class AiRunService {
   forget(id: string): void {
     if (this.active?.thread.id === id) throw new Error('请先停止当前任务')
     this.conversations = this.conversations.filter((c) => c.id !== id)
-    this.contexts.delete(id)
-    this.usageByThread.delete(id)
+    this.deleteContext(id)
     this.attachments.delete(id)
     try {
       this.deps.deleteConversation?.(id)
@@ -1528,6 +1711,7 @@ export class AiRunService {
     if (this.active) throw new Error('请先停止当前任务')
     this.conversations = []
     this.contexts.clear()
+    this.contextTokens.clear()
     this.usageByThread.clear()
     this.attachments.clear()
     try {

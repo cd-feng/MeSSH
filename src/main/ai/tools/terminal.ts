@@ -327,7 +327,10 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
       if (result.errorCode === 'INPUT_EXPIRED')
         return fail('终端已退出输入提示，未自动重试。', result.errorCode)
       if (result.errorCode === 'CONNECTION_CLOSED')
-        return fail('目标连接已断开，操作结果未知。', result.errorCode)
+        return fail(
+          '目标终端连接已断开（若刚执行 reboot/shutdown/exit 或重启 sshd 属预期断连；该终端控制权已释放，后续需重新连接后再检查）。',
+          result.errorCode
+        )
       return fail(
         result.errorCode === 'TERMINAL_BUSY'
           ? '当前终端正忙碌，请稍后再试。'
@@ -424,7 +427,10 @@ export function terminalTool(access: TerminalToolAccess): ToolGroup {
       if (result.errorCode === 'INPUT_EXPIRED')
         return fail('终端已退出输入提示，未自动重试。', result.errorCode)
       if (result.errorCode === 'CONNECTION_CLOSED')
-        return fail('目标连接已断开，操作结果未知。', result.errorCode)
+        return fail(
+          '目标终端连接已断开（若正在执行重启或关机命令属预期断连；该终端控制权已释放，后续需重新连接后再检查）。',
+          result.errorCode
+        )
       return fail('等待终端输出失败。', result.errorCode ?? 'WAIT_FAILED')
     }
     if (result.state === 'taken_over') {

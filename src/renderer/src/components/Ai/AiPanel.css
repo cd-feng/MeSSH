@@ -252,7 +252,6 @@
   font-size: 13px;
 }
 .ai-target-name,
-.ai-target-option > span:last-child,
 .ai-target-running > span:last-of-type,
 .ai-thread-item span:last-child {
   display: block;
@@ -288,9 +287,39 @@
 .ai-target-option {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   font-size: 12px;
   line-height: 24px;
+}
+.ai-target-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-target-option-badge {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--active-bg);
+  color: var(--accent-color);
+  font-size: 10.5px;
+  line-height: 16px;
+  font-weight: 500;
+}
+.ai-target-option-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+.ai-target-option-dot[data-status='connected'] {
+  background: var(--success-color);
+}
+.ai-target-option-dot:is([data-status='connecting'], [data-status='reconnecting']) {
+  background: var(--warning-color);
 }
 .ai-target-popup .ant-select-item-option-active {
   background: var(--hover-bg);

@@ -270,7 +270,7 @@ test('中断并接管只发一次 Ctrl+C，取消和旧回调不会释放新任�
   assert.deepEqual(a.writes, ['pwd\r', '\x03', 'manual\r', 'pwd\r', '可以输入'])
 })
 
-test('发送按键和文本都能首次取得控制权；断线同步释放全部会话，重连不继承', async (t) => {
+test('发送按键和文本都能首次取得控制权；断线仅释放该会话不中断整轮 AI 任务，重连不继承', async (t) => {
   const { a, b, connect, ssh, start, state, screen } = setup(t)
   const run = start()
   screen.buffer = 'alternate'
@@ -280,15 +280,28 @@ test('发送按键和文本都能首次取得控制权；断线同步释放全�
   assert.equal((await run.call({ action: 'send', tabId: 'B', text: 'pwd' })).status, 'ok')
   b.send('不能追加')
   assert.equal(state().terminalControls.length, 2)
+
+  // 模拟在 A 上执行 reboot 后连接断开：仅释放 A，AI 任务继续存活且 B 仍受控
+  const rebooting = run.call({ action: 'run', tabId: 'A', command: 'reboot' })
+  await nextTurn()
   ssh.disconnect('session-a')
-  assert.equal(state().terminalControls, undefined)
-  assert.equal(run.options.signal.aborted, true)
+  const rebootResult = await rebooting
+  assert.equal(rebootResult.status, 'failed')
+  assert.equal(rebootResult.errorCode, 'CONNECTION_CLOSED')
+  assert.equal(run.options.signal.aborted, false)
+  assert.deepEqual(
+    state().terminalControls.map((item) => item.sessionId),
+    ['session-b']
+  )
+
+  // A 重连后绝不继承旧锁，可自由手工输入；AI 仍可正常在 B 上收尾并结束任务
   const fresh = connect('A', 'reconnected')
   fresh.send('手工输入')
-  b.send('\r')
   assert.equal(ssh.sendTerminalKey('reconnected', run.id, 'q'), false)
+  assert.equal((await run.call({ action: 'send', tabId: 'B', key: 'Enter' })).status, 'ok')
   await run.finish()
-  assert.deepEqual(a.writes, ['q'])
+  assert.equal(state(), undefined)
+  assert.deepEqual(a.writes, ['q', 'reboot\r'])
   assert.deepEqual(b.writes, ['pwd', '\r'])
   assert.deepEqual(fresh.writes, ['手工输入'])
 })

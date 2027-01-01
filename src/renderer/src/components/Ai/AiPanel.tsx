@@ -17,7 +17,6 @@ import {
   CompressOutlined,
   CloseOutlined,
   DeleteOutlined,
-  DesktopOutlined,
   FileOutlined,
   HistoryOutlined,
   MessageOutlined,
@@ -57,6 +56,7 @@ import { Sparkle } from './AiButton'
 import { AiMarkdown } from './AiMarkdown'
 import { AiMentionMenu } from './AiMentionMenu'
 import { AiModelPicker } from './AiModelPicker'
+import { AiTarget } from './AiTarget'
 import { findMentionTrigger, type MentionOption, type MentionTrigger } from './mention'
 import { AiProcessGroup } from './AiProcessGroup'
 import { AiThoughtLine } from './AiThoughtLine'
@@ -464,7 +464,11 @@ function AiContextRing({
   )
 }
 
-function AiCompactDivider({ entry }: { entry: AiMessage }): JSX.Element {
+const AiCompactDivider = memo(function AiCompactDivider({
+  entry
+}: {
+  entry: AiMessage
+}): JSX.Element {
   const [open, setOpen] = useState(false)
   const meta = entry.compact
   const title = meta?.automatic ? '已自动压缩会话上下文' : '已压缩会话上下文'
@@ -492,7 +496,32 @@ function AiCompactDivider({ entry }: { entry: AiMessage }): JSX.Element {
       )}
     </div>
   )
-}
+})
+
+const AiFeedMessage = memo(function AiFeedMessage({ entry }: { entry: AiMessage }): JSX.Element {
+  return (
+    <div className={'ai-message ai-message-' + entry.role}>
+      {entry.attachments?.length || entry.imageCount ? (
+        <div className="ai-message-files">
+          {entry.imageCount && (
+            <span className="ai-file-badge" title="历史记录不保存图片，如需重新分析请再添加一次">
+              <PictureOutlined />
+              {entry.imageCount} 张图片
+            </span>
+          )}
+          {entry.attachments?.map((file) => (
+            <span key={file.id} className="ai-file-badge" title={file.name}>
+              <FileOutlined />
+              <span className="ai-file-name">{file.name}</span>
+              <small>{formatSize(file.size)}</small>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      {entry.role === 'assistant' ? <AiMarkdown text={entry.text} /> : entry.text}
+    </div>
+  )
+})
 
 const EMPTY_ENTRIES: ReadonlyArray<AiMessage | AiStep> = []
 
@@ -531,35 +560,7 @@ const AiFeedEntries = memo(function AiFeedEntries({
         if (block.entry.role === 'compact') {
           return <AiCompactDivider key={block.entry.id} entry={block.entry} />
         }
-        return (
-          <div key={block.entry.id} className={'ai-message ai-message-' + block.entry.role}>
-            {block.entry.attachments?.length || block.entry.imageCount ? (
-              <div className="ai-message-files">
-                {block.entry.imageCount && (
-                  <span
-                    className="ai-file-badge"
-                    title="历史记录不保存图片，如需重新分析请再添加一次"
-                  >
-                    <PictureOutlined />
-                    {block.entry.imageCount} 张图片
-                  </span>
-                )}
-                {block.entry.attachments?.map((file) => (
-                  <span key={file.id} className="ai-file-badge" title={file.name}>
-                    <FileOutlined />
-                    <span className="ai-file-name">{file.name}</span>
-                    <small>{formatSize(file.size)}</small>
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            {block.entry.role === 'assistant' ? (
-              <AiMarkdown text={block.entry.text} />
-            ) : (
-              block.entry.text
-            )}
-          </div>
-        )
+        return <AiFeedMessage key={block.entry.id} entry={block.entry} />
       })}
     </>
   )
@@ -615,7 +616,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
       kind: 'tab',
       name: t.title,
       label: `终端 ${index + 1} · ${t.title}`,
-      binding: t.sessionId,
+      binding: t.connectionId,
       status: t.status,
       active: t.id === activeTabId
     }))
@@ -641,19 +642,6 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
         (item.detail?.toLowerCase().includes(q) ?? false)
     )
   }, [allMentionOptions, mention])
-
-  const selectedTarget = useMemo(
-    () =>
-      target
-        ? allMentionOptions.find(
-            (item) => item.key === target.key && item.binding === target.binding
-          )
-        : undefined,
-    [allMentionOptions, target]
-  )
-
-  const runningTab = run?.tabId ? tabs.find((item) => item.id === run.tabId) : undefined
-  const runningLabel = runningTab?.title ?? run?.target
 
   const selectMention = (option: MentionOption): void => {
     const trigger = mention
@@ -875,7 +863,8 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
           : {}),
         ...promptTarget(draft)
       })
-      useAiStore.setState({ thread: id, draft: '', draftImages: [], target: undefined })
+      // 保留顶部选定的目标终端，同一对话后续多轮提问无需反复重新选择。
+      useAiStore.setState({ thread: id, draft: '', draftImages: [] })
       setMention(null)
       setAttachments([])
     } catch (error) {
@@ -954,14 +943,21 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
   const control = (cmd: AiControl): void => {
     if (run) void window.api.ai.control(run.id, cmd).catch((error) => message.error(aiError(error)))
   }
-  // 允许用户在流式输出时向上阅读。摘要折叠和本轮结束后，在绘制前定位到最新回复。
+  // 允许用户在流式输出时向上阅读。摘要折叠和本轮结束后定位到最新回复，
+  // 流式期间合批到绘制帧滚动，避免每次增量都触发强制同步回流影响终端输入流畅度。
   useLayoutEffect(() => {
     follow.current = true
   }, [thread, showingHistory, currentRun?.id, thinkingId])
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = log.current
-    if (el && follow.current) el.scrollTop = hasMessages ? el.scrollHeight : 0
-  }, [current, hasMessages, showingHistory, enabled, currentRun?.id, thinkingId])
+    if (!el || !follow.current) return
+    const frame = requestAnimationFrame(() => {
+      if (log.current && follow.current) {
+        log.current.scrollTop = hasMessages ? log.current.scrollHeight : 0
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [current?.entries, hasMessages, showingHistory, enabled, currentRun?.id, thinkingId])
   useEffect(() => {
     const el = log.current
     if (!el || !hasMessages) return
@@ -1019,13 +1015,7 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
             <span className="ai-gradient-text">AI 助手</span>
           </h3>
           <div className="ai-target-slot">
-            {enabled && !showingHistory && run && runningLabel && (
-              <span className="ai-target-running" title={run.target ?? runningLabel}>
-                <CodeOutlined />
-                <span>{runningLabel}</span>
-                <i aria-hidden="true" />
-              </span>
-            )}
+            {enabled && !showingHistory && <AiTarget run={run} sending={sending} />}
           </div>
           <div className="ai-header-actions">
             <AiIconButton
@@ -1218,29 +1208,13 @@ function Assistant({ configure }: { configure: () => void }): JSX.Element {
                 />
               )}
               {dragging && <div className="ai-drop-hint">图片供 AI 分析，其他文件供 SFTP 上传</div>}
-              {selectedTarget && !run && (
-                <div className="ai-target-bar" aria-label="已指定目标终端">
-                  <span className="ai-target-chip" title={selectedTarget.label}>
-                    {selectedTarget.kind === 'tab' ? <CodeOutlined /> : <DesktopOutlined />}
-                    <span className="ai-target-chip-name">@{selectedTarget.name}</span>
-                    <button
-                      type="button"
-                      className="ai-target-chip-remove"
-                      aria-label={`取消指定 ${selectedTarget.name}`}
-                      onClick={() => useAiStore.setState({ target: undefined })}
-                    >
-                      <CloseOutlined />
-                    </button>
-                  </span>
-                </div>
-              )}
               <AiDraftImages unsupported={unsupportedImages} />
               <textarea
                 aria-label="发给 AI 助手"
                 placeholder={
                   config.webEnabled
-                    ? '输入指令、粘贴图片或链接，输入 @ 指定终端标签…'
-                    : '输入指令、粘贴图片，或输入 @ 指定终端标签…'
+                    ? '输入指令、粘贴图片或链接，可在顶部或输入 @ 指定终端…'
+                    : '输入指令、粘贴图片，可在顶部或输入 @ 指定终端…'
                 }
                 maxLength={100000}
                 value={draft}

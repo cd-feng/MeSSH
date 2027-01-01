@@ -31,10 +31,7 @@ export function TerminalAiButton({
   sessionId: string
 }): JSX.Element {
   const busy = useAiStore((s) => s.sending || !!s.state.run)
-  const selected = useAiStore(
-    (s) =>
-      s.open && !s.history && s.target?.key === 'tab:' + tabId && s.target.binding === sessionId
-  )
+  const selected = useAiStore((s) => s.open && !s.history && s.target?.key === 'tab:' + tabId)
   const open = (): void => {
     const ai = useAiStore.getState()
     const { tabs, activeTabId } = useTerminalStore.getState()
@@ -45,7 +42,11 @@ export function TerminalAiButton({
     useAiStore.setState({
       open: true,
       history: false,
-      target: { key: 'tab:' + tabId, binding: sessionId, label: `终端 ${index + 1} · ${tab.title}` }
+      target: {
+        key: 'tab:' + tabId,
+        binding: tab.connectionId,
+        label: `终端 ${index + 1} · ${tab.title}`
+      }
     })
   }
   return (
