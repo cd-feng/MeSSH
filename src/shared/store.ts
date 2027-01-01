@@ -56,7 +56,7 @@ export interface ConnectResult {
   cancelled?: boolean
 }
 
-export type WindowRole = 'main' | 'manager' | 'files' | 'editor'
+export type WindowRole = 'main' | 'manager' | 'files' | 'editor' | 'keys'
 export interface SessionEditorTarget {
   groupId?: string
   editingId?: string

@@ -9,7 +9,7 @@ import type { AiSection } from '../../shared/ai'
 import { LoginModal } from './components/Connection/LoginModal'
 import { FileWindow } from './components/Sftp/FileWindow'
 import { SessionManager } from './components/Layout/SessionManager'
-import { KeyManagerModal } from './components/Settings/KeyManagerModal'
+import { KeyManager } from './components/Settings/KeyManager'
 import { useKeyStore } from './stores/keyStore'
 import type { ConnectionSummary, StoredConnection } from '../../shared/store'
 import { MainContent } from './components/Layout/MainContent'
@@ -31,13 +31,13 @@ function AppContent(): JSX.Element {
   const role = window.api?.window.role ?? 'main'
   const manager = role === 'manager'
   const files = role === 'files'
+  const keys = role === 'keys'
   const [editor, setEditor] = useState<{
     editing?: StoredConnection
     groupId?: string
     error?: string
   } | null>(null)
   const [settingsSection, setSettingsSection] = useState<AiSection>()
-  const [keysOpen, setKeysOpen] = useState(false)
   const [hostKeyOpen, setHostKeyOpen] = useState(false)
   const [loginOpen, setLoginOpen] = useState(false)
   const mainModalSyncedRef = useRef(false)
@@ -48,10 +48,9 @@ function AppContent(): JSX.Element {
   const openUpdateModal = useUpdateStore((state) => state.openModal)
   const openNew = useCallback((groupId?: string) => window.api.window.openEditor({ groupId }), [])
   const openManager = useCallback(() => window.api?.window.openManager(), [])
-  const openKeys = useCallback(() => setKeysOpen(true), [])
+  const openKeys = useCallback(() => window.api?.window.openKeys(), [])
   const mainModalOpen =
-    role === 'main' &&
-    (keysOpen || hostKeyOpen || loginOpen || !!settingsSection || updateModalOpen)
+    role === 'main' && (hostKeyOpen || loginOpen || !!settingsSection || updateModalOpen)
 
   useEffect(() => {
     if (role !== 'main') return
@@ -117,16 +116,17 @@ function AppContent(): JSX.Element {
   useEffect(() => {
     if (files) document.title = '文件管理 · MeSSH'
     if (manager) document.title = '会话管理 · MeSSH'
+    if (keys) document.title = '密钥管理器 · MeSSH'
     void initTheme()
     if (!window.api) return
     const dispose = window.api.store.onChanged((change) => {
-      if (change === 'connections') void refreshConnections()
+      if (change === 'connections' && !keys) void refreshConnections()
       if (change === 'keys') void useKeyStore.getState().loadKeys()
       if (role !== 'main' && change === 'theme') void initTheme()
     })
-    void refreshConnections()
+    if (!keys) void refreshConnections()
     return dispose
-  }, [manager, files, role])
+  }, [manager, files, keys, role])
 
   useEffect(() => {
     if (role !== 'editor') return
@@ -230,16 +230,14 @@ function AppContent(): JSX.Element {
   useEffect(() => {
     if (role !== 'main' || !window.api) return
     const disposeConnect = window.api.window.onConnectSession(handleConnect)
-    const disposeKeys = window.api.window.onOpenKeys(openKeys)
     const disposeSettings = window.api.window.onOpenSettings(() =>
       setSettingsSection((current) => current ?? 'appearance')
     )
     return () => {
       disposeConnect()
-      disposeKeys()
       disposeSettings()
     }
-  }, [handleConnect, role, openKeys])
+  }, [handleConnect, role])
 
   const handleEdit = (editingId: string): void => window.api.window.openEditor({ editingId })
   const title =
@@ -249,9 +247,11 @@ function AppContent(): JSX.Element {
         ? '会话管理'
         : files
           ? '文件管理'
-          : editor?.editing
-            ? '编辑会话'
-            : '新建会话'
+          : keys
+            ? '密钥管理器'
+            : editor?.editing
+              ? '编辑会话'
+              : '新建会话'
 
   return (
     <div className="app-layout">
@@ -304,6 +304,8 @@ function AppContent(): JSX.Element {
             />
           )
         )
+      ) : keys ? (
+        <KeyManager />
       ) : files ? (
         <FileWindow />
       ) : manager ? (
@@ -328,7 +330,6 @@ function AppContent(): JSX.Element {
             onClose={() => setSettingsSection(undefined)}
           />
           <UpdateModal />
-          <KeyManagerModal open={keysOpen} onClose={() => setKeysOpen(false)} />
         </>
       )}
       {(role === 'main' || files) && (

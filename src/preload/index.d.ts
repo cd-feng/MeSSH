@@ -35,7 +35,6 @@ interface WindowAPI {
   connectSession: (id: string) => void
   onConnectSession: (callback: (id: string) => void) => () => void
   openKeys: () => void
-  onOpenKeys: (callback: () => void) => () => void
   onOpenSettings: (callback: () => void) => () => void
   setMainModalOpen?: (open: boolean) => void
   minimize: () => void
@@ -105,6 +104,7 @@ interface StoreAPI {
   getSettings: () => Promise<AppSettings | null>
   saveSettings: (settings: Partial<AppSettings>) => Promise<void>
   exportPublicKey: (id: string) => Promise<string | null>
+  copyPublicKey: (id: string) => Promise<void>
   getKeys: () => Promise<KeyInfo[]>
   renameKey: (id: string, name: string) => Promise<void>
   deleteKey: (id: string) => Promise<void>

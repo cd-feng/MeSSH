@@ -12,10 +12,12 @@ interface WindowActions {
   main: () => BrowserWindow | null
   manager: () => BrowserWindow | null
   files: () => BrowserWindow | null
+  keys: () => BrowserWindow | null
   editors: Map<BrowserWindow, SessionEditorTarget>
   openEditor: (owner: BrowserWindow, target: SessionEditorTarget) => void
   openManager: () => void
   openFiles: () => void
+  openKeys: (owner: BrowserWindow) => void
   setMainModalOpen?: (open: boolean) => void
 }
 
@@ -23,14 +25,16 @@ export function registerWindowHandlers({
   main,
   manager,
   files,
+  keys,
   editors,
   openEditor,
   openFiles,
   openManager,
+  openKeys,
   setMainModalOpen
 }: WindowActions): void {
   function owner(event: IpcMainEvent | IpcMainInvokeEvent): BrowserWindow | undefined {
-    return [main(), manager(), files(), ...editors.keys()].find(
+    return [main(), manager(), files(), keys(), ...editors.keys()].find(
       (win): win is BrowserWindow =>
         !!win &&
         !win.isDestroyed() &&
@@ -90,13 +94,13 @@ export function registerWindowHandlers({
     win.webContents.send('window:connectSession', id)
   })
   ipcMain.on('window:openKeys', (event) => {
-    const win = main()
     const source = owner(event)
-    if (!win || !source || (source !== manager() && source !== files() && !editors.has(source)))
+    if (
+      !source ||
+      (source !== main() && source !== manager() && source !== files() && !editors.has(source))
+    )
       return
-    setMainModalOpen?.(true)
-    focusWindow(win)
-    win.webContents.send('window:openKeys')
+    openKeys(source)
   })
   ipcMain.on('window:setMainModalOpen', (event, open: unknown) => {
     if (owner(event) !== main() || typeof open !== 'boolean') return

@@ -34,6 +34,7 @@ const editorParents = new Map<BrowserWindow, 'main' | 'manager'>()
 let filesWindow: BrowserWindow | null = null
 const filesService = new SSHService()
 let managerWindow: BrowserWindow | null = null
+let keysWindow: BrowserWindow | null = null
 let mainModalOpen = false
 let windowBoundsTimer: NodeJS.Timeout | null = null
 let storeService: StoreService
@@ -129,16 +130,18 @@ function createAppWindow(
   const isMac = process.platform === 'darwin'
   const settings = owner ? null : storeService.getSettings()
   const sizes = {
-    manager: { width: 720, height: 540 },
+    manager: { width: 720, height: 640 },
     files: { width: 820, height: 580 },
     editor: { width: 494, height: editing ? 490 : 354 },
+    keys: { width: 680, height: 480 },
     main: undefined
   }
   const titles = {
     main: 'MeSSH',
     manager: '会话管理 · MeSSH',
     files: '文件管理 · MeSSH',
-    editor: editing ? '编辑会话 · MeSSH' : '新建会话 · MeSSH'
+    editor: editing ? '编辑会话 · MeSSH' : '新建会话 · MeSSH',
+    keys: '密钥管理器 · MeSSH'
   }
   const bounds = owner
     ? managerBounds(owner, sizes[role])
@@ -148,9 +151,18 @@ function createAppWindow(
         (rect) => screen.getDisplayMatching(rect).workArea
       )
   const minimum =
-    role === 'editor' ? { width: 410, height: 306 } : owner ? managerMinimum : mainMinimum
+    role === 'editor'
+      ? { width: 410, height: 306 }
+      : role === 'keys'
+        ? { width: 560, height: 360 }
+        : owner
+          ? managerMinimum
+          : mainMinimum
   const attachParent =
-    (role === 'manager' || role === 'editor') && !mainModalOpen && owner && !owner.isDestroyed()
+    (role === 'manager' || role === 'editor' || role === 'keys') &&
+    !mainModalOpen &&
+    owner &&
+    !owner.isDestroyed()
       ? owner
       : undefined
   const win = new BrowserWindow({
@@ -323,6 +335,28 @@ function openFilesWindow(): void {
   })
 }
 
+function openKeysWindow(owner?: BrowserWindow): void {
+  const anchor =
+    owner && !owner.isDestroyed()
+      ? owner
+      : mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow
+        : undefined
+  if (keysWindow && !keysWindow.isDestroyed()) {
+    if (keysWindow.isMinimized()) keysWindow.restore()
+    if (anchor && !keysWindow.isMaximized() && !keysWindow.isFullScreen()) {
+      const { width, height } = keysWindow.getBounds()
+      keysWindow.setBounds(managerBounds(anchor, { width, height }))
+    }
+    focusWindow(keysWindow)
+    return
+  }
+  keysWindow = createAppWindow('keys', anchor)
+  keysWindow.once('closed', () => {
+    keysWindow = null
+  })
+}
+
 function sessionService(sender: Electron.WebContents): SSHService {
   if (filesWindow?.webContents === sender) return filesService
   if (mainWindow?.webContents === sender) return sshService
@@ -330,7 +364,7 @@ function sessionService(sender: Electron.WebContents): SSHService {
 }
 
 function notifyChange(change: StoreChange): void {
-  for (const win of [mainWindow, managerWindow, filesWindow, ...editors.keys()]) {
+  for (const win of [mainWindow, managerWindow, filesWindow, keysWindow, ...editors.keys()]) {
     if (win && !win.isDestroyed()) win.webContents.send('store:changed', change)
   }
 }
@@ -366,6 +400,7 @@ function createWindow(): void {
     editorParents.clear()
     managerWindow?.destroy()
     filesWindow?.destroy()
+    keysWindow?.destroy()
   })
 
   const scheduleBoundsSave = (): void => {
@@ -512,7 +547,9 @@ if (!gotTheLock) {
           latest.serverMonitorEnabled ?? true,
           latest.serverMonitorInterval ?? 1
         )
-      }
+      },
+      () => mainWindow,
+      () => keysWindow
     )
     registerSftpHandlers(sessionService)
     registerClipboardHandlers(() => mainWindow)
@@ -526,10 +563,12 @@ if (!gotTheLock) {
       main: () => mainWindow,
       manager: () => managerWindow,
       files: () => filesWindow,
+      keys: () => keysWindow,
       editors,
       openEditor: openSessionEditor,
       openManager: openSessionManager,
       openFiles: openFilesWindow,
+      openKeys: openKeysWindow,
       setMainModalOpen: setMainModalActive
     })
 

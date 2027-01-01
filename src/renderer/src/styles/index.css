@@ -92,6 +92,7 @@ a:hover {
 .main-content,
 .session-editor,
 .session-manager,
+.key-manager,
 .file-workspace,
 .file-connecting {
   background: var(--glass-bed);

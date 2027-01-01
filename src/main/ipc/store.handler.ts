@@ -2,7 +2,7 @@
  * 连接配置 IPC 处理器
  * 处理连接配置的 CRUD 操作
  */
-import { ipcMain, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { clipboard, ipcMain, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import type { StoreService } from '../services/store.service'
 import type {
   AppSettings,
@@ -26,7 +26,9 @@ export function registerStoreHandlers(
   notify: (change: StoreChange) => void,
   manager: () => BrowserWindow | null,
   editingId: (window: BrowserWindow) => string | undefined,
-  onSettingsUpdated?: (settings: AppSettings) => void
+  onSettingsUpdated?: (settings: AppSettings) => void,
+  main?: () => BrowserWindow | null,
+  keys?: () => BrowserWindow | null
 ): void {
   function requireManager(event: IpcMainInvokeEvent): void {
     const win = manager()
@@ -165,6 +167,24 @@ export function registerStoreHandlers(
     if (!key || !owner || event.senderFrame !== event.sender.mainFrame)
       throw new Error('无法导出公钥')
     return exportPublicKey(owner, key)
+  })
+
+  // 独立密钥管理窗口不开放通用剪贴板读写，仅允许主框架按 ID 复制公钥文本。
+  ipcMain.handle('store:copyPublicKey', async (event, id: unknown): Promise<void> => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const allowed = [main?.(), keys?.()].filter((win): win is BrowserWindow => !!win)
+    if (
+      !owner ||
+      !allowed.includes(owner) ||
+      !event.senderFrame ||
+      event.senderFrame !== event.sender.mainFrame ||
+      typeof id !== 'string' ||
+      !id
+    )
+      throw new Error('当前窗口无权复制公钥')
+    const key = storeService.getKeys().find((item) => item.id === id)
+    if (!key?.publicKey) throw new Error('找不到可复制的公钥')
+    await clipboard.writeText(key.publicKey)
   })
 
   ipcMain.handle('store:importKey', (_event, filePath: string, name: string): KeyInfo => {

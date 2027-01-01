@@ -42,7 +42,9 @@ const role: WindowRole = process.argv.includes('--messh-window=files')
     ? 'manager'
     : process.argv.includes('--messh-window=editor')
       ? 'editor'
-      : 'main'
+      : process.argv.includes('--messh-window=keys')
+        ? 'keys'
+        : 'main'
 
 const ai: AiApi = {
   getConfig: () => ipcRenderer.invoke('ai:getConfig'),
@@ -90,7 +92,6 @@ const api = {
     onConnectSession: (callback: (id: string) => void): (() => void) =>
       subscribe('window:connectSession', callback),
     openKeys: (): void => ipcRenderer.send('window:openKeys'),
-    onOpenKeys: (callback: () => void): (() => void) => subscribe('window:openKeys', callback),
     onOpenSettings: (callback: () => void): (() => void) =>
       subscribe('window:openSettings', callback),
     setMainModalOpen: (open: boolean): void => ipcRenderer.send('window:setMainModalOpen', open),
@@ -261,6 +262,7 @@ const api = {
       ipcRenderer.invoke('store:saveSettings', settings),
     exportPublicKey: (id: string): Promise<string | null> =>
       ipcRenderer.invoke('store:exportPublicKey', id),
+    copyPublicKey: (id: string): Promise<void> => ipcRenderer.invoke('store:copyPublicKey', id),
     getKeys: (): Promise<KeyInfo[]> => ipcRenderer.invoke('store:getKeys'),
     renameKey: (id: string, name: string): Promise<void> =>
       ipcRenderer.invoke('store:renameKey', id, name),
@@ -346,36 +348,56 @@ const exposed =
         },
         sftp: api.sftp
       }
-    : role === 'manager' || role === 'editor'
+    : role === 'keys'
       ? {
           window: auxWindowApi,
           app: api.app,
           theme: api.theme,
+          dialog: {
+            selectPrivateKey: api.dialog.selectPrivateKey
+          },
           store: {
-            ...(role === 'manager' && {
-              getManagerView: (): Promise<SessionManagerView> =>
-                ipcRenderer.invoke('store:getManagerView'),
-              saveManagerView: (view: SessionManagerView): Promise<void> =>
-                ipcRenderer.invoke('store:saveManagerView', view)
-            }),
             onChanged: api.store.onChanged,
-            getConnections: api.store.getConnections,
-            ...(role === 'editor' && {
-              getConnection: (id: string): Promise<StoredConnection | undefined> =>
-                ipcRenderer.invoke('store:getConnection', id)
-            }),
-            saveConnection: api.store.saveConnection,
-            deleteConnection: api.store.deleteConnection,
-            saveConnectionOrder: api.store.saveConnectionOrder,
-            getGroups: api.store.getGroups,
-            saveGroup: api.store.saveGroup,
-            deleteGroup: api.store.deleteGroup,
-            saveGroupOrder: api.store.saveGroupOrder,
             getSettings: api.store.getSettings,
-            getKeys: api.store.getKeys
+            getKeys: api.store.getKeys,
+            renameKey: api.store.renameKey,
+            deleteKey: api.store.deleteKey,
+            generateKeyPair: api.store.generateKeyPair,
+            exportPublicKey: api.store.exportPublicKey,
+            copyPublicKey: api.store.copyPublicKey,
+            importKey: api.store.importKey
           }
         }
-      : api
+      : role === 'manager' || role === 'editor'
+        ? {
+            window: auxWindowApi,
+            app: api.app,
+            theme: api.theme,
+            store: {
+              ...(role === 'manager' && {
+                getManagerView: (): Promise<SessionManagerView> =>
+                  ipcRenderer.invoke('store:getManagerView'),
+                saveManagerView: (view: SessionManagerView): Promise<void> =>
+                  ipcRenderer.invoke('store:saveManagerView', view)
+              }),
+              onChanged: api.store.onChanged,
+              getConnections: api.store.getConnections,
+              ...(role === 'editor' && {
+                getConnection: (id: string): Promise<StoredConnection | undefined> =>
+                  ipcRenderer.invoke('store:getConnection', id)
+              }),
+              saveConnection: api.store.saveConnection,
+              deleteConnection: api.store.deleteConnection,
+              saveConnectionOrder: api.store.saveConnectionOrder,
+              getGroups: api.store.getGroups,
+              saveGroup: api.store.saveGroup,
+              deleteGroup: api.store.deleteGroup,
+              saveGroupOrder: api.store.saveGroupOrder,
+              getSettings: api.store.getSettings,
+              getKeys: api.store.getKeys
+            }
+          }
+        : api
 
 if (process.contextIsolated) {
   try {
