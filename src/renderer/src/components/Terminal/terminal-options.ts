@@ -14,6 +14,9 @@ export function createTerminalOptions(options: TerminalOptionsInput): ITerminalO
     cursorBlink: options.cursorBlink,
     cursorStyle: 'bar',
     scrollback: options.scrollback,
+    // 动态保证前景色与实际背景色满足 WCAG AA 对比度（4.5:1），解决 ls 777 目录（34;42 蓝字绿底）
+    // 等彩色背景组合在深/浅主题下几乎不可读的问题，且不影响默认背景上的常规主题配色。
+    minimumContrastRatio: 4.5,
     // xterm 必须在 open 前启用透明画布，后续换肤只需更新衬底和色板。
     allowTransparency: true,
     // xterm 的 `terminal.unicode`（以及 addon-unicode11 的注册流程）属于 proposed API，
