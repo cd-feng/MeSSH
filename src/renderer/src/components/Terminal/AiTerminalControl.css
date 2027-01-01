@@ -12,19 +12,19 @@
 }
 
 .ai-terminal-aura {
-  /* 保持蓝、紫、青三种色相，根据各主题的文字亮度调整光晕明度。 */
-  --ai-flow: oklch(from var(--text-primary) clamp(0.56, l, 0.74) 0.17 256);
-  --ai-trail: oklch(from var(--text-primary) clamp(0.57, l, 0.76) 0.18 298);
-  --ai-glint: oklch(from var(--text-primary) clamp(0.63, l, 0.83) 0.14 200);
+  /* 流光配色由 theme.css 按主题语义令牌统一提供。 */
+  --ai-flow: var(--ai-aura-flow);
+  --ai-trail: var(--ai-aura-trail);
+  --ai-glint: var(--ai-aura-glint);
+  --ai-flow-duration: 3.2s;
   position: absolute;
   inset: 0;
   visibility: hidden;
   opacity: 0;
-  /* 避免用 @property + border-image conic-gradient 触发全屏主线程逐帧重绘，仅用纯合成属性。 */
-  border: 2px solid color-mix(in srgb, var(--ai-flow) 84%, transparent);
+  /* 避免 @property + border-image 全屏逐帧重绘：底座保留极细轮廓与柔内晕，流光由四条独立边缘轨道在合成层平移。 */
   box-shadow:
-    inset 0 0 10px color-mix(in srgb, var(--ai-flow) 24%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--ai-glint) 34%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--ai-flow) 44%, transparent),
+    inset 0 0 12px color-mix(in srgb, var(--ai-flow) 14%, transparent);
   transition:
     visibility var(--motion-base),
     opacity var(--motion-base);
@@ -32,45 +32,399 @@
 
 .ai-terminal-control .ai-terminal-aura {
   visibility: visible;
-  opacity: 0.86;
+  opacity: 1;
 }
 
-.ai-terminal-control[data-state='waiting'] .ai-terminal-aura {
-  --ai-flow: oklch(from var(--warning-color) clamp(0.65, l, 0.84) 0.16 74);
-  --ai-trail: oklch(from var(--warning-color) clamp(0.62, l, 0.78) 0.15 54);
-  --ai-glint: oklch(from var(--warning-color) clamp(0.75, l, 0.9) 0.16 94);
+.ai-terminal-control:is([data-state='waiting'], [data-state='confirming']) .ai-terminal-aura {
+  --ai-flow: var(--ai-aura-wait-flow);
+  --ai-trail: var(--ai-aura-wait-trail);
+  --ai-glint: var(--ai-aura-wait-glint);
+  --ai-flow-duration: 5.2s;
+}
+
+.ai-terminal-control[data-state='confirming'] .ai-terminal-aura {
+  --ai-flow-duration: 5.6s;
 }
 
 .ai-terminal-control[data-state='analyzing'] .ai-terminal-aura {
-  opacity: 0.64;
-  animation-duration: 4.8s;
+  --ai-flow-duration: 4.6s;
+}
+
+.ai-terminal-control[data-state='submitted'] .ai-terminal-aura {
+  --ai-flow-duration: 3.8s;
 }
 
 .ai-terminal-control[data-state='paused'] .ai-terminal-aura {
-  opacity: 0.52;
+  opacity: 0.56;
 }
 
-@keyframes ai-terminal-breathe {
-  from {
-    opacity: 0.52;
+.ai-terminal-control[data-state='stopping'] .ai-terminal-aura {
+  opacity: 0.45;
+}
+
+/* 四条独立边缘轨道：总面积不足画布 2%，::before 为 2px 细流光核心，::after 为 10px 柔内晕。 */
+.ai-terminal-edge {
+  position: absolute;
+  overflow: hidden;
+  contain: strict;
+  opacity: 0;
+  transition: opacity var(--motion-base);
+}
+
+.ai-terminal-edge-top {
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 10px;
+}
+
+.ai-terminal-edge-right {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+}
+
+.ai-terminal-edge-bottom {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 10px;
+}
+
+.ai-terminal-edge-left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 10px;
+}
+
+.ai-terminal-edge::before,
+.ai-terminal-edge::after {
+  content: '';
+  position: absolute;
+  opacity: 0;
+}
+
+.ai-terminal-edge-top::before {
+  top: 0;
+  left: 0;
+  width: 42%;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ai-trail) 48%, transparent) 22%,
+    color-mix(in srgb, var(--ai-flow) 92%, transparent) 60%,
+    var(--ai-glint) 86%,
+    transparent 100%
+  );
+}
+
+.ai-terminal-edge-top::after {
+  top: 0;
+  left: 0;
+  width: 42%;
+  height: 100%;
+  background: radial-gradient(
+    ellipse 50% 100% at 68% 0%,
+    color-mix(in srgb, var(--ai-glint) 34%, transparent) 0%,
+    color-mix(in srgb, var(--ai-flow) 20%, transparent) 44%,
+    transparent 78%
+  );
+}
+
+.ai-terminal-edge-right::before {
+  top: 0;
+  right: 0;
+  width: 2px;
+  height: 42%;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ai-trail) 48%, transparent) 22%,
+    color-mix(in srgb, var(--ai-flow) 92%, transparent) 60%,
+    var(--ai-glint) 86%,
+    transparent 100%
+  );
+}
+
+.ai-terminal-edge-right::after {
+  top: 0;
+  right: 0;
+  width: 100%;
+  height: 42%;
+  background: radial-gradient(
+    ellipse 100% 50% at 100% 68%,
+    color-mix(in srgb, var(--ai-glint) 34%, transparent) 0%,
+    color-mix(in srgb, var(--ai-flow) 20%, transparent) 44%,
+    transparent 78%
+  );
+}
+
+.ai-terminal-edge-bottom::before {
+  right: 0;
+  bottom: 0;
+  width: 42%;
+  height: 2px;
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ai-trail) 48%, transparent) 22%,
+    color-mix(in srgb, var(--ai-flow) 92%, transparent) 60%,
+    var(--ai-glint) 86%,
+    transparent 100%
+  );
+}
+
+.ai-terminal-edge-bottom::after {
+  right: 0;
+  bottom: 0;
+  width: 42%;
+  height: 100%;
+  background: radial-gradient(
+    ellipse 50% 100% at 32% 100%,
+    color-mix(in srgb, var(--ai-glint) 34%, transparent) 0%,
+    color-mix(in srgb, var(--ai-flow) 20%, transparent) 44%,
+    transparent 78%
+  );
+}
+
+.ai-terminal-edge-left::before {
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  height: 42%;
+  background: linear-gradient(
+    0deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ai-trail) 48%, transparent) 22%,
+    color-mix(in srgb, var(--ai-flow) 92%, transparent) 60%,
+    var(--ai-glint) 86%,
+    transparent 100%
+  );
+}
+
+.ai-terminal-edge-left::after {
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 42%;
+  background: radial-gradient(
+    ellipse 100% 50% at 0% 32%,
+    color-mix(in srgb, var(--ai-glint) 34%, transparent) 0%,
+    color-mix(in srgb, var(--ai-flow) 20%, transparent) 44%,
+    transparent 78%
+  );
+}
+
+/* 光带长 42%：0%→50% 头部扫完单边并在转角与相邻边无缝接力，71% 尾部滑出，余下时间停在场外。 */
+@keyframes ai-edge-rightward {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+    opacity: 0;
   }
-  to {
-    opacity: 0.94;
+  4%,
+  67% {
+    opacity: 1;
+  }
+  71%,
+  100% {
+    transform: translate3d(238.1%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ai-edge-downward {
+  0% {
+    transform: translate3d(0, -100%, 0);
+    opacity: 0;
+  }
+  4%,
+  67% {
+    opacity: 1;
+  }
+  71%,
+  100% {
+    transform: translate3d(0, 238.1%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ai-edge-leftward {
+  0% {
+    transform: translate3d(100%, 0, 0);
+    opacity: 0;
+  }
+  4%,
+  67% {
+    opacity: 1;
+  }
+  71%,
+  100% {
+    transform: translate3d(-238.1%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ai-edge-upward {
+  0% {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0;
+  }
+  4%,
+  67% {
+    opacity: 1;
+  }
+  71%,
+  100% {
+    transform: translate3d(0, -238.1%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ai-capsule-sheen {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  34% {
+    opacity: 0.9;
+  }
+  42%,
+  100% {
+    transform: translate3d(265%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes ai-capsule-rim {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.85;
+  }
+  34% {
+    opacity: 0.85;
+  }
+  42%,
+  100% {
+    transform: translate3d(290%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ai-sparkle-twinkle {
+  0%,
+  100% {
+    transform: scale(0.93) rotate(-5deg);
+    opacity: 0.74;
+  }
+  50% {
+    transform: scale(1.08) rotate(5deg);
+    opacity: 1;
+  }
+}
+
+@keyframes ai-status-breathe {
+  0%,
+  100% {
+    opacity: 0.76;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-terminal-aura {
+    box-shadow:
+      inset 0 0 0 2px color-mix(in srgb, var(--ai-flow) 72%, transparent),
+      inset 0 0 10px color-mix(in srgb, var(--ai-flow) 20%, transparent);
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ai-terminal-aura {
-    animation: ai-terminal-breathe 3.2s ease-in-out infinite alternate paused;
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping']) .ai-terminal-edge {
+    opacity: 1;
   }
 
-  .ai-terminal-control:not([data-state='paused'], [data-state='stopping']) .ai-terminal-aura {
-    animation-play-state: running;
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge::before,
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge::after {
+    will-change: transform, opacity;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-top::before,
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-top::after {
+    animation: ai-edge-rightward var(--ai-flow-duration) linear infinite;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-right::before,
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-right::after {
+    animation: ai-edge-downward var(--ai-flow-duration) linear calc(var(--ai-flow-duration) * -0.5)
+      infinite;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-bottom::before,
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-bottom::after {
+    animation: ai-edge-leftward var(--ai-flow-duration) linear infinite;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-left::before,
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-edge-left::after {
+    animation: ai-edge-upward var(--ai-flow-duration) linear calc(var(--ai-flow-duration) * -0.5)
+      infinite;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-capsule-sheen::before {
+    will-change: transform, opacity;
+    animation: ai-capsule-rim var(--ai-sheen-duration) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-capsule-sheen::after {
+    will-change: transform, opacity;
+    animation: ai-capsule-sheen var(--ai-sheen-duration) cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .ai-terminal-control:not([data-state='paused'], [data-state='stopping'])
+    .ai-terminal-capsule
+    > svg {
+    will-change: transform, opacity;
+    animation: ai-sparkle-twinkle var(--ai-sparkle-duration) ease-in-out infinite;
+  }
+
+  .ai-terminal-control:is(
+      [data-state='operating'],
+      [data-state='analyzing'],
+      [data-state='submitted']
+    )
+    .ai-terminal-status {
+    animation: ai-status-breathe var(--ai-sparkle-duration) ease-in-out infinite;
   }
 }
 
 .ai-terminal-capsule {
-  --ai-indicator: var(--accent-color);
+  --ai-indicator: var(--ai-aura-flow);
+  --ai-sheen: var(--ai-aura-glint);
+  --ai-sheen-duration: 3s;
+  --ai-sparkle-duration: 2.2s;
   position: relative;
   display: flex;
   align-items: center;
@@ -79,7 +433,7 @@
   padding: 3px 4px 3px 11px;
   min-height: 34px;
   max-width: min(280px, 100% - 16px);
-  border: 1px solid color-mix(in srgb, var(--ai-indicator) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ai-indicator) 34%, transparent);
   border-radius: var(--radius-pill);
   /* 胶囊悬在高频刷新的终端画布上方，省去 backdrop-filter 实时模糊回读。 */
   background: var(--glass-sheen) color-mix(in srgb, var(--content-bg) 92%, transparent);
@@ -92,15 +446,69 @@
     border-color var(--motion-fast);
 }
 
+.ai-terminal-capsule-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ai-terminal-capsule-sheen::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 36%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ai-sheen) 78%, transparent) 50%,
+    transparent 100%
+  );
+  opacity: 0;
+}
+
+.ai-terminal-capsule-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 52%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ai-sheen) 13%, transparent) 46%,
+    color-mix(in srgb, var(--ai-sheen) 22%, transparent) 56%,
+    transparent 100%
+  );
+  opacity: 0;
+}
+
 .ai-terminal-capsule > svg {
+  position: relative;
+  z-index: 1;
   flex: none;
   color: var(--ai-indicator);
 }
 
 .ai-terminal-status {
+  position: relative;
+  z-index: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   margin-right: 4px;
+}
+
+.ai-terminal-control[data-state='analyzing'] .ai-terminal-capsule {
+  --ai-sheen-duration: 3.4s;
+  --ai-sparkle-duration: 2.8s;
+}
+
+.ai-terminal-control[data-state='submitted'] .ai-terminal-capsule {
+  --ai-sheen-duration: 3.2s;
+  --ai-sparkle-duration: 2.4s;
 }
 
 .ai-terminal-control[data-state='paused'] .ai-terminal-capsule {
@@ -109,20 +517,25 @@
 }
 
 .ai-terminal-control:is([data-state='waiting'], [data-state='confirming']) .ai-terminal-capsule {
-  --ai-indicator: var(--warning-color);
+  --ai-indicator: var(--ai-aura-wait-flow);
+  --ai-sheen: var(--ai-aura-wait-glint);
+  --ai-sheen-duration: 4s;
+  --ai-sparkle-duration: 3s;
   color: var(--ai-indicator);
   background: var(--glass-sheen) color-mix(in srgb, var(--ai-indicator) 9%, var(--glass-popup));
 }
 
 .ai-terminal-control[data-blocked] .ai-terminal-capsule {
-  border-color: var(--accent-color);
+  border-color: var(--ai-indicator);
   box-shadow:
     var(--glass-polish),
     var(--shadow-md),
-    0 0 0 4px color-mix(in srgb, var(--accent-color) 20%, transparent);
+    0 0 0 4px color-mix(in srgb, var(--ai-indicator) 22%, transparent);
 }
 
 .ai-terminal-actions {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: none;
   border-radius: var(--radius-pill);

@@ -217,9 +217,15 @@ export function AiTerminalControlOverlay({
       data-search-open={searchOpen || undefined}
       data-blocked={blocked || undefined}
     >
-      <div className="ai-terminal-aura" aria-hidden="true" />
+      <div className="ai-terminal-aura" aria-hidden="true">
+        <span className="ai-terminal-edge ai-terminal-edge-top" />
+        <span className="ai-terminal-edge ai-terminal-edge-right" />
+        <span className="ai-terminal-edge ai-terminal-edge-bottom" />
+        <span className="ai-terminal-edge ai-terminal-edge-left" />
+      </div>
       {view && (
         <div className="ai-terminal-capsule">
+          <span className="ai-terminal-capsule-sheen" aria-hidden="true" />
           <Sparkle size={16} />
           <span className="ai-terminal-status" role="status">
             {statusText(view.status, blocked)}

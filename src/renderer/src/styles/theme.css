@@ -163,6 +163,14 @@
   --success-color: #0a4b30;
   --danger-color: #90142a;
   --warning-color: #623900;
+
+  /* AI 终端流光：松翠青碧配暖琥珀等待态 */
+  --ai-aura-flow: #0f766e;
+  --ai-aura-trail: #0369a1;
+  --ai-aura-glint: #2dd4bf;
+  --ai-aura-wait-flow: #b45309;
+  --ai-aura-wait-trail: #92400e;
+  --ai-aura-wait-glint: #f59e0b;
 }
 
 /* 深色模式使用冷灰玻璃和蓝色强调，绿色只标记成功状态。 */
@@ -215,6 +223,14 @@
   --success-color: #38dca1;
   --danger-color: #ff8288;
   --warning-color: #ffc447;
+
+  /* AI 终端流光：鎏金暖黄配暖橙等待态（与常规黄光拉开区分） */
+  --ai-aura-flow: #f5be4f;
+  --ai-aura-trail: #df8a38;
+  --ai-aura-glint: #ffe7a3;
+  --ai-aura-wait-flow: #ff8a4c;
+  --ai-aura-wait-trail: #e65c4f;
+  --ai-aura-wait-glint: #ffd0b0;
 }
 
 /* 赛博朋克：紫黑玻璃，电光青与品红折射只落在边缘。 */
@@ -268,6 +284,14 @@
   --success-color: #4fffd4;
   --danger-color: #ffb3cf;
   --warning-color: #ffe184;
+
+  /* AI 终端流光：电光青与赛博品红，等待态切霓虹金 */
+  --ai-aura-flow: #3ef3df;
+  --ai-aura-trail: #e866d6;
+  --ai-aura-glint: #b8fff6;
+  --ai-aura-wait-flow: #ffd24c;
+  --ai-aura-wait-trail: #ff9436;
+  --ai-aura-wait-glint: #fff2b2;
 }
 
 /* 樱花粉保留边缘的柔和花瓣色，阅读区用接近白色的底色。 */
@@ -309,4 +333,12 @@
   --success-color: #07513a;
   --danger-color: #981432;
   --warning-color: #713506;
+
+  /* AI 终端流光：樱绯莓红与紫藤尾光，等待态切暖琥珀 */
+  --ai-aura-flow: #c2296e;
+  --ai-aura-trail: #9346b8;
+  --ai-aura-glint: #ff7ab5;
+  --ai-aura-wait-flow: #b45309;
+  --ai-aura-wait-trail: #92400e;
+  --ai-aura-wait-glint: #f59e0b;
 }
